@@ -8,18 +8,19 @@ import (
 )
 
 type Config struct {
-	Server    ServerConfig    `mapstructure:"server"`
-	Database  DatabaseConfig  `mapstructure:"database"`
-	Redis     RedisConfig     `mapstructure:"redis"`
-	JWT       JWTConfig       `mapstructure:"jwt"`
-	FastAPI   FastAPIConfig   `mapstructure:"fastapi"`
-	MinIO     MinIOConfig     `mapstructure:"minio"`
-	Log       LogConfig       `mapstructure:"log"`
-	RateLimit RateLimitConfig `mapstructure:"ratelimit"`
-	Upload    UploadConfig    `mapstructure:"upload"`
-	Security  SecurityConfig  `mapstructure:"security"`
-	CORS      CORSConfig      `mapstructure:"cors"`
-	Tracing   TracingConfig   `mapstructure:"tracing"`
+	Server      ServerConfig      `mapstructure:"server"`
+	Database    DatabaseConfig    `mapstructure:"database"`
+	Redis       RedisConfig       `mapstructure:"redis"`
+	JWT         JWTConfig         `mapstructure:"jwt"`
+	FastAPI     FastAPIConfig     `mapstructure:"fastapi"`
+	MinIO       MinIOConfig       `mapstructure:"minio"`
+	MeiliSearch MeiliSearchConfig `mapstructure:"meilisearch"`
+	Log         LogConfig         `mapstructure:"log"`
+	RateLimit   RateLimitConfig   `mapstructure:"ratelimit"`
+	Upload      UploadConfig      `mapstructure:"upload"`
+	Security    SecurityConfig    `mapstructure:"security"`
+	CORS        CORSConfig        `mapstructure:"cors"`
+	Tracing     TracingConfig     `mapstructure:"tracing"`
 }
 
 // TracingConfig 控制 OpenTelemetry 分布式链路追踪（全链路可观测性）。
@@ -94,6 +95,10 @@ type MinIOConfig struct {
 	SecretKey string `mapstructure:"secret_key"`
 	Bucket    string `mapstructure:"bucket"`
 	UseSSL    bool   `mapstructure:"use_ssl"`
+}
+
+type MeiliSearchConfig struct {
+	URL string `mapstructure:"url"`
 }
 
 type LogConfig struct {

@@ -13,7 +13,7 @@
 
     <!-- 依赖服务健康 -->
     <AppCard title="依赖服务" class="mb-4">
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div v-for="svc in health" :key="svc.name" class="flex items-start gap-3 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-4">
           <span
             class="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
@@ -91,7 +91,7 @@
 
 <script setup lang="ts">
 /**
- * 系统监控页（仅管理员）：依赖服务（Redis/FastAPI/MinIO）健康状态、
+ * 系统监控页（仅管理员）：依赖服务（Redis/FastAPI/MinIO/MeiliSearch）健康状态、
  * CPU/内存/进程堆使用率、磁盘与运行环境信息；支持手动与 5s 自动刷新。
  */
 import { ref, onMounted, onUnmounted } from 'vue'

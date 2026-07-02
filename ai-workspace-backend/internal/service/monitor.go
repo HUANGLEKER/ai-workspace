@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/shirou/gopsutil/v3/cpu"
@@ -126,14 +127,18 @@ func (s *MonitorService) GetServerInfo() ServerInfo {
 	return info
 }
 
-// GetServiceHealth 探测 Redis、FastAPI、MinIO 的连通性与延迟
+// GetServiceHealth 探测 Redis、FastAPI、MinIO、MeiliSearch 的连通性与延迟
 func (s *MonitorService) GetServiceHealth() []ServiceHealth {
 	cfg := config.Global
-	return []ServiceHealth{
+	services := []ServiceHealth{
 		s.checkRedis(),
 		checkHTTP("FastAPI", s.aiBaseURL+"/health"),
 		checkHTTP("MinIO", fmt.Sprintf("http://%s/minio/health/live", cfg.MinIO.Endpoint)),
 	}
+	if cfg.MeiliSearch.URL != "" {
+		services = append(services, checkHTTP("MeiliSearch", strings.TrimRight(cfg.MeiliSearch.URL, "/")+"/health"))
+	}
+	return services
 }
 
 // checkRedis 用 PING 命令探测 Redis 健康状态

@@ -53,6 +53,8 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 
 `build.rollupOptions.output.manualChunks` 仅强制拆分框架核心（`vue-vendor`）与较重的 markdown 栈（`markdown`，随 chat/RAG 懒加载）。
 
+容器镜像使用 nginx 托管 `dist`，`Dockerfile` 健康检查访问 `http://127.0.0.1/`，避免容器内 `localhost` 解析差异导致误报。
+
 ## 测试
 
 vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）后请跑 `pnpm test`。

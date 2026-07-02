@@ -26,14 +26,15 @@ This file provides guidance to Codex when working with code in this repository.
 | 数据库 | MySQL 8 |
 | 缓存 | Redis 7（localhost:6379） |
 | 向量库 | ChromaDB（localhost:8000） |
+| 关键词索引 | MeiliSearch（localhost:7700） |
 | 对象存储 | MinIO（localhost:9000） |
 
 ## 架构
 
-三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。
+三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。
 
 ```
-Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MinIO] → LLM
+Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MeiliSearch, MinIO] → LLM
 ```
 
 ## 快速启动
@@ -41,7 +42,7 @@ Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MinIO] �
 > 各服务的完整命令、配置项、规范见对应子目录 `AGENTS.md`。下表为最小启动序列。
 
 ```bash
-# 1. 基础设施（MySQL/Redis/MinIO/ChromaDB 全 Docker 化）
+# 1. 基础设施（MySQL/Redis/MinIO/ChromaDB/MeiliSearch 全 Docker 化）
 docker-compose -f docker-compose.infra.yml up -d
 
 # 2. 前端（ai-workspace-web/，pnpm）
@@ -63,11 +64,11 @@ docker-compose -f docker-compose.infra.yml up -d
 docker-compose -f docker-compose.app.yml up -d --build      # 入口 http://localhost:3000
 ```
 
-两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务配置经环境变量注入；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
+两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务配置经环境变量注入；AI 服务通过 `MEILISEARCH_URL` 连接 MeiliSearch；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
 
 ### 本地基础设施（`docker-compose.infra.yml`）
 
-MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 9011 控制台）、ChromaDB（8000），各自持久化卷。
+MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 9011 控制台）、ChromaDB（8000）、MeiliSearch（7700，`meili-data`），各自持久化卷。
 
 ### 数据库
 
@@ -77,14 +78,14 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 
 - 前端：vitest（`pnpm test`），覆盖 utils/api/composables。
 - Go 后端：`go test ./...`，service 层已有覆盖。
-- AI 服务：无自动化测试。
+- AI 服务：unittest 覆盖 rerank、Hybrid Search/RRF、MeiliSearch 客户端；CI 暂为 uv 冻结安装 + 导入冒烟。
 - CI（`.github/workflows/ci.yml`）：Go gofmt/vet/test/build、前端 vue-tsc/vitest/build、AI 服务 uv 冻结安装 + 导入冒烟。
 
 ## 跨服务契约（关键，改任一端都要核对）
 
 - **SSE 流式**：Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE）。前端共用 `api/sse.ts:streamSSE`；FastAPI 产出 token 帧 + 旁路帧 `{type:'sources'|'usage'|'title'|'status'}`；Go handler 透传到浏览器。RAG 须先发 `sources` 帧再逐 token，流尾补 `{type:'usage'}`。
 - **多模型路由**：Go 按会话/请求模型名查 `chat_model`，把 `api_url`/`api_key` 以 `llm_config {api_base, api_key}` 随 `/chat`、`/rag/chat` 透传，FastAPI 按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。`llm_config` 仅内网流转。
-- **嵌入管道**：Go 异步调 FastAPI `POST /embedding/build`；状态流转 `kb_document.status`：PENDING→PROCESSING→DONE/FAILED；`kb_chunk_task.task_status`：PENDING/RUNNING/SUCCESS/FAILED。文档类型白名单须三处对齐：后端 `config.yaml` 的 `doc_exts`（pdf/txt/md/doc/docx/xls/xlsx）、FastAPI 嵌入 loader、前端 `accept`。
+- **嵌入管道**：Go 异步调 FastAPI `POST /embedding/build`；FastAPI 同步写入 ChromaDB 向量索引与 MeiliSearch 关键词索引，删除文档/知识库时两套索引必须一起清理；状态流转 `kb_document.status`：PENDING→PROCESSING→DONE/FAILED；`kb_chunk_task.task_status`：PENDING/RUNNING/SUCCESS/FAILED。文档类型白名单须三处对齐：后端 `config.yaml` 的 `doc_exts`（pdf/txt/md/doc/docx/xls/xlsx）、FastAPI 嵌入 loader、前端 `accept`。
 - **链路追踪**：OpenTelemetry 串联 Gin→FastAPI，W3C `traceparent` 传播；两端经端点开关（Go `config.tracing.endpoint`、FastAPI `TRACING_ENDPOINT`），留空 no-op。与既有 `X-Request-ID` 并存。
 - **FastAPI 内部接口**（不对客户端暴露）：`POST /chat`、`/rag/chat`、`/embedding/build`、`/agent/run`、`/workflow/run`，`DELETE /embedding/delete`。健康检查 `GET :8001/health`。
 
@@ -103,9 +104,9 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Auth**：`POST /api/auth/login`、`/logout`、`GET /api/auth/info`
 - **用户管理**：`/api/user/`（page/add/update/delete/status）—— 仅管理员；bcrypt，更新时用户名不可变
 - **Chat**：`POST /api/chat/send`（SSE），会话 CRUD `/api/chat/session/`
-- **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。
+- **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序。
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
-- **Monitor**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/health` —— 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO。
+- **Monitor**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch。
 - **Agent**：`/api/agent/`（CRUD + `POST /{id}/run`）—— 私有 `create_by`
 - **Workflow**：`/api/workflow/`（CRUD + `POST /{id}/run`）—— 私有。`definition` 为画布图 JSON（节点 start/llm/http/search/end），Vue Flow 画布编辑、FastAPI `engine.py` 拓扑执行
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`

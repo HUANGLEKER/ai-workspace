@@ -7,7 +7,7 @@
 Go 1.23 + Gin + GORM。负责**鉴权 / RBAC / 业务逻辑 / 资源归属**；所有 LLM 交互（流式、嵌入、RAG、agent、工作流）都转发给 FastAPI AI 服务，本层经 `pkg/fastapi/` 统一客户端与之 HTTP 通信。**后端不读 LLM，FastAPI 不读 MySQL。**
 
 ```
-Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MinIO] → LLM
+Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MeiliSearch, MinIO] → LLM
 ```
 
 ## 常用命令
@@ -22,7 +22,7 @@ gofmt -l -w .                # 格式化
 go test ./...                # 单元测试（service 层已有覆盖）
 ```
 
-配置：`config.yaml`（端口、DSN、Redis、JWT、FastAPI、MinIO、日志、CORS、ratelimit、tracing、security、upload）。容器内用 `config.docker.yaml`。默认凭证：MySQL `root/123456`，管理员 `admin/123456`（首登强制改密）。
+配置：`config.yaml`（端口、DSN、Redis、JWT、FastAPI、MinIO、MeiliSearch、日志、CORS、ratelimit、tracing、security、upload）。容器内用 `config.docker.yaml`。默认凭证：MySQL `root/123456`，管理员 `admin/123456`（首登强制改密）。
 
 ## 目录结构（`internal/`）
 
@@ -59,8 +59,12 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 ## 嵌入管道（Go 侧职责）
 
-文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。
+文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。
+
+## 系统监控
+
+`/api/monitor/server` 与 `/api/monitor/health` 仅管理员可访问。服务器指标取自 `gopsutil`；依赖健康探测 Redis、FastAPI、MinIO、MeiliSearch。新增基础设施依赖时要同步更新配置结构、监控服务与前端展示列。
 
 ## 数据库维护约定
 
-任何表结构变更**必须同步更新** `ai-workspace/sql/init.sql`（21 张表 DDL + 种子）。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。
+任何表结构变更**必须同步更新** `ai-workspace/sql/init.sql`（22 张表 DDL + 种子）。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。

@@ -2,7 +2,7 @@
  * 系统监控 API（仅管理员）
  *
  * 对应后端 workspace-monitor 模块的 MonitorController，无 DB 表。
- * ServerInfo 数据来自 JDK MXBeans；ServiceHealth 通过探测 Redis/FastAPI/MinIO 获得。
+ * ServerInfo 数据来自 Go/gopsutil；ServiceHealth 通过探测 Redis/FastAPI/MinIO/MeiliSearch 获得。
  */
 import request from './request'
 

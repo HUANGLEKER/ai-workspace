@@ -30,6 +30,9 @@ minio:
   bucket: "ai-workspace"
   use_ssl: false
 
+meilisearch:
+  url: "http://meilisearch:7700"
+
 log:
   level: "info"
   filename: "logs/app.log"

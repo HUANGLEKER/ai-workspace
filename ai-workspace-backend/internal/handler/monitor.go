@@ -17,7 +17,8 @@ func MonitorServer(c *gin.Context) {
 
 // MonitorHealth GET /api/monitor/health — 仅管理员，探测依赖服务健康状态
 //
-// 探测 Redis（PING）、FastAPI（GET /health）、MinIO（GET /minio/health/live），
+// 探测 Redis（PING）、FastAPI（GET /health）、MinIO（GET /minio/health/live）、
+// MeiliSearch（GET /health），
 // 每个探针超时 2 秒，结果含 status(UP/DOWN)、延迟(ms)和错误信息。
 func MonitorHealth(c *gin.Context) {
 	common.OK(c, service.MonitorSvc.GetServiceHealth())

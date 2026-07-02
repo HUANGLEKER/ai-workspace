@@ -18,7 +18,7 @@
 | **私有知识库 + RAG** | 上传文档自动向量化，问答时检索增强，答案可溯源（来源引用） |
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow（LangGraph 画布）、Cron Job 实现任务自动化 |
 | **可扩展工具生态** | 内置工具中心 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
-| **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB）本地持久化，密钥加密落库，多用户资源严格隔离 |
+| **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB/MeiliSearch）本地持久化，密钥加密落库，多用户资源严格隔离 |
 | **多模型路由** | 任意 OpenAI 兼容提供商可即插即用；按会话/请求动态选择模型 |
 
 ### 核心模块
@@ -29,7 +29,7 @@
 
 ## 2. 技术架构
 
-三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。
+三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。
 
 ### 架构图
 
@@ -62,6 +62,7 @@ graph TB
         REDIS[(Redis 7)]
         MINIO[(MinIO S3)]
         CHROMA[(ChromaDB)]
+        MEILI[(MeiliSearch)]
     end
 
     LLM[/外部 LLM / Embedding / Rerank<br/>OpenAI 兼容/]
@@ -78,8 +79,10 @@ graph TB
     SVC --> MINIO
     CHAT --> LLM
     RAG --> CHROMA
+    RAG --> MEILI
     RAG --> LLM
     EMB --> CHROMA
+    EMB --> MEILI
     EMB --> MINIO
     EMB --> LLM
     AG --> LLM
@@ -95,13 +98,17 @@ sequenceDiagram
     participant G as Go 后端 :8080
     participant F as FastAPI :8001
     participant C as ChromaDB
+    participant M as MeiliSearch
     participant L as LLM
 
     B->>G: POST /api/rag/chat (JWT, fetch SSE)
     G->>G: 鉴权 + 资源归属校验 + 限流
     G->>F: POST /rag/chat (透传 llm_config)
-    F->>C: 向量检索 (可选 rerank 精排)
-    C-->>F: Top-K 文档片段
+    F->>C: 向量检索
+    F->>M: 关键词检索
+    C-->>F: 向量候选
+    M-->>F: 关键词候选
+    F->>F: RRF 融合 + 可选 rerank 精排
     F->>L: prompt + 上下文 → 流式生成
     L-->>F: token 流
     F-->>G: SSE (sources 帧 + content 帧)
@@ -117,9 +124,10 @@ sequenceDiagram
 | **前端** | Vue 3.5 · TypeScript 5.7 · Vite 6 · TailwindCSS 4（`@tailwindcss/vite` + typography）· Radix Vue（headless 组件）· lucide-vue-next（图标）· Pinia · Vue Router 4 · Vue Flow（工作流画布）· markdown-it + highlight.js + mermaid（解析下放 Web Worker）· DOMPurify · Vitest |
 | **后端** | Go 1.23 · Gin · GORM（+ soft_delete 插件）· JWT · robfig/cron v3（动态调度）· zap + lumberjack（日志）· gopsutil（监控）· Viper（配置）· Swagger/swag |
 | **AI 服务** | Python · FastAPI 0.115 · LangGraph · LangChain · OpenAI SDK · langchain-mcp-adapters（MCP 工具）· httpx · uv（依赖管理） |
-| **数据库** | MySQL 8（21+ 张表，utf8mb4，软删除）|
+| **数据库** | MySQL 8（22 张表，utf8mb4，软删除）|
 | **缓存** | Redis 7（后端 DB 0 / AI 服务 DB 1，AOF 持久化）|
 | **向量库** | ChromaDB（HTTP 客户端模式）|
+| **关键词索引** | MeiliSearch（Hybrid Search 关键词召回，RRF 融合）|
 | **对象存储** | MinIO（S3 兼容）|
 | **可观测** | OpenTelemetry（Go `otelgin` + FastAPI 自动埋点，OTLP/HTTP 导出）· W3C traceparent 跨服务串联 · X-Request-ID 文本关联 |
 | **DevOps** | Docker Compose（基础设施 + 应用双栈）· nginx（前端反代 + SSE 透传）· GitHub Actions CI |
@@ -162,17 +170,17 @@ AI Workspace/
 ├── ai-service/                    # FastAPI AI 服务（LangGraph + LangChain）
 │   └── app/
 │       ├── chat/                  # LLM 调用 + SSE 流式
-│       ├── rag/                   # 向量检索 + rerank + 答案生成（多轮 history + sources/usage 帧）
-│       ├── embedding/             # 文档解析（pdf/docx/excel/纯文本）+ 切片 + 嵌入 + 写入 ChromaDB
+│       ├── rag/                   # Hybrid Search（向量 + 关键词 + RRF）+ rerank + 答案生成
+│       ├── embedding/             # 文档解析 + 切片 + 嵌入 + 写入 ChromaDB/MeiliSearch
 │       ├── agent/                 # 工具调用 agent（HTTP 工具 + MCP 工具）
 │       ├── workflow/              # LangGraph 工作流引擎（engine.py 拓扑执行）
 │       ├── llm/provider.py        # LLM 提供方抽象（LRU 缓存多模型客户端）
-│       ├── vectorstore/           # ChromaDB HTTP 客户端
+│       ├── vectorstore/           # ChromaDB 与 MeiliSearch 客户端
 │       ├── tracing.py             # OpenTelemetry 初始化（续接 Go 网关 traceparent）
 │       └── config/settings.py     # Pydantic BaseSettings（从 .env 加载）
 │
 ├── ai-workspace/sql/init.sql      # 全部表 DDL + 种子数据（MySQL 首次启动自动执行）
-├── docker-compose.infra.yml       # 基础设施：MySQL / Redis / MinIO / ChromaDB
+├── docker-compose.infra.yml       # 基础设施：MySQL / Redis / MinIO / ChromaDB / MeiliSearch
 ├── docker-compose.app.yml         # 应用：backend / ai-service / web（nginx）
 └── .github/workflows/ci.yml       # CI：Go vet+test+build / 前端 tsc+vitest+build / AI 导入冒烟
 ```
@@ -195,17 +203,17 @@ AI Workspace/
 
 ### 5.2 启动顺序（本地开发）
 
-推荐启动顺序：**基础设施（MySQL/Redis/MinIO/ChromaDB） → Go 后端 → FastAPI AI 服务 → 前端**。
+推荐启动顺序：**基础设施（MySQL/Redis/MinIO/ChromaDB/MeiliSearch） → Go 后端 → FastAPI AI 服务 → 前端**。
 
 ```mermaid
 flowchart LR
-    A[1. Docker 基础设施<br/>MySQL · Redis · MinIO · ChromaDB] --> B[2. Go 后端 :8080]
+    A[1. Docker 基础设施<br/>MySQL · Redis · MinIO · ChromaDB · MeiliSearch] --> B[2. Go 后端 :8080]
     B --> C[3. FastAPI AI 服务 :8001]
     C --> D[4. 前端 :3000]
     D --> E[访问 http://localhost:3000]
 ```
 
-#### ① 基础设施（MySQL / Redis / MinIO / ChromaDB）
+#### ① 基础设施（MySQL / Redis / MinIO / ChromaDB / MeiliSearch）
 
 ```bash
 docker-compose -f docker-compose.infra.yml up -d
@@ -215,6 +223,7 @@ docker-compose -f docker-compose.infra.yml up -d
 - Redis 7（6379，AOF 持久化）
 - MinIO（9000 S3 API / 9011 控制台，minioadmin/minioadmin）
 - ChromaDB（8000）
+- MeiliSearch（7700，关键词索引，`MEILISEARCH_MASTER_KEY` 可选）
 
 #### ② Go 后端（:8080）
 
@@ -269,6 +278,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 | `jwt` | `secret` · `expire: 86400` | JWT 密钥与有效期（24h）**生产务必更换** |
 | `fastapi` | `base_url` · `timeout: 120` | FastAPI 内网地址与超时 |
 | `minio` | `endpoint` · `access/secret_key` · `bucket` | 对象存储连接 |
+| `meilisearch` | `url` | MeiliSearch 健康探测地址，用于系统监控页展示依赖状态 |
 | `ratelimit` | `llm_per_minute: 20` · `llm_per_minute_admin: 60` | LLM 端点分级限流（每用户每分钟，≤0 关闭）|
 | `upload` | `max_size_mb: 50` · `file_exts` · `doc_exts` | 上传大小上限与扩展名白名单（`doc_exts` 为知识库文档，含 pdf/txt/md/doc/docx/xls/xlsx）|
 | `security` | `secret_key` | 敏感字段（api_key）AES-256-GCM 加密密钥，留空回退 `jwt.secret` |
@@ -276,7 +286,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 | `tracing` | `service_name` · `endpoint` | OpenTelemetry OTLP/HTTP 端点（如 `localhost:4318`），留空则不启用追踪 |
 | `log` | `level` · `filename` · 轮转 | zap + lumberjack 日志轮转 |
 
-> 容器内使用 `config.docker.yaml`（主机名替换为 compose 服务名 mysql/redis/minio）。
+> 容器内使用 `config.docker.yaml`（主机名替换为 compose 服务名 mysql/redis/minio/meilisearch）。
 
 ### 6.2 AI 服务 `.env`（Pydantic BaseSettings）
 
@@ -284,9 +294,10 @@ docker-compose -f docker-compose.app.yml up -d --build
 |---|---|---|
 | **Chat LLM** | `LLM_API_KEY` · `LLM_API_BASE` · `LLM_MODEL` · `LLM_TIMEOUT` · `LLM_MAX_RETRIES` | 任意 OpenAI 兼容接口（示例 DeepSeek）|
 | **Embedding** | `EMBEDDING_API_KEY` · `EMBEDDING_API_BASE` · `EMBEDDING_MODEL` | 独立嵌入提供商（DeepSeek 无嵌入端点，推荐硅基流动 `BAAI/bge-m3`）；留空回退 `LLM_*` |
-| **Rerank** | `RERANK_ENABLED` · `RERANK_MODEL` · `RERANK_RECALL_K` | 召回后精排（P2-3）；关闭时退化纯向量检索 |
+| **Rerank** | `RERANK_ENABLED` · `RERANK_MODEL` · `RERANK_API_KEY` · `RERANK_API_BASE` · `RERANK_RECALL_K` | 召回后精排；关闭时按融合结果截断 |
 | **Redis** | `REDIS_HOST/PORT/DB=1` | AI 服务用 **DB 1**（与后端 DB 0 隔离）|
 | **ChromaDB** | `CHROMA_HOST/PORT` · `CHROMA_COLLECTION_PREFIX` | 向量库地址与集合前缀（多租户隔离）|
+| **MeiliSearch** | `MEILISEARCH_URL` · `MEILISEARCH_MASTER_KEY` · `MEILISEARCH_INDEX` · `HYBRID_SEARCH_ENABLED` · `HYBRID_RRF_K` | 关键词索引与 Hybrid Search/RRF 配置；MeiliSearch 不可用时降级为纯向量召回 |
 | **MinIO** | `MINIO_ENDPOINT` · `ACCESS/SECRET_KEY` · `BUCKET` | 嵌入管道下载文档 |
 | **App** | `APP_HOST/PORT/DEBUG` · `CORS_ORIGINS` | 服务自身配置，生产 `APP_DEBUG=false` |
 | **Tracing** | `TRACING_ENDPOINT` · `TRACING_SERVICE_NAME` | OpenTelemetry OTLP/HTTP 端点（如 `http://localhost:4318`），留空则不启用；续接 Go 网关同一条 trace |
@@ -297,8 +308,8 @@ docker-compose -f docker-compose.app.yml up -d --build
 
 | 文件 | 职责 |
 |---|---|
-| `docker-compose.infra.yml` | MySQL/Redis/MinIO/ChromaDB；命名网络 `ai-workspace-net`；数据持久化到命名卷；`init.sql` 只读挂载 |
-| `docker-compose.app.yml` | backend/ai-service/web；以 `external` 方式加入同一网络；LLM 密钥从宿主环境透传；nginx 反代 `/api` 并开启 SSE 透传 |
+| `docker-compose.infra.yml` | MySQL/Redis/MinIO/ChromaDB/MeiliSearch；命名网络 `ai-workspace-net`；数据持久化到命名卷；`init.sql` 只读挂载 |
+| `docker-compose.app.yml` | backend/ai-service/web；以 `external` 方式加入同一网络；LLM 与 MeiliSearch 密钥从宿主环境透传；nginx 反代 `/api` 并开启 SSE 透传 |
 
 ---
 
@@ -322,13 +333,13 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Auth** | `POST /api/auth/login` · `/logout` · `GET /api/auth/info` | 返回 roles / mustChangePwd |
 | **用户管理** | `/api/user/`（page/add/update/delete/status）| 仅管理员，bcrypt 密码 |
 | **Chat** | `POST /api/chat/send`（SSE）· `/api/chat/session/`（CRUD）| 滚动摘要降 token |
-| **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库 |
+| **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· ChromaDB + MeiliSearch Hybrid Search · RRF 融合 + 可选 rerank · 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库 |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
 | **Agent** | `/api/agent/` + `POST /api/agent/{id}/run` | 用户私有 · HTTP/MCP 工具循环 |
 | **Workflow** | `/api/workflow/` + `POST /api/workflow/{id}/run` | LangGraph 画布定义 |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（+ `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
-| **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/health` | server/health 仅管理员 |
+| **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
 
 ### FastAPI 内部接口（仅后端调用，不对外暴露）
 
@@ -342,7 +353,7 @@ Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE），前端统一走 `api/sse
 
 ## 8. 数据库设计
 
-MySQL 8，**21+ 张表**，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。DDL 与种子数据全部在 `ai-workspace/sql/init.sql`。
+MySQL 8，**22 张表**，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。DDL 与种子数据全部在 `ai-workspace/sql/init.sql`。
 
 ### 表结构关系
 
@@ -370,7 +381,7 @@ erDiagram
 |---|---|---|
 | **RBAC** | `sys_user` · `sys_role` · `sys_user_role` · `sys_menu` · `sys_role_menu` | 用户/角色/菜单权限；`role_code` 带 `ROLE_` 前缀；`must_change_pwd` 强制改密；`api_key` 加密存储 |
 | **Chat** | `chat_session` · `chat_message` · `chat_model` | 会话/消息（`user_id`）；`summary`+`summary_upto_id` 滚动摘要；`chat_model` 多模型路由（Go 管理）|
-| **知识库** | `kb_knowledge_base` · `kb_document` · `kb_chunk_task` | RAG 管道（`create_by`）；`status` PENDING→PROCESSING→DONE/FAILED；`task_status` PENDING/RUNNING/SUCCESS/FAILED；嵌入分批防 OOM + `embeddingReconcileJob` 对账自愈卡死文档 |
+| **知识库** | `kb_knowledge_base` · `kb_document` · `kb_chunk_task` | RAG 管道（`create_by`）；`status` PENDING→PROCESSING→DONE/FAILED；`task_status` PENDING/RUNNING/SUCCESS/FAILED；嵌入分批防 OOM；同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；`embeddingReconcileJob` 对账自愈卡死文档 |
 | **知识库问答** | `rag_session` · `rag_message` | 问答会话/消息（`user_id`，每会话绑定 `kb_id`）；与 chat 同构、独立成表；`rag_session.system_prompt` 会话级提示词（来自提示词中心）；`rag_message.sources` 存来源引用 JSON；多轮取最近 N 条历史 |
 | **文件** | `file_info` | 文件中心，归属列 `upload_by` |
 | **Agent/Workflow** | `agent` · `workflow` | `tools`/`definition` 为 JSON 字符串（`create_by`）|
@@ -380,7 +391,7 @@ erDiagram
 
 ### 资源归属（强约束）
 
-用户私有资源严格隔离，归属语义统一收口在 `internal/repository`（泛型 `OwnedRepository[T]`：`FindOwned` 单条 404/403 三态、`OwnedScope[T]` 列表过滤）；`internal/service/owned.go` 委托到 repository 作为单一真相来源。**禁止手写 `Where("create_by = ?")` 字面量**（曾因此出现 IDOR）。归属列：KB/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat=`user_id`，文件=`upload_by`。
+用户私有资源严格隔离，唯一强制入口是 `internal/service/owned.go` 的泛型 helper（`getOwnedResource[T]` 单条 404/403 三态、`ownedScope[T]` 列表过滤）；下层 repository 继续提供泛型 `OwnedRepository[T]`。**禁止手写 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息=`user_id`，文件=`upload_by`。
 
 > 维护约定：任何表结构变更必须同步更新 `init.sql`。
 
@@ -419,6 +430,7 @@ flowchart TB
   - **Go**：`gofmt` 检查 → `go vet` → `go test` → `go build`
   - **前端**：`pnpm install --frozen-lockfile` → `vue-tsc --noEmit` → `vitest run` → `vite build`
   - **AI 服务**：`uv sync --frozen` → 导入冒烟（路由装配 + 配置加载）
+- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client`。
 
 ### 9.3 生产环境（加固清单）
 
@@ -429,8 +441,8 @@ flowchart TB
 | **网络** | `cors.allowed_origins` 与 `CORS_ORIGINS` 改为显式白名单；前端经 HTTPS（在 nginx 前置 TLS）|
 | **限流** | 按需调整 `ratelimit.llm_per_minute(_admin)` |
 | **强制改密** | 默认 admin 首登强制改密（`must_change_pwd`），勿保留默认口令 |
-| **持久化** | MySQL/Redis(AOF)/MinIO/ChromaDB 均挂命名卷；定期备份 |
-| **可观测** | `GET /health`（后端/AI）做容器健康检查；`/api/monitor/*` 看服务器与依赖健康；配置 `tracing.endpoint`/`TRACING_ENDPOINT` 接入 OTLP 后端（Jaeger/Tempo/Collector）串联全链路 |
+| **持久化** | MySQL/Redis(AOF)/MinIO/ChromaDB/MeiliSearch 均挂命名卷；定期备份 |
+| **可观测** | `GET /health`（后端/AI）做容器健康检查；`/api/monitor/*` 看服务器与 Redis/FastAPI/MinIO/MeiliSearch 依赖健康；配置 `tracing.endpoint`/`TRACING_ENDPOINT` 接入 OTLP 后端（Jaeger/Tempo/Collector）串联全链路 |
 | **SSE** | nginx `proxy_buffering off` 保证流式不被缓冲 |
 
 ---
@@ -438,8 +450,8 @@ flowchart TB
 ## 附录：开发规范要点
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
-- **后端**：归属过滤必走 `owned.go` / `repository.OwnedRepository`，禁止字面量 `Where`；表结构变更同步 `init.sql`。
-- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM。
+- **后端**：归属过滤必走 `internal/service/owned.go`，禁止字面量 `Where`；表结构变更同步 `init.sql`；新增基础设施依赖要同步配置结构、监控探测和前端展示。
+- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 
 ---
