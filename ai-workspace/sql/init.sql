@@ -28,70 +28,70 @@ DROP TABLE IF EXISTS `agent`;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `agent` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `name` varchar(100) NOT NULL COMMENT 'Agentåç§°',
-  `description` varchar(500) DEFAULT NULL COMMENT 'æè¿°',
-  `system_prompt` text COMMENT 'ç³»ç»Ÿæç¤ºè¯',
-  `model` varchar(100) DEFAULT NULL COMMENT 'ä½¿ç”¨çš„æ¨¡åž‹ï¼ˆä¸ºç©ºèµ°AIæœåŠ¡é»˜è®¤ï¼‰',
-  `tools` varchar(500) DEFAULT NULL COMMENT 'å·¥å…·åJSONæ•°ç»„ï¼Œå¦‚["search"]',
-  `mcp_servers` varchar(500) DEFAULT NULL COMMENT 'MCPæœåŠ¡å™¨åJSONæ•°ç»„',
-  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦å¯ç”¨',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `name` varchar(100) NOT NULL COMMENT 'Agent名称',
+  `description` varchar(500) DEFAULT NULL COMMENT '描述',
+  `system_prompt` text COMMENT '系统提示词',
+  `model` varchar(100) DEFAULT NULL COMMENT '使用的模型（为空走AI服务默认）',
+  `tools` varchar(500) DEFAULT NULL COMMENT '工具名JSON数组，如["search"]',
+  `mcp_servers` varchar(500) DEFAULT NULL COMMENT 'MCP服务器名JSON数组',
+  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '是否启用',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agentå®šä¹‰è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent定义表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `chat_message`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_message` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `session_id` bigint NOT NULL COMMENT 'ä¼šè¯ID',
+  `session_id` bigint NOT NULL COMMENT '会话ID',
   `role` varchar(20) NOT NULL COMMENT 'user/assistant/system',
-  `content` longtext NOT NULL COMMENT 'æ¶ˆæ¯å†…å®¹',
-  `token_count` int DEFAULT NULL COMMENT 'æ¶ˆè€—Tokenæ•°',
+  `content` longtext NOT NULL COMMENT '消息内容',
+  `token_count` int DEFAULT NULL COMMENT '消耗Token数',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_session_id` (`session_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='èŠå¤©æ¶ˆæ¯è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='聊天消息表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `chat_model`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_model` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `model_name` varchar(100) NOT NULL COMMENT 'æ¨¡åž‹åç§°',
-  `provider` varchar(50) NOT NULL COMMENT 'æä¾›å•†ï¼ˆOpenAI/Ollamaç­‰ï¼‰',
-  `api_url` varchar(500) DEFAULT NULL COMMENT 'APIåœ°å€',
-  `api_key` varchar(500) DEFAULT NULL COMMENT 'API Keyï¼ˆåŠ å¯†å­˜å‚¨ï¼‰',
-  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦å¯ç”¨',
+  `model_name` varchar(100) NOT NULL COMMENT '模型名称',
+  `provider` varchar(50) NOT NULL COMMENT '提供商（OpenAI/Ollama等）',
+  `api_url` varchar(500) DEFAULT NULL COMMENT 'API地址',
+  `api_key` varchar(500) DEFAULT NULL COMMENT 'API Key（加密存储）',
+  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '是否启用',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='æ¨¡åž‹é…ç½®è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='模型配置表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `chat_session`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_session` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `user_id` bigint NOT NULL COMMENT 'ç”¨æˆ·ID',
-  `title` varchar(255) NOT NULL DEFAULT 'æ–°å¯¹è¯' COMMENT 'ä¼šè¯æ ‡é¢˜',
-  `model_name` varchar(100) DEFAULT NULL COMMENT 'ä½¿ç”¨çš„æ¨¡åž‹',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `title` varchar(255) NOT NULL DEFAULT '新对话' COMMENT '会话标题',
+  `model_name` varchar(100) DEFAULT NULL COMMENT '使用的模型',
   `system_prompt` text COMMENT '会话级系统提示词',
   `summary` text COMMENT '滚动摘要',
   `summary_upto_id` bigint NOT NULL DEFAULT 0 COMMENT '摘要覆盖到的最大消息ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_user_id` (`user_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='èŠå¤©ä¼šè¯è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='聊天会话表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `rag_message`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -133,250 +133,250 @@ DROP TABLE IF EXISTS `file_info`;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `file_info` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `file_name` varchar(255) NOT NULL COMMENT 'åŽŸå§‹æ–‡ä»¶å',
-  `file_path` varchar(500) NOT NULL COMMENT 'MinIOå­˜å‚¨è·¯å¾„',
-  `file_size` bigint DEFAULT NULL COMMENT 'æ–‡ä»¶å¤§å°ï¼ˆå­—èŠ‚ï¼‰',
-  `file_type` varchar(50) DEFAULT NULL COMMENT 'æ–‡ä»¶ç±»åž‹/MIME',
-  `upload_by` bigint DEFAULT NULL COMMENT 'ä¸Šä¼ äººID',
+  `file_name` varchar(255) NOT NULL COMMENT '原始文件名',
+  `file_path` varchar(500) NOT NULL COMMENT 'MinIO存储路径',
+  `file_size` bigint DEFAULT NULL COMMENT '文件大小（字节）',
+  `file_type` varchar(50) DEFAULT NULL COMMENT '文件类型/MIME',
+  `upload_by` bigint DEFAULT NULL COMMENT '上传人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_upload_by` (`upload_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='æ–‡ä»¶ä¿¡æ¯è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文件信息表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_chunk_task`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `kb_chunk_task` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `document_id` bigint NOT NULL COMMENT 'æ–‡æ¡£ID',
+  `document_id` bigint NOT NULL COMMENT '文档ID',
   `task_status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/SUCCESS/FAILED',
-  `error_msg` text COMMENT 'å¤±è´¥åŽŸå› ',
+  `error_msg` text COMMENT '失败原因',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_document_id` (`document_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='æ–‡æ¡£åˆ‡ç‰‡ä»»åŠ¡è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档切片任务表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_document`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `kb_document` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `kb_id` bigint NOT NULL COMMENT 'çŸ¥è¯†åº“ID',
-  `file_name` varchar(255) NOT NULL COMMENT 'æ–‡ä»¶å',
-  `file_path` varchar(500) NOT NULL COMMENT 'æ–‡ä»¶å­˜å‚¨è·¯å¾„ï¼ˆMinIOï¼‰',
-  `file_size` bigint DEFAULT NULL COMMENT 'æ–‡ä»¶å¤§å°ï¼ˆå­—èŠ‚ï¼‰',
-  `file_type` varchar(50) DEFAULT NULL COMMENT 'æ–‡ä»¶ç±»åž‹',
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `file_name` varchar(255) NOT NULL COMMENT '文件名',
+  `file_path` varchar(500) NOT NULL COMMENT '文件存储路径（MinIO）',
+  `file_size` bigint DEFAULT NULL COMMENT '文件大小（字节）',
+  `file_type` varchar(50) DEFAULT NULL COMMENT '文件类型',
   `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/DONE/FAILED',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_kb_id` (`kb_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='çŸ¥è¯†åº“æ–‡æ¡£è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库文档表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_knowledge_base`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `kb_knowledge_base` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `kb_name` varchar(100) NOT NULL COMMENT 'çŸ¥è¯†åº“åç§°',
-  `description` text COMMENT 'æè¿°',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `kb_name` varchar(100) NOT NULL COMMENT '知识库名称',
+  `description` text COMMENT '描述',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='çŸ¥è¯†åº“è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `mcp_server`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `mcp_server` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `name` varchar(100) NOT NULL COMMENT 'åç§°',
-  `description` varchar(500) DEFAULT NULL COMMENT 'æè¿°',
-  `transport` varchar(20) NOT NULL DEFAULT 'sse' COMMENT 'ä¼ è¾“æ–¹å¼ï¼šsse/stdio',
-  `url` varchar(500) DEFAULT NULL COMMENT 'sseä¼ è¾“çš„æœåŠ¡åœ°å€',
-  `command` varchar(500) DEFAULT NULL COMMENT 'stdioä¼ è¾“çš„å¯åŠ¨å‘½ä»¤',
-  `config` longtext COMMENT 'JSONé…ç½®ï¼ˆheaders/env/argsï¼‰',
-  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦å¯ç”¨',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `name` varchar(100) NOT NULL COMMENT '名称',
+  `description` varchar(500) DEFAULT NULL COMMENT '描述',
+  `transport` varchar(20) NOT NULL DEFAULT 'sse' COMMENT '传输方式：sse/stdio',
+  `url` varchar(500) DEFAULT NULL COMMENT 'sse传输的服务地址',
+  `command` varchar(500) DEFAULT NULL COMMENT 'stdio传输的启动命令',
+  `config` longtext COMMENT 'JSON配置（headers/env/args）',
+  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '是否启用',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='MCPæœåŠ¡å™¨è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='MCP服务器表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `prompt`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `prompt` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `title` varchar(150) NOT NULL COMMENT 'æ ‡é¢˜',
-  `content` longtext NOT NULL COMMENT 'æç¤ºè¯å†…å®¹',
-  `category` varchar(50) DEFAULT NULL COMMENT 'åˆ†ç±»',
-  `description` varchar(500) DEFAULT NULL COMMENT 'æè¿°',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `title` varchar(150) NOT NULL COMMENT '标题',
+  `content` longtext NOT NULL COMMENT '提示词内容',
+  `category` varchar(50) DEFAULT NULL COMMENT '分类',
+  `description` varchar(500) DEFAULT NULL COMMENT '描述',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='æç¤ºè¯è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='提示词表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_job`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_job` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `job_name` varchar(100) NOT NULL COMMENT 'ä»»åŠ¡åç§°',
-  `job_group` varchar(50) DEFAULT 'DEFAULT' COMMENT 'ä»»åŠ¡åˆ†ç»„',
-  `invoke_target` varchar(100) NOT NULL COMMENT 'è°ƒç”¨çš„JobHandleråç§°',
-  `cron_expression` varchar(100) NOT NULL COMMENT 'Spring 6æ®µcronè¡¨è¾¾å¼',
-  `job_params` varchar(500) DEFAULT NULL COMMENT 'ä¼ ç»™å¤„ç†å™¨çš„å‚æ•°',
-  `status` tinyint NOT NULL DEFAULT '1' COMMENT '0=è¿è¡Œä¸­ 1=æš‚åœ',
-  `remark` varchar(500) DEFAULT NULL COMMENT 'å¤‡æ³¨',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `job_name` varchar(100) NOT NULL COMMENT '任务名称',
+  `job_group` varchar(50) DEFAULT 'DEFAULT' COMMENT '任务分组',
+  `invoke_target` varchar(100) NOT NULL COMMENT '调用的JobHandler名称',
+  `cron_expression` varchar(100) NOT NULL COMMENT 'Spring 6段cron表达式',
+  `job_params` varchar(500) DEFAULT NULL COMMENT '传给处理器的参数',
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '0=运行中 1=暂停',
+  `remark` varchar(500) DEFAULT NULL COMMENT '备注',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='å®šæ—¶ä»»åŠ¡è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='定时任务表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_job_log`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_job_log` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `job_id` bigint DEFAULT NULL COMMENT 'ä»»åŠ¡ID',
-  `job_name` varchar(100) DEFAULT NULL COMMENT 'ä»»åŠ¡åç§°',
-  `invoke_target` varchar(100) DEFAULT NULL COMMENT 'è°ƒç”¨ç›®æ ‡',
-  `job_params` varchar(500) DEFAULT NULL COMMENT 'å‚æ•°',
-  `status` tinyint DEFAULT NULL COMMENT '0=æˆåŠŸ 1=å¤±è´¥',
-  `job_message` varchar(500) DEFAULT NULL COMMENT 'æ‰§è¡Œä¿¡æ¯',
-  `exception_info` text COMMENT 'å¼‚å¸¸å †æ ˆ',
-  `cost_ms` bigint DEFAULT NULL COMMENT 'è€—æ—¶(æ¯«ç§’)',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
+  `job_id` bigint DEFAULT NULL COMMENT '任务ID',
+  `job_name` varchar(100) DEFAULT NULL COMMENT '任务名称',
+  `invoke_target` varchar(100) DEFAULT NULL COMMENT '调用目标',
+  `job_params` varchar(500) DEFAULT NULL COMMENT '参数',
+  `status` tinyint DEFAULT NULL COMMENT '0=成功 1=失败',
+  `job_message` varchar(500) DEFAULT NULL COMMENT '执行信息',
+  `exception_info` text COMMENT '异常堆栈',
+  `cost_ms` bigint DEFAULT NULL COMMENT '耗时(毫秒)',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   PRIMARY KEY (`id`),
   KEY `idx_job_id` (`job_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='å®šæ—¶ä»»åŠ¡æ‰§è¡Œæ—¥å¿—è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='定时任务执行日志表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_menu`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_menu` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `parent_id` bigint NOT NULL DEFAULT '0' COMMENT 'çˆ¶èœå•ID',
-  `menu_name` varchar(50) NOT NULL COMMENT 'èœå•åç§°',
-  `path` varchar(200) DEFAULT NULL COMMENT 'è·¯ç”±è·¯å¾„',
-  `component` varchar(200) DEFAULT NULL COMMENT 'ç»„ä»¶è·¯å¾„',
-  `permission` varchar(100) DEFAULT NULL COMMENT 'æƒé™æ ‡è¯†',
-  `menu_type` char(1) NOT NULL COMMENT 'Mç›®å½• Cèœå• FæŒ‰é’®',
-  `sort` int NOT NULL DEFAULT '0' COMMENT 'æŽ’åº',
-  `icon` varchar(100) DEFAULT NULL COMMENT 'å›¾æ ‡',
-  `visible` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦æ˜¾ç¤º',
+  `parent_id` bigint NOT NULL DEFAULT '0' COMMENT '父菜单ID',
+  `menu_name` varchar(50) NOT NULL COMMENT '菜单名称',
+  `path` varchar(200) DEFAULT NULL COMMENT '路由路径',
+  `component` varchar(200) DEFAULT NULL COMMENT '组件路径',
+  `permission` varchar(100) DEFAULT NULL COMMENT '权限标识',
+  `menu_type` char(1) NOT NULL COMMENT 'M目录 C菜单 F按钮',
+  `sort` int NOT NULL DEFAULT '0' COMMENT '排序',
+  `icon` varchar(100) DEFAULT NULL COMMENT '图标',
+  `visible` tinyint NOT NULL DEFAULT '1' COMMENT '是否显示',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='èœå•è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='菜单表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_role`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_role` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `role_name` varchar(50) NOT NULL COMMENT 'è§’è‰²åç§°',
-  `role_code` varchar(50) NOT NULL COMMENT 'è§’è‰²æ ‡è¯†',
-  `remark` varchar(255) DEFAULT NULL COMMENT 'å¤‡æ³¨',
+  `role_name` varchar(50) NOT NULL COMMENT '角色名称',
+  `role_code` varchar(50) NOT NULL COMMENT '角色标识',
+  `remark` varchar(255) DEFAULT NULL COMMENT '备注',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_role_code` (`role_code`,`deleted`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='è§’è‰²è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='角色表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_role_menu`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_role_menu` (
-  `role_id` bigint NOT NULL COMMENT 'è§’è‰²ID',
-  `menu_id` bigint NOT NULL COMMENT 'èœå•ID',
+  `role_id` bigint NOT NULL COMMENT '角色ID',
+  `menu_id` bigint NOT NULL COMMENT '菜单ID',
   PRIMARY KEY (`role_id`,`menu_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='è§’è‰²èœå•å…³è”è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='角色菜单关联表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_user`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_user` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `username` varchar(50) NOT NULL COMMENT 'ç”¨æˆ·å',
-  `password` varchar(255) NOT NULL COMMENT 'å¯†ç ï¼ˆBCryptï¼‰',
-  `nickname` varchar(50) DEFAULT NULL COMMENT 'æ˜µç§°',
-  `avatar` varchar(500) DEFAULT NULL COMMENT 'å¤´åƒURL',
-  `email` varchar(100) DEFAULT NULL COMMENT 'é‚®ç®±',
-  `phone` varchar(20) DEFAULT NULL COMMENT 'æ‰‹æœºå·',
-  `status` tinyint NOT NULL DEFAULT '1' COMMENT 'çŠ¶æ€ 1æ­£å¸¸ 0ç¦ç”¨',
-  `remark` varchar(500) DEFAULT NULL COMMENT 'å¤‡æ³¨',
+  `username` varchar(50) NOT NULL COMMENT '用户名',
+  `password` varchar(255) NOT NULL COMMENT '密码（BCrypt）',
+  `nickname` varchar(50) DEFAULT NULL COMMENT '昵称',
+  `avatar` varchar(500) DEFAULT NULL COMMENT '头像URL',
+  `email` varchar(100) DEFAULT NULL COMMENT '邮箱',
+  `phone` varchar(20) DEFAULT NULL COMMENT '手机号',
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '状态 1正常 0禁用',
+  `remark` varchar(500) DEFAULT NULL COMMENT '备注',
   `must_change_pwd` tinyint NOT NULL DEFAULT '0' COMMENT '是否强制改密',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_username` (`username`,`deleted`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='ç³»ç»Ÿç”¨æˆ·è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='系统用户表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `sys_user_role`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `sys_user_role` (
-  `user_id` bigint NOT NULL COMMENT 'ç”¨æˆ·ID',
-  `role_id` bigint NOT NULL COMMENT 'è§’è‰²ID',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `role_id` bigint NOT NULL COMMENT '角色ID',
   PRIMARY KEY (`user_id`,`role_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='ç”¨æˆ·è§’è‰²å…³è”è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='用户角色关联表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `tool`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `tool` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `name` varchar(100) NOT NULL COMMENT 'å·¥å…·åç§°',
-  `description` varchar(500) DEFAULT NULL COMMENT 'æè¿°',
-  `tool_type` varchar(30) NOT NULL DEFAULT 'http' COMMENT 'ç±»åž‹ï¼šhttp/builtin',
-  `endpoint` varchar(500) DEFAULT NULL COMMENT 'httpå·¥å…·è°ƒç”¨åœ°å€',
-  `config` longtext COMMENT 'JSONå‚æ•°schema/é…ç½®',
-  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦å¯ç”¨',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `name` varchar(100) NOT NULL COMMENT '工具名称',
+  `description` varchar(500) DEFAULT NULL COMMENT '描述',
+  `tool_type` varchar(30) NOT NULL DEFAULT 'http' COMMENT '类型：http/builtin',
+  `endpoint` varchar(500) DEFAULT NULL COMMENT 'http工具调用地址',
+  `config` longtext COMMENT 'JSON参数schema/配置',
+  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '是否启用',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='å·¥å…·æ³¨å†Œè¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工具注册表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `workflow`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `workflow` (
   `id` bigint NOT NULL AUTO_INCREMENT,
-  `name` varchar(100) NOT NULL COMMENT 'å·¥ä½œæµåç§°',
-  `description` varchar(500) DEFAULT NULL COMMENT 'æè¿°',
-  `definition` longtext COMMENT 'å·¥ä½œæµå®šä¹‰JSONï¼ˆèŠ‚ç‚¹/è¿žçº¿ï¼‰',
-  `model` varchar(100) DEFAULT NULL COMMENT 'ä½¿ç”¨çš„æ¨¡åž‹ï¼ˆä¸ºç©ºèµ°AIæœåŠ¡é»˜è®¤ï¼‰',
-  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT 'æ˜¯å¦å¯ç”¨',
-  `create_by` bigint DEFAULT NULL COMMENT 'åˆ›å»ºäººID',
+  `name` varchar(100) NOT NULL COMMENT '工作流名称',
+  `description` varchar(500) DEFAULT NULL COMMENT '描述',
+  `definition` longtext COMMENT '工作流定义JSON（节点/连线）',
+  `model` varchar(100) DEFAULT NULL COMMENT '使用的模型（为空走AI服务默认）',
+  `enabled` tinyint NOT NULL DEFAULT '1' COMMENT '是否启用',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
-  `create_time` datetime DEFAULT NULL COMMENT 'åˆ›å»ºæ—¶é—´',
-  `update_time` datetime DEFAULT NULL COMMENT 'æ›´æ–°æ—¶é—´',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='å·¥ä½œæµå®šä¹‰è¡¨';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工作流定义表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
