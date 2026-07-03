@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/middleware"
@@ -130,7 +132,7 @@ func RunAgentStream(c *gin.Context) {
 	flusher, canFlush := w.(http.Flusher)
 	ctx := c.Request.Context()
 
-	_ = fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
+	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
@@ -141,4 +143,12 @@ func RunAgentStream(c *gin.Context) {
 		}
 		return nil
 	})
+	if streamErr != nil && ctx.Err() == nil {
+		zap.L().Error("Agent 流式调用失败", zap.Error(streamErr))
+		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+		fmt.Fprintf(w, "data: %s\n\n", errFrame)
+		if canFlush {
+			flusher.Flush()
+		}
+	}
 }

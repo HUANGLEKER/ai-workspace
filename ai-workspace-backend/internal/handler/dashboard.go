@@ -15,6 +15,10 @@ import (
 //   - kb_knowledge_base / kb_document: create_by
 //   - file_info: upload_by
 func DashboardStats(c *gin.Context) {
-	stats := service.DashboardSvc.GetStats(middleware.CurrentUserID(c))
+	stats, err := service.DashboardSvc.GetStats(middleware.CurrentUserID(c))
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
 	common.OK(c, stats)
 }

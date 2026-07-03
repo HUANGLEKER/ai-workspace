@@ -13,30 +13,22 @@ var PromptSvc *PromptService
 
 // PromptService 业务逻辑层；持久化经 repository 完成（P0 分层重构），不直接触碰 GORM
 type PromptService struct {
-	repo repository.OwnedRepository[model.Prompt]
+	repo repository.PromptRepository
 }
 
 // NewPromptService 构造服务；签名保持收 *gorm.DB（与 DI 装配/测试一致），内部建仓储
 func NewPromptService(db *gorm.DB) *PromptService {
-	return &PromptService{repo: repository.NewOwnedRepository[model.Prompt](db)}
+	return &PromptService{repo: repository.NewPromptRepository(db)}
 }
 
 // ListByUser 查询当前用户的提示词列表，支持标题关键字与分类过滤
 func (s *PromptService) ListByUser(userID int64, keyword, category string) ([]model.Prompt, error) {
-	return s.repo.List(userID, func(q *gorm.DB) *gorm.DB {
-		if keyword != "" {
-			q = q.Where("title LIKE ?", "%"+keyword+"%")
-		}
-		if category != "" {
-			q = q.Where("category = ?", category)
-		}
-		return q.Order("create_time DESC")
-	})
+	return s.repo.ListByUser(userID, keyword, category)
 }
 
 // GetOwned 查询并校验提示词归属，防止 IDOR
 func (s *PromptService) GetOwned(id, userID int64) (*model.Prompt, error) {
-	return s.repo.FindOwned(id, userID, "提示词")
+	return s.repo.FindOwned(id, userID)
 }
 
 // Create 新建提示词，强制 CreateBy 为当前用户

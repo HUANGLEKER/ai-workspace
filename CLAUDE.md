@@ -91,7 +91,7 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 
 ## 资源归属（防 IDOR，Go 后端强约束）
 
-用户私有资源按当前用户隔离。归属列名不一致：KB/文档/Agent/Workflow/Prompt/Tool/MCP→`create_by`；Chat/RAG 会话/消息→`user_id`；文件→`upload_by`。**唯一强制入口**是 `internal/service/owned.go` 的泛型 helper（`getOwnedResource[T]` 单条 404/403 三态、`ownedScope[T]` 列表过滤）；**禁止手写 `Where("create_by = ?")` 字面量**。详见后端 CLAUDE.md。
+用户私有资源按当前用户隔离。归属列名不一致：KB/文档/Agent/Workflow/Prompt/Tool/MCP→`create_by`；Chat/RAG 会话/消息→`user_id`；文件→`upload_by`。**唯一强制入口**下沉在 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，Chat/KB/File/User/Usage/Dashboard/Job/RAG/Agent/Prompt/Tool/MCP/Workflow 等专用 repository 封装查询、分页、状态更新与事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。详见后端 CLAUDE.md。
 
 ## RBAC / 鉴权
 

@@ -27,9 +27,9 @@ go test ./...                # 单元测试（service 层已有覆盖）
 ## 目录结构（`internal/`）
 
 - `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/file/agent/workflow/job/prompt/tool/mcp/user/monitor/dashboard）；`sse.go` 为 SSE 透传
-- `service/` —— 业务逻辑层
+- `service/` —— 业务编排层：处理鉴权后的业务规则、FastAPI/MinIO/调度器调用，持有 repository 接口，不直接写 GORM 查询
 - `model/` —— GORM 模型（软删除走 `gorm.io/plugin/soft_delete` **milli 模式**）
-- `repository/` —— DAO 层：泛型 `OwnedRepository[T]`（`owned.go`）封装用户私有资源 CRUD 与归属语义
+- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Agent/Prompt/Tool/MCP/Workflow 的查询、分页、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
 - `router/` —— `router.go` 分层 public → auth → admin；`register.go` 注册各模块
 - `middleware/` —— JWT、CORS、RequestLogger、Recovery、AdminRequired、RateLimit、RequestID
 - `config/` —— Viper 配置加载，全局 `config.Global`
@@ -45,7 +45,7 @@ go test ./...                # 单元测试（service 层已有覆盖）
 - Chat / RAG 会话/消息：`user_id`
 - 文件：`upload_by`
 
-**唯一强制入口**是 `service/owned.go` 的泛型 helper：单条校验用 `getOwnedResource[T]`（404/403 三态），列表/统计过滤用 `db.Scopes(ownedScope[T](userID))`。列名由模型实现 `model.Owned` 接口声明（`model/owned.go`），嵌入 `UserOwnedModel` 即自动获得 `create_by` 归属。**禁止在 service 层手写 `Where("create_by = ?")` 等字面量归属条件。**
+**唯一强制入口**下沉到 `repository/`：`repository/owned.go` 统一单条 404/403 与归属列语义，专用 repository 负责列表/统计过滤、分页、状态更新与事务删除。列名由模型实现 `model.Owned` 接口声明（`model/owned.go`），嵌入 `UserOwnedModel` 即自动获得 `create_by` 归属。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 等字面量归属条件。**
 
 ## RBAC / 鉴权
 

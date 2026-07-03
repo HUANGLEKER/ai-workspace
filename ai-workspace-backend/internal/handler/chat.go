@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/middleware"
@@ -262,7 +263,9 @@ func ChatSend(c *gin.Context) {
 
 	// 断连保存：不论客户端是否中途断开，只要有已生成内容就持久化
 	if assistantReply.Len() > 0 {
-		_ = service.ChatSvc.SaveMessageWithTokens(req.SessionID, "assistant", assistantReply.String(), completionTokens)
+		if err := service.ChatSvc.SaveMessageWithTokens(req.SessionID, "assistant", assistantReply.String(), completionTokens); err != nil {
+			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
+		}
 		// Memory（P3-2）：异步滚动摘要，消息数超阈值时压缩旧消息控制 token 成本
 		llmCfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model))
 		go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, llmCfg)

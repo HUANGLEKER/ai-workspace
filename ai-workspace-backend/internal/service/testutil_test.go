@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,10 +30,16 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
-		&model.FileInfo{}, &model.Agent{}, &model.McpServer{},
+		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
+		&model.Agent{}, &model.McpServer{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("获取 sqlite 连接失败: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
 	return db
 }
 
@@ -42,10 +50,20 @@ type fakeAI struct {
 	postData  json.RawMessage // PostForData 返回的数据（如 /summarize 响应）
 	postErr   error           // PostForData 返回的错误
 	calls     []string        // 记录调用的 path
+
+	mu          sync.Mutex
+	sendBlock   chan struct{}
+	started     int
+	inFlight    int
+	maxInFlight int
 }
 
 func (f *fakeAI) Send(_ context.Context, path string, _ any, _ time.Duration) error {
-	f.calls = append(f.calls, path)
+	f.beginSend(path)
+	defer f.endSend()
+	if f.sendBlock != nil {
+		<-f.sendBlock
+	}
 	if f.sendPanic {
 		panic("fake panic")
 	}
@@ -53,13 +71,74 @@ func (f *fakeAI) Send(_ context.Context, path string, _ any, _ time.Duration) er
 }
 
 func (f *fakeAI) SendMethod(_ context.Context, _, path string, _ any, _ time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, path)
 	return f.sendErr
 }
 
 func (f *fakeAI) PostForData(_ context.Context, path string, _ any) (json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, path)
 	return f.postData, f.postErr
+}
+
+func (f *fakeAI) beginSend(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, path)
+	f.started++
+	f.inFlight++
+	if f.inFlight > f.maxInFlight {
+		f.maxInFlight = f.inFlight
+	}
+}
+
+func (f *fakeAI) endSend() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inFlight--
+}
+
+func (f *fakeAI) waitStarted(n int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		started := f.started
+		f.mu.Unlock()
+		if started >= n {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
+}
+
+func (f *fakeAI) waitInFlight(n int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		inFlight := f.inFlight
+		f.mu.Unlock()
+		if inFlight == n {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
+}
+
+func (f *fakeAI) maxConcurrentSends() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.maxInFlight
+}
+
+func (f *fakeAI) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
 }
 
 // fakeStore 是 ObjectStore 的可编程假实现
@@ -67,12 +146,14 @@ type fakeStore struct {
 	uploadErr error
 	uploaded  []string
 	deleted   []string
+	readerTyp string
 }
 
-func (f *fakeStore) Upload(_ context.Context, name string, _ io.Reader, _ int64, _ string) error {
+func (f *fakeStore) Upload(_ context.Context, name string, reader io.Reader, _ int64, _ string) error {
 	if f.uploadErr != nil {
 		return f.uploadErr
 	}
+	f.readerTyp = fmt.Sprintf("%T", reader)
 	f.uploaded = append(f.uploaded, name)
 	return nil
 }

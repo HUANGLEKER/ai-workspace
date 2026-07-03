@@ -15,23 +15,23 @@ var AgentSvc *AgentService
 
 // AgentService 业务逻辑层；持久化经 repository 完成（P0 分层重构），ai 经构造函数注入
 type AgentService struct {
-	repo repository.OwnedRepository[model.Agent]
+	repo repository.AgentRepository
 	ai   RunCaller
 }
 
 // NewAgentService 构造服务
 func NewAgentService(db *gorm.DB, ai RunCaller) *AgentService {
-	return &AgentService{repo: repository.NewOwnedRepository[model.Agent](db), ai: ai}
+	return &AgentService{repo: repository.NewAgentRepository(db), ai: ai}
 }
 
 // ListByUser 查询当前用户拥有的所有 Agent
 func (s *AgentService) ListByUser(userID int64) ([]model.Agent, error) {
-	return s.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return s.repo.ListByUser(userID)
 }
 
 // GetByID 按 ID 查询 Agent（不校验归属，用于展示）
 func (s *AgentService) GetByID(id int64) (*model.Agent, error) {
-	return s.repo.FindByID(id, "Agent")
+	return s.repo.FindByID(id)
 }
 
 // Create 新建 Agent，强制 CreateBy 为当前用户
@@ -69,7 +69,7 @@ func (s *AgentService) Delete(id, userID int64) error {
 
 // GetOwned 校验 Agent 归属，防止 IDOR
 func (s *AgentService) GetOwned(id, userID int64) (*model.Agent, error) {
-	return s.repo.FindOwned(id, userID, "Agent")
+	return s.repo.FindOwned(id, userID)
 }
 
 // BuildRunBody 校验归属、解析工具与 MCP 服务器，组装发给 FastAPI 的请求体。

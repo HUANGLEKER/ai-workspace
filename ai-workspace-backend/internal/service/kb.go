@@ -1,8 +1,8 @@
 package service
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/repository"
 )
 
 // KBSvc 是知识库服务单例，由 service.Init() 在基础设施就绪后组装
@@ -22,21 +23,45 @@ var KBSvc *KBService
 
 // KBService 知识库业务逻辑；db/FastAPI/对象存储均经构造函数注入，便于单测替换
 type KBService struct {
-	db    *gorm.DB
-	ai    EmbeddingCaller
-	store ObjectStore
+	repo         repository.KBRepository
+	ai           EmbeddingCaller
+	store        ObjectStore
+	embeddingSem chan struct{}
 }
+
+const maxEmbeddingConcurrency = 5
 
 // NewKBService 构造知识库服务
 func NewKBService(db *gorm.DB, ai EmbeddingCaller, store ObjectStore) *KBService {
-	return &KBService{db: db, ai: ai, store: store}
+	return &KBService{repo: repository.NewKBRepository(db), ai: ai, store: store, embeddingSem: make(chan struct{}, maxEmbeddingConcurrency)}
+}
+
+func (s *KBService) acquireEmbeddingSlot() func() {
+	if s.embeddingSem == nil {
+		return func() {}
+	}
+	s.embeddingSem <- struct{}{}
+	return func() { <-s.embeddingSem }
+}
+
+func (s *KBService) setDocumentEmbeddingStatus(docID int64, status string) {
+	if err := s.repo.UpdateDocumentStatus(docID, status); err != nil {
+		zap.L().Error("更新文档嵌入状态失败", zap.Int64("docId", docID), zap.String("status", status), zap.Error(err))
+	}
+}
+
+func (s *KBService) setEmbeddingTaskStatus(taskID int64, values map[string]any) {
+	if taskID <= 0 {
+		return
+	}
+	if err := s.repo.UpdateEmbeddingTask(taskID, values); err != nil {
+		zap.L().Error("更新嵌入任务状态失败", zap.Int64("taskId", taskID), zap.Error(err))
+	}
 }
 
 // ListByUser 查询当前用户拥有的所有知识库
 func (s *KBService) ListByUser(userID int64) ([]model.KbKnowledgeBase, error) {
-	var kbs []model.KbKnowledgeBase
-	err := s.db.Scopes(ownedScope[model.KbKnowledgeBase](userID)).Order("create_time DESC").Find(&kbs).Error
-	return kbs, err
+	return s.repo.ListByUser(userID)
 }
 
 // Create 新建知识库，强制 CreateBy 为当前用户
@@ -46,7 +71,7 @@ func (s *KBService) Create(kb *model.KbKnowledgeBase, userID int64) error {
 	}
 	kb.ID = 0
 	kb.CreateBy = userID
-	return s.db.Create(kb).Error
+	return s.repo.CreateKB(kb)
 }
 
 // Update 更新知识库，回填 CreateBy 防止归属被篡改
@@ -58,7 +83,7 @@ func (s *KBService) Update(kb *model.KbKnowledgeBase, userID int64) error {
 	kb.CreateBy = existing.CreateBy
 	// Save 全字段覆盖，回填创建时间防止 create_time 被写成零值
 	kb.CreatedAt = existing.CreatedAt
-	return s.db.Save(kb).Error
+	return s.repo.SaveKB(kb)
 }
 
 // Delete 校验归属后删除知识库
@@ -66,12 +91,12 @@ func (s *KBService) Delete(id, userID int64) error {
 	if _, err := s.GetOwned(id, userID); err != nil {
 		return err
 	}
-	return s.db.Delete(&model.KbKnowledgeBase{}, id).Error
+	return s.repo.DeleteKB(id)
 }
 
 // GetOwned 校验知识库归属，防止 IDOR 越权
 func (s *KBService) GetOwned(id, userID int64) (*model.KbKnowledgeBase, error) {
-	return getOwnedResource[model.KbKnowledgeBase](s.db, id, userID, "知识库")
+	return s.repo.FindKBOwned(id, userID)
 }
 
 // PageDocuments 分页查询知识库下的文档，先验证调用者对该知识库的归属权
@@ -79,18 +104,7 @@ func (s *KBService) PageDocuments(kbID, userID int64, pageNum, pageSize int) (co
 	if _, err := s.GetOwned(kbID, userID); err != nil {
 		return common.PageResult[model.KbDocument]{}, err
 	}
-	var docs []model.KbDocument
-	var total int64
-	q := s.db.Model(&model.KbDocument{}).Where("kb_id = ?", kbID)
-	if err := q.Count(&total).Error; err != nil {
-		return common.PageResult[model.KbDocument]{}, err
-	}
-	pg := common.PageQuery{PageNum: pageNum, PageSize: pageSize}
-	pg.Normalize()
-	if err := q.Offset(pg.Offset()).Limit(pg.PageSize).Order("create_time DESC").Find(&docs).Error; err != nil {
-		return common.PageResult[model.KbDocument]{}, err
-	}
-	return common.PageResult[model.KbDocument]{Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: docs}, nil
+	return s.repo.PageDocuments(kbID, pageNum, pageSize)
 }
 
 // UploadDocument 上传文档至 MinIO 并触发异步嵌入管道
@@ -103,7 +117,7 @@ func (s *KBService) UploadDocument(ctx context.Context, kbID, userID int64, file
 	ext := filepath.Ext(fileName)
 	objectName := fmt.Sprintf("kb/%d/%d%s", kbID, time.Now().UnixNano(), ext)
 
-	if err := s.store.Upload(ctx, objectName, strings.NewReader(string(data)), int64(len(data)), contentType); err != nil {
+	if err := s.store.Upload(ctx, objectName, bytes.NewReader(data), int64(len(data)), contentType); err != nil {
 		return nil, err
 	}
 
@@ -119,7 +133,7 @@ func (s *KBService) UploadDocument(ctx context.Context, kbID, userID int64, file
 		FileType: fileType,
 		Status:   model.DocStatusPending,
 	}
-	if err := s.db.Create(doc).Error; err != nil {
+	if err := s.repo.CreateDocument(doc); err != nil {
 		return nil, err
 	}
 
@@ -130,11 +144,8 @@ func (s *KBService) UploadDocument(ctx context.Context, kbID, userID int64, file
 
 // DeleteDocument 删除文档：校验归属 → MinIO 清理 → ChromaDB 向量删除 → DB 软删除
 func (s *KBService) DeleteDocument(ctx context.Context, docID, userID int64) error {
-	var doc model.KbDocument
-	if err := s.db.First(&doc, docID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return common.ErrNotFound("文档")
-		}
+	doc, err := s.repo.FindDocumentByID(docID)
+	if err != nil {
 		return err
 	}
 	if _, err := s.GetOwned(doc.KbID, userID); err != nil {
@@ -154,7 +165,7 @@ func (s *KBService) DeleteDocument(ctx context.Context, docID, userID int64) err
 		zap.L().Warn("删除向量数据失败", zap.Int64("docId", docID), zap.Error(err))
 	}
 
-	return s.db.Delete(&model.KbDocument{}, docID).Error
+	return s.repo.DeleteDocument(docID)
 }
 
 // RebuildKB 对知识库下所有文档重新触发嵌入，切换嵌入模型后调用
@@ -162,14 +173,32 @@ func (s *KBService) RebuildKB(kbID, userID int64) error {
 	if _, err := s.GetOwned(kbID, userID); err != nil {
 		return err
 	}
-	var docs []model.KbDocument
-	if err := s.db.Where("kb_id = ?", kbID).Find(&docs).Error; err != nil {
+	docs, err := s.repo.ListDocumentsByKB(kbID)
+	if err != nil {
 		return err
 	}
-	for _, doc := range docs {
-		d := doc
-		go s.buildEmbedding(&d)
+	if len(docs) == 0 {
+		return nil
 	}
+	workerCount := maxEmbeddingConcurrency
+	if len(docs) < workerCount {
+		workerCount = len(docs)
+	}
+	jobs := make(chan model.KbDocument)
+	for i := 0; i < workerCount; i++ {
+		go func() {
+			for doc := range jobs {
+				d := doc
+				s.buildEmbedding(&d)
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for _, doc := range docs {
+			jobs <- doc
+		}
+	}()
 	return nil
 }
 
@@ -177,21 +206,13 @@ func (s *KBService) RebuildKB(kbID, userID int64) error {
 // PROCESSING 文档统一置为 FAILED。嵌入是裸 goroutine 异步执行，进程重启即丢失，
 // 不重置的话这些记录会永久卡在进行中状态；置 FAILED 后用户可通过"重建"入口自助重跑。
 func (s *KBService) RecoverInterruptedTasks() error {
-	res := s.db.Model(&model.KbChunkTask{}).
-		Where("task_status = ?", model.TaskStatusRunning).
-		Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": "服务重启，任务中断"})
-	if res.Error != nil {
-		return res.Error
+	taskRows, docRows, err := s.repo.RecoverInterruptedTasks()
+	if err != nil {
+		return err
 	}
-	docRes := s.db.Model(&model.KbDocument{}).
-		Where("status = ?", model.DocStatusProcessing).
-		Update("status", model.DocStatusFailed)
-	if docRes.Error != nil {
-		return docRes.Error
-	}
-	if res.RowsAffected > 0 || docRes.RowsAffected > 0 {
+	if taskRows > 0 || docRows > 0 {
 		zap.L().Warn("已重置上次中断的嵌入任务",
-			zap.Int64("tasks", res.RowsAffected), zap.Int64("docs", docRes.RowsAffected))
+			zap.Int64("tasks", taskRows), zap.Int64("docs", docRows))
 	}
 	return nil
 }
@@ -203,47 +224,45 @@ func (s *KBService) RecoverInterruptedTasks() error {
 // PROCESSING 时刷新），早于 now-maxAge 即视为卡死。由 cron JobHandler 调度，
 // 收敛后用户可经「重建」入口自助重跑。返回收敛的文档数。
 func (s *KBService) ReconcileStuck(maxAge time.Duration) (int64, error) {
-	cutoff := time.Now().Add(-maxAge)
-	docRes := s.db.Model(&model.KbDocument{}).
-		Where("status = ? AND update_time < ?", model.DocStatusProcessing, cutoff).
-		Update("status", model.DocStatusFailed)
-	if docRes.Error != nil {
-		return 0, docRes.Error
+	changed, err := s.repo.ReconcileStuck(maxAge)
+	if err != nil {
+		return changed, err
 	}
-	taskRes := s.db.Model(&model.KbChunkTask{}).
-		Where("task_status = ? AND update_time < ?", model.TaskStatusRunning, cutoff).
-		Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": "任务超时，对账自愈置失败"})
-	if taskRes.Error != nil {
-		return docRes.RowsAffected, taskRes.Error
-	}
-	if docRes.RowsAffected > 0 || taskRes.RowsAffected > 0 {
+	if changed > 0 {
 		zap.L().Warn("对账自愈：已收敛卡死的嵌入任务",
-			zap.Int64("docs", docRes.RowsAffected), zap.Int64("tasks", taskRes.RowsAffected))
+			zap.Int64("docs", changed))
 	}
-	return docRes.RowsAffected, nil
+	return changed, nil
 }
 
 // buildEmbedding 执行单文档嵌入流程：写任务审计记录 → 置 PROCESSING → POST FastAPI → 更新状态
 // 对应 Spring Boot EmbeddingServiceImpl.buildAsync()，此处以 goroutine 调用实现等价的异步行为
 func (s *KBService) buildEmbedding(doc *model.KbDocument) {
+	release := s.acquireEmbeddingSlot()
+	defer release()
+
 	task := &model.KbChunkTask{
 		DocumentID: doc.ID,
 		TaskStatus: model.TaskStatusRunning,
 	}
-	s.db.Create(task)
 
 	// goroutine 内 panic 会击穿 Gin 的 Recovery 直接杀死进程，且任务会卡死在 RUNNING；
 	// 此处兜底落 FAILED，与嵌入失败走同一条状态收敛路径
 	defer func() {
 		if r := recover(); r != nil {
 			zap.L().Error("嵌入 goroutine panic", zap.Int64("docId", doc.ID), zap.Any("panic", r))
-			s.db.Model(&model.KbDocument{}).Where("id = ?", doc.ID).Update("status", model.DocStatusFailed)
-			s.db.Model(&model.KbChunkTask{}).Where("id = ?", task.ID).
-				Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": fmt.Sprintf("内部错误: %v", r)})
+			s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
+			s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": fmt.Sprintf("内部错误: %v", r)})
 		}
 	}()
 
-	s.db.Model(&model.KbDocument{}).Where("id = ?", doc.ID).Update("status", model.DocStatusProcessing)
+	if err := s.repo.CreateEmbeddingTask(task); err != nil {
+		zap.L().Error("创建嵌入任务记录失败", zap.Int64("docId", doc.ID), zap.Error(err))
+		s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
+		return
+	}
+
+	s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusProcessing)
 
 	// FastAPI 侧 Pydantic 模型要求 ID 为字符串
 	body := map[string]any{
@@ -257,14 +276,13 @@ func (s *KBService) buildEmbedding(doc *model.KbDocument) {
 	err := s.ai.Send(context.Background(), "/embedding/build", body, 5*time.Minute)
 	if err != nil {
 		zap.L().Error("嵌入失败", zap.Int64("docId", doc.ID), zap.Error(err))
-		s.db.Model(&model.KbDocument{}).Where("id = ?", doc.ID).Update("status", model.DocStatusFailed)
-		s.db.Model(&model.KbChunkTask{}).Where("id = ?", task.ID).
-			Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
+		s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
+		s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
 		return
 	}
 
-	s.db.Model(&model.KbDocument{}).Where("id = ?", doc.ID).Update("status", model.DocStatusDone)
-	s.db.Model(&model.KbChunkTask{}).Where("id = ?", task.ID).Update("task_status", model.TaskStatusSuccess)
+	s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusDone)
+	s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusSuccess})
 	zap.L().Info("嵌入完成", zap.Int64("docId", doc.ID))
 }
 

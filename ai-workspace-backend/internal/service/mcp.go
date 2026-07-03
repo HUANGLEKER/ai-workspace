@@ -18,22 +18,22 @@ var MCPSvc *MCPService
 
 // MCPService 业务逻辑层；持久化经 repository 完成（P0 分层重构）
 type MCPService struct {
-	repo repository.OwnedRepository[model.McpServer]
+	repo repository.MCPRepository
 }
 
 // NewMCPService 构造服务
 func NewMCPService(db *gorm.DB) *MCPService {
-	return &MCPService{repo: repository.NewOwnedRepository[model.McpServer](db)}
+	return &MCPService{repo: repository.NewMCPRepository(db)}
 }
 
 // ListByUser 查询当前用户注册的所有 MCP 服务器
 func (s *MCPService) ListByUser(userID int64) ([]model.McpServer, error) {
-	return s.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return s.repo.ListByUser(userID)
 }
 
 // GetOwned 查询并校验 MCP 服务器归属，防止 IDOR
 func (s *MCPService) GetOwned(id, userID int64) (*model.McpServer, error) {
-	return s.repo.FindOwned(id, userID, "MCP服务器")
+	return s.repo.FindOwned(id, userID)
 }
 
 // Create 新建 MCP 服务器，强制 CreateBy 为当前用户
@@ -133,9 +133,7 @@ func (s *MCPService) ResolveForAgent(userID int64, serverNamesJSON string, isAdm
 		return []map[string]any{}, nil
 	}
 
-	servers, err := s.repo.List(userID, func(q *gorm.DB) *gorm.DB {
-		return q.Where("name IN ? AND enabled = 1", names)
-	})
+	servers, err := s.repo.ListEnabledByNames(userID, names)
 	if err != nil {
 		return nil, err
 	}

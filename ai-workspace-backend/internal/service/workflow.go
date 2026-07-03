@@ -16,23 +16,23 @@ var WorkflowSvc *WorkflowService
 
 // WorkflowService 业务逻辑层；持久化经 repository 完成（P0 分层重构），ai 经构造函数注入
 type WorkflowService struct {
-	repo repository.OwnedRepository[model.Workflow]
+	repo repository.WorkflowRepository
 	ai   RunCaller
 }
 
 // NewWorkflowService 构造服务
 func NewWorkflowService(db *gorm.DB, ai RunCaller) *WorkflowService {
-	return &WorkflowService{repo: repository.NewOwnedRepository[model.Workflow](db), ai: ai}
+	return &WorkflowService{repo: repository.NewWorkflowRepository(db), ai: ai}
 }
 
 // ListByUser 查询当前用户拥有的所有工作流
 func (s *WorkflowService) ListByUser(userID int64) ([]model.Workflow, error) {
-	return s.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return s.repo.ListByUser(userID)
 }
 
 // GetByID 按 ID 查询工作流
 func (s *WorkflowService) GetByID(id int64) (*model.Workflow, error) {
-	return s.repo.FindByID(id, "工作流")
+	return s.repo.FindByID(id)
 }
 
 // Create 新建工作流，强制 CreateBy 为当前用户
@@ -70,7 +70,7 @@ func (s *WorkflowService) Delete(id, userID int64) error {
 
 // GetOwned 校验工作流归属，防止 IDOR
 func (s *WorkflowService) GetOwned(id, userID int64) (*model.Workflow, error) {
-	return s.repo.FindOwned(id, userID, "工作流")
+	return s.repo.FindOwned(id, userID)
 }
 
 // Run 执行工作流：校验归属后将 definition 与输入 POST 给 FastAPI /workflow/run

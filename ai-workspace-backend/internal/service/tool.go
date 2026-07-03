@@ -15,22 +15,22 @@ var ToolSvc *ToolService
 
 // ToolService 业务逻辑层；持久化经 repository 完成（P0 分层重构）
 type ToolService struct {
-	repo repository.OwnedRepository[model.Tool]
+	repo repository.ToolRepository
 }
 
 // NewToolService 构造服务
 func NewToolService(db *gorm.DB) *ToolService {
-	return &ToolService{repo: repository.NewOwnedRepository[model.Tool](db)}
+	return &ToolService{repo: repository.NewToolRepository(db)}
 }
 
 // ListByUser 查询当前用户注册的所有工具
 func (s *ToolService) ListByUser(userID int64) ([]model.Tool, error) {
-	return s.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return s.repo.ListByUser(userID)
 }
 
 // GetOwned 查询并校验工具归属，防止 IDOR
 func (s *ToolService) GetOwned(id, userID int64) (*model.Tool, error) {
-	return s.repo.FindOwned(id, userID, "工具")
+	return s.repo.FindOwned(id, userID)
 }
 
 // Create 新建工具，强制 CreateBy 为当前用户
@@ -79,9 +79,7 @@ func (s *ToolService) ResolveForAgent(userID int64, toolNamesJSON string) ([]map
 		return []map[string]any{}, nil
 	}
 
-	tools, err := s.repo.List(userID, func(q *gorm.DB) *gorm.DB {
-		return q.Where("name IN ? AND enabled = 1", names)
-	})
+	tools, err := s.repo.ListEnabledByNames(userID, names)
 	if err != nil {
 		return nil, err
 	}

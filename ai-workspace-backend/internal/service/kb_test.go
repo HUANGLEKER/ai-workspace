@@ -4,15 +4,21 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
+	"gorm.io/gorm"
 )
 
 func newKBSvc(t *testing.T) (*KBService, *fakeAI, *fakeStore) {
 	ai := &fakeAI{}
 	store := &fakeStore{}
 	return NewKBService(newTestDB(t), ai, store), ai, store
+}
+
+func kbDB(s *KBService) *gorm.DB {
+	return s.repo.(interface{ DB() *gorm.DB }).DB()
 }
 
 func mustCreateKB(t *testing.T, s *KBService, userID int64) *model.KbKnowledgeBase {
@@ -27,7 +33,7 @@ func mustCreateKB(t *testing.T, s *KBService, userID int64) *model.KbKnowledgeBa
 func mustCreateDoc(t *testing.T, s *KBService, kbID int64, status string) *model.KbDocument {
 	t.Helper()
 	doc := &model.KbDocument{KbID: kbID, FileName: "a.txt", FilePath: "kb/x", Status: status}
-	if err := s.db.Create(doc).Error; err != nil {
+	if err := kbDB(s).Create(doc).Error; err != nil {
 		t.Fatalf("创建文档失败: %v", err)
 	}
 	return doc
@@ -66,12 +72,12 @@ func TestBuildEmbeddingSuccess(t *testing.T) {
 		t.Fatalf("FastAPI 调用错误: %v", ai.calls)
 	}
 	var gotDoc model.KbDocument
-	s.db.First(&gotDoc, doc.ID)
+	kbDB(s).First(&gotDoc, doc.ID)
 	if gotDoc.Status != model.DocStatusDone {
 		t.Fatalf("文档状态应为 DONE，实际 %s", gotDoc.Status)
 	}
 	var task model.KbChunkTask
-	s.db.Where("document_id = ?", doc.ID).First(&task)
+	kbDB(s).Where("document_id = ?", doc.ID).First(&task)
 	if task.TaskStatus != model.TaskStatusSuccess {
 		t.Fatalf("任务状态应为 SUCCESS，实际 %s", task.TaskStatus)
 	}
@@ -87,14 +93,35 @@ func TestBuildEmbeddingFailure(t *testing.T) {
 	s.buildEmbedding(doc)
 
 	var gotDoc model.KbDocument
-	s.db.First(&gotDoc, doc.ID)
+	kbDB(s).First(&gotDoc, doc.ID)
 	if gotDoc.Status != model.DocStatusFailed {
 		t.Fatalf("文档状态应为 FAILED，实际 %s", gotDoc.Status)
 	}
 	var task model.KbChunkTask
-	s.db.Where("document_id = ?", doc.ID).First(&task)
+	kbDB(s).Where("document_id = ?", doc.ID).First(&task)
 	if task.TaskStatus != model.TaskStatusFailed || task.ErrorMsg == "" {
 		t.Fatalf("任务应为 FAILED 且带 error_msg，实际 %s / %q", task.TaskStatus, task.ErrorMsg)
+	}
+}
+
+// 任务记录创建失败时，不应继续调用 FastAPI；文档应直接收敛为 FAILED，避免 task.ID=0 后续更新错乱。
+func TestBuildEmbeddingStopsWhenTaskCreateFails(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
+	if err := kbDB(s).Migrator().DropTable(&model.KbChunkTask{}); err != nil {
+		t.Fatalf("删除任务表失败: %v", err)
+	}
+
+	s.buildEmbedding(doc)
+
+	if ai.callCount() != 0 {
+		t.Fatalf("任务记录创建失败后不应调用 FastAPI，实际调用 %d 次", ai.callCount())
+	}
+	var gotDoc model.KbDocument
+	kbDB(s).First(&gotDoc, doc.ID)
+	if gotDoc.Status != model.DocStatusFailed {
+		t.Fatalf("任务记录创建失败后文档应为 FAILED，实际 %s", gotDoc.Status)
 	}
 }
 
@@ -108,14 +135,55 @@ func TestBuildEmbeddingPanicRecovered(t *testing.T) {
 	s.buildEmbedding(doc) // panic 应被 recover，函数正常返回
 
 	var task model.KbChunkTask
-	s.db.Where("document_id = ?", doc.ID).First(&task)
+	kbDB(s).Where("document_id = ?", doc.ID).First(&task)
 	if task.TaskStatus != model.TaskStatusFailed {
 		t.Fatalf("panic 后任务应为 FAILED，实际 %s", task.TaskStatus)
 	}
 	var gotDoc model.KbDocument
-	s.db.First(&gotDoc, doc.ID)
+	kbDB(s).First(&gotDoc, doc.ID)
 	if gotDoc.Status != model.DocStatusFailed {
 		t.Fatalf("panic 后文档应为 FAILED，实际 %s", gotDoc.Status)
+	}
+}
+
+func TestRebuildKBLimitsEmbeddingConcurrency(t *testing.T) {
+	const expectedLimit = 5
+
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	docCount := expectedLimit + 3
+	for i := 0; i < docCount; i++ {
+		mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	}
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	ai.sendBlock = release
+
+	if err := s.RebuildKB(kb.ID, userA); err != nil {
+		t.Fatalf("重建知识库失败: %v", err)
+	}
+	if !ai.waitStarted(expectedLimit, time.Second) {
+		t.Fatalf("期望先启动 %d 个嵌入请求，实际未达到", expectedLimit)
+	}
+	if ai.waitStarted(expectedLimit+1, 100*time.Millisecond) {
+		t.Fatalf("嵌入请求并发未受限，启动数超过 %d", expectedLimit)
+	}
+	if max := ai.maxConcurrentSends(); max > expectedLimit {
+		t.Fatalf("嵌入请求最大并发应 <= %d，实际 %d", expectedLimit, max)
+	}
+
+	close(release)
+	released = true
+	if !ai.waitStarted(docCount, time.Second) {
+		t.Fatalf("释放限流后应启动全部 %d 个嵌入请求", docCount)
+	}
+	if !ai.waitInFlight(0, time.Second) {
+		t.Fatal("嵌入请求未在超时时间内结束")
 	}
 }
 
@@ -125,20 +193,20 @@ func TestRecoverInterruptedTasks(t *testing.T) {
 	kb := mustCreateKB(t, s, userA)
 	docRunning := mustCreateDoc(t, s, kb.ID, model.DocStatusProcessing)
 	docDone := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
-	s.db.Create(&model.KbChunkTask{DocumentID: docRunning.ID, TaskStatus: model.TaskStatusRunning})
-	s.db.Create(&model.KbChunkTask{DocumentID: docDone.ID, TaskStatus: model.TaskStatusSuccess})
+	kbDB(s).Create(&model.KbChunkTask{DocumentID: docRunning.ID, TaskStatus: model.TaskStatusRunning})
+	kbDB(s).Create(&model.KbChunkTask{DocumentID: docDone.ID, TaskStatus: model.TaskStatusSuccess})
 
 	if err := s.RecoverInterruptedTasks(); err != nil {
 		t.Fatalf("恢复失败: %v", err)
 	}
 
 	var tasks []model.KbChunkTask
-	s.db.Order("id ASC").Find(&tasks)
+	kbDB(s).Order("id ASC").Find(&tasks)
 	if tasks[0].TaskStatus != model.TaskStatusFailed || tasks[1].TaskStatus != model.TaskStatusSuccess {
 		t.Fatalf("任务重置错误: %s / %s", tasks[0].TaskStatus, tasks[1].TaskStatus)
 	}
 	var docs []model.KbDocument
-	s.db.Order("id ASC").Find(&docs)
+	kbDB(s).Order("id ASC").Find(&docs)
 	if docs[0].Status != model.DocStatusFailed || docs[1].Status != model.DocStatusDone {
 		t.Fatalf("文档重置错误: %s / %s", docs[0].Status, docs[1].Status)
 	}
@@ -155,8 +223,26 @@ func TestUploadDocumentStoreFailure(t *testing.T) {
 		t.Fatal("存储失败应返回错误")
 	}
 	var count int64
-	s.db.Model(&model.KbDocument{}).Count(&count)
+	kbDB(s).Model(&model.KbDocument{}).Count(&count)
 	if count != 0 {
 		t.Fatalf("不应留下孤儿文档记录，实际 %d 条", count)
+	}
+}
+
+func TestUploadDocumentUsesBytesReader(t *testing.T) {
+	s, ai, store := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+
+	if _, err := s.UploadDocument(context.Background(), kb.ID, userA, "a.txt", []byte("hello"), "text/plain"); err != nil {
+		t.Fatalf("上传文档失败: %v", err)
+	}
+	if store.readerTyp != "*bytes.Reader" {
+		t.Fatalf("上传应直接使用 bytes.Reader，实际 %s", store.readerTyp)
+	}
+	if !ai.waitStarted(1, time.Second) {
+		t.Fatal("异步嵌入未启动")
+	}
+	if !ai.waitInFlight(0, time.Second) {
+		t.Fatal("异步嵌入未结束")
 	}
 }

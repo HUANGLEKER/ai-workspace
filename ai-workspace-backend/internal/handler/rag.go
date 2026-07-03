@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/middleware"
@@ -250,7 +251,7 @@ func RAGChat(c *gin.Context) {
 	var completionTokens int
 	ctx := c.Request.Context()
 
-	_ = fastapi.Client.Stream(ctx, "/rag/chat", body, func(line string) error {
+	streamErr := fastapi.Client.Stream(ctx, "/rag/chat", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
@@ -283,9 +284,19 @@ func RAGChat(c *gin.Context) {
 		}
 		return nil
 	})
+	if streamErr != nil && ctx.Err() == nil {
+		zap.L().Error("RAG 流式调用失败", zap.Int64("sessionId", req.SessionID), zap.Error(streamErr))
+		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+		fmt.Fprintf(w, "data: %s\n\n", errFrame)
+		if canFlush {
+			flusher.Flush()
+		}
+	}
 
 	// 断连保存：只要有已生成内容就持久化（含来源 JSON）
 	if answer.Len() > 0 {
-		_ = service.RagSvc.SaveAssistantMessage(req.SessionID, answer.String(), sourcesJSON, completionTokens)
+		if err := service.RagSvc.SaveAssistantMessage(req.SessionID, answer.String(), sourcesJSON, completionTokens); err != nil {
+			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
+		}
 	}
 }

@@ -154,8 +154,8 @@ AI Workspace/
 │   ├── cmd/server/                # 程序入口（main.go）
 │   ├── internal/
 │   │   ├── handler/               # Gin handler（各业务模块）
-│   │   ├── service/               # 业务逻辑层（owned.go 统一资源归属过滤）
-│   │   ├── repository/            # 数据访问层（DAO）：泛型 OwnedRepository[T] 封装 CRUD + 归属
+│   │   ├── service/               # 业务编排层（鉴权后调用 repository / FastAPI / MinIO）
+│   │   ├── repository/            # 数据访问层（DAO）：专用 repository + OwnedRepository[T] 统一查询/分页/归属
 │   │   ├── model/                 # GORM 模型（软删除 / Owned 接口）
 │   │   ├── router/router.go       # 路由分层 public → auth → admin（含 otelgin 追踪中间件）
 │   │   ├── middleware/            # JWT / CORS / 限流 / 日志 / Recovery / AdminRequired
@@ -391,7 +391,7 @@ erDiagram
 
 ### 资源归属（强约束）
 
-用户私有资源严格隔离，唯一强制入口是 `internal/service/owned.go` 的泛型 helper（`getOwnedResource[T]` 单条 404/403 三态、`ownedScope[T]` 列表过滤）；下层 repository 继续提供泛型 `OwnedRepository[T]`。**禁止手写 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息=`user_id`，文件=`upload_by`。
+用户私有资源严格隔离，唯一强制入口下沉到 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，专用 repository 负责查询、分页、状态更新和事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息=`user_id`，文件=`upload_by`。
 
 > 维护约定：任何表结构变更必须同步更新 `init.sql`。
 
@@ -450,7 +450,7 @@ flowchart TB
 ## 附录：开发规范要点
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
-- **后端**：归属过滤必走 `internal/service/owned.go`，禁止字面量 `Where`；表结构变更同步 `init.sql`；新增基础设施依赖要同步配置结构、监控探测和前端展示。
+- **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 `init.sql`；新增基础设施依赖要同步配置结构、监控探测和前端展示。
 - **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 

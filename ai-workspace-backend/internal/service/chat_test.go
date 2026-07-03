@@ -233,6 +233,21 @@ func TestMaybeSummarizeBelowThreshold(t *testing.T) {
 }
 
 // UpdateModel：请求体不带 apiKey 时必须回填旧密钥，防止 Save 全字段覆盖清空
+func TestMaybeSummarizeSkipsWhenConcurrencyFull(t *testing.T) {
+	db := newTestDB(t)
+	ai := &fakeAI{postData: json.RawMessage(`{"summary":"x"}`)}
+	s := NewChatService(db, ai)
+	for i := 0; i < maxSummarizeConcurrency; i++ {
+		s.summarizeSem <- struct{}{}
+	}
+
+	s.MaybeSummarize(123, "m", nil)
+
+	if ai.callCount() != 0 {
+		t.Fatalf("摘要并发满时不应调用 FastAPI，实际调用 %d 次", ai.callCount())
+	}
+}
+
 func TestUpdateModelKeepsApiKey(t *testing.T) {
 	s := newChatSvc(t)
 	m := &model.ChatModel{ModelName: "m", Provider: "p", ApiKey: "secret", Enabled: 1}

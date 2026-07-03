@@ -1,10 +1,10 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/repository"
 )
 
 // FileSvc 是文件服务全局单例
@@ -19,13 +20,13 @@ var FileSvc *FileService
 
 // FileService 依赖经构造函数注入（P1-1）
 type FileService struct {
-	db    *gorm.DB
+	repo  repository.FileRepository
 	store ObjectStore
 }
 
 // NewFileService 构造服务
 func NewFileService(db *gorm.DB, store ObjectStore) *FileService {
-	return &FileService{db: db, store: store}
+	return &FileService{repo: repository.NewFileRepository(db), store: store}
 }
 
 // Upload 上传文件至 MinIO 并在 file_info 表中记录元数据
@@ -37,7 +38,7 @@ func (s *FileService) Upload(ctx context.Context, userID int64, fileName string,
 	}
 	objectName := fmt.Sprintf("files/%d/%d%s", userID, time.Now().UnixNano(), ext)
 
-	if err := s.store.Upload(ctx, objectName, strings.NewReader(string(data)), int64(len(data)), contentType); err != nil {
+	if err := s.store.Upload(ctx, objectName, bytes.NewReader(data), int64(len(data)), contentType); err != nil {
 		return nil, err
 	}
 
@@ -48,7 +49,7 @@ func (s *FileService) Upload(ctx context.Context, userID int64, fileName string,
 		FileType: contentType,
 		UploadBy: userID,
 	}
-	if err := s.db.Create(info).Error; err != nil {
+	if err := s.repo.Create(info); err != nil {
 		// DB 写入失败时尝试回滚 MinIO 对象，失败则仅记录日志（幂等清理）
 		if delErr := s.store.Delete(ctx, objectName); delErr != nil {
 			zap.L().Warn("回滚 MinIO 对象失败", zap.String("path", objectName), zap.Error(delErr))
@@ -68,7 +69,7 @@ func (s *FileService) Delete(ctx context.Context, id, userID int64) error {
 	if err = s.store.Delete(ctx, info.FilePath); err != nil {
 		zap.L().Warn("删除 MinIO 对象失败", zap.String("path", info.FilePath), zap.Error(err))
 	}
-	return s.db.Delete(&model.FileInfo{}, id).Error
+	return s.repo.DeleteByID(id)
 }
 
 // GetPresignedURL 生成临时预签名下载 URL（有效期 1 小时）
@@ -83,26 +84,12 @@ func (s *FileService) GetPresignedURL(ctx context.Context, fileID, userID int64)
 
 // PageList 分页查询当前用户的文件列表，按 upload_by 隔离
 func (s *FileService) PageList(userID int64, pageNum, pageSize int, fileName string) (common.PageResult[model.FileInfo], error) {
-	var files []model.FileInfo
-	var total int64
-	q := s.db.Model(&model.FileInfo{}).Scopes(ownedScope[model.FileInfo](userID))
-	if fileName != "" {
-		q = q.Where("file_name LIKE ?", "%"+fileName+"%")
-	}
-	if err := q.Count(&total).Error; err != nil {
-		return common.PageResult[model.FileInfo]{}, err
-	}
-	pg := common.PageQuery{PageNum: pageNum, PageSize: pageSize}
-	pg.Normalize()
-	if err := q.Offset(pg.Offset()).Limit(pg.PageSize).Order("create_time DESC").Find(&files).Error; err != nil {
-		return common.PageResult[model.FileInfo]{}, err
-	}
-	return common.PageResult[model.FileInfo]{Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: files}, nil
+	return s.repo.PageList(userID, pageNum, pageSize, fileName)
 }
 
 // getOwned 按 upload_by 校验文件归属，防止 IDOR
 func (s *FileService) getOwned(id, userID int64) (*model.FileInfo, error) {
-	return getOwnedResource[model.FileInfo](s.db, id, userID, "文件")
+	return s.repo.FindOwned(id, userID)
 }
 
 // guessExt 根据 MIME 类型猜测文件扩展名（兜底逻辑）

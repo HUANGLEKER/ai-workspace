@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/repository"
 	"github.com/aiworkspace/backend/pkg/crypto"
 )
 
@@ -25,22 +25,35 @@ const maxContextMessages = 20
 // 把最近 maxContextMessages 之前的旧消息压缩进 summary，控制长会话 token 成本
 const summarizeThreshold = 40
 
+const maxSummarizeConcurrency = 5
+
 // ChatService 聊天业务逻辑；依赖经构造函数注入，便于单测以 sqlite 内存库构造
 type ChatService struct {
-	db *gorm.DB
-	ai RunCaller // 调 FastAPI /summarize 做会话摘要；nil 时跳过摘要（如部分单测）
+	repo         repository.ChatRepository
+	ai           RunCaller // 调 FastAPI /summarize 做会话摘要；nil 时跳过摘要（如部分单测）
+	summarizeSem chan struct{}
 }
 
 // NewChatService 构造聊天服务
 func NewChatService(db *gorm.DB, ai RunCaller) *ChatService {
-	return &ChatService{db: db, ai: ai}
+	return &ChatService{repo: repository.NewChatRepository(db), ai: ai, summarizeSem: make(chan struct{}, maxSummarizeConcurrency)}
+}
+
+func (s *ChatService) tryAcquireSummarizeSlot() (func(), bool) {
+	if s.summarizeSem == nil {
+		return func() {}, true
+	}
+	select {
+	case s.summarizeSem <- struct{}{}:
+		return func() { <-s.summarizeSem }, true
+	default:
+		return nil, false
+	}
 }
 
 // ListSessions 查询当前用户的所有会话，按创建时间倒序
 func (s *ChatService) ListSessions(userID int64) ([]model.ChatSession, error) {
-	var sessions []model.ChatSession
-	err := s.db.Scopes(ownedScope[model.ChatSession](userID)).Order("create_time DESC").Find(&sessions).Error
-	return sessions, err
+	return s.repo.ListSessions(userID)
 }
 
 // CreateSession 新建会话，强制 UserID 为当前用户，防止伪造归属
@@ -50,7 +63,7 @@ func (s *ChatService) CreateSession(sess *model.ChatSession, userID int64) error
 	if sess.Title == "" {
 		sess.Title = "新会话"
 	}
-	return s.db.Create(sess).Error
+	return s.repo.CreateSession(sess)
 }
 
 // DeleteSession 删除会话前先校验归属，同时级联软删除该会话下所有消息
@@ -59,12 +72,7 @@ func (s *ChatService) DeleteSession(id, userID int64) error {
 		return err
 	}
 	// 事务保证会话与其消息的删除原子性
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("session_id = ?", id).Delete(&model.ChatMessage{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&model.ChatSession{}, id).Error
-	})
+	return s.repo.DeleteSessionWithMessages(id)
 }
 
 // defaultSessionTitles 视为「未命名」的标题集合，命中则首条消息可自动生成标题
@@ -88,7 +96,7 @@ func (s *ChatService) AutoTitleFromFirstMessage(sess *model.ChatSession, content
 	if title == "" {
 		return sess.Title
 	}
-	if err := s.db.Model(&model.ChatSession{}).Where("id = ?", sess.ID).Update("title", title).Error; err != nil {
+	if err := s.repo.UpdateSessionTitle(sess.ID, title); err != nil {
 		return sess.Title
 	}
 	sess.Title = title
@@ -100,7 +108,7 @@ func (s *ChatService) SetSystemPrompt(id, userID int64, prompt string) error {
 	if err := s.getOwned(id, userID); err != nil {
 		return err
 	}
-	return s.db.Model(&model.ChatSession{}).Where("id = ?", id).Update("system_prompt", prompt).Error
+	return s.repo.UpdateSessionPrompt(id, prompt)
 }
 
 // RenameSession 重命名会话，先校验归属再更新标题（防 IDOR）
@@ -108,12 +116,12 @@ func (s *ChatService) RenameSession(id, userID int64, title string) error {
 	if err := s.getOwned(id, userID); err != nil {
 		return err
 	}
-	return s.db.Model(&model.ChatSession{}).Where("id = ?", id).Update("title", title).Error
+	return s.repo.UpdateSessionTitle(id, title)
 }
 
 // GetOwnedSession 校验会话归属，用于消息读写前的权限检查（防 IDOR）
 func (s *ChatService) GetOwnedSession(id, userID int64) (*model.ChatSession, error) {
-	return getOwnedResource[model.ChatSession](s.db, id, userID, "会话")
+	return s.repo.FindSessionOwned(id, userID)
 }
 
 func (s *ChatService) getOwned(id, userID int64) error {
@@ -123,27 +131,13 @@ func (s *ChatService) getOwned(id, userID int64) error {
 
 // ListMessages 查询会话下所有消息，按时间升序（对话历史展示用）
 func (s *ChatService) ListMessages(sessionID int64) ([]model.ChatMessage, error) {
-	var messages []model.ChatMessage
-	// 按 id 排序：create_time 秒级精度下同秒消息会乱序
-	err := s.db.Where("session_id = ?", sessionID).Order("id ASC").Find(&messages).Error
-	return messages, err
+	return s.repo.ListMessages(sessionID)
 }
 
 // RecentContextMessages 取 id > uptoID 的最近 N 条消息（已被摘要覆盖的旧消息排除），
 // 按时间倒序取 N 条后再正序返回，保证传给 LLM 的消息时序正确。
 func (s *ChatService) RecentContextMessages(sessionID, uptoID int64) ([]model.ChatMessage, error) {
-	var messages []model.ChatMessage
-	err := s.db.Where("session_id = ? AND id > ?", sessionID, uptoID).
-		Order("id DESC").
-		Limit(maxContextMessages).
-		Find(&messages).Error
-	if err != nil {
-		return nil, err
-	}
-	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
-		messages[i], messages[j] = messages[j], messages[i]
-	}
-	return messages, nil
+	return s.repo.RecentMessages(sessionID, uptoID, maxContextMessages)
 }
 
 // ListRecentMessages 取最近 N 条消息（不考虑摘要边界），兼容旧调用方。
@@ -164,26 +158,36 @@ func (s *ChatService) MaybeSummarize(sessionID int64, modelName string, llmConfi
 	if s.ai == nil {
 		return
 	}
+	release, ok := s.tryAcquireSummarizeSlot()
+	if !ok {
+		zap.L().Warn("会话摘要并发已满，跳过本轮摘要", zap.Int64("sessionId", sessionID))
+		return
+	}
+	defer release()
 
-	var total int64
-	s.db.Model(&model.ChatMessage{}).Where("session_id = ?", sessionID).Count(&total)
+	total, err := s.repo.CountMessages(sessionID)
+	if err != nil {
+		zap.L().Warn("会话摘要统计消息数失败", zap.Int64("sessionId", sessionID), zap.Error(err))
+		return
+	}
 	if total <= summarizeThreshold {
 		return
 	}
 
-	var sess model.ChatSession
-	if err := s.db.First(&sess, sessionID).Error; err != nil {
+	sess, err := s.repo.FindSession(sessionID)
+	if err != nil {
 		return
 	}
 	// 保留窗口起点：最近第 maxContextMessages 条消息（含）之后保持原文，之前的待摘要
-	var boundary model.ChatMessage
-	if err := s.db.Where("session_id = ?", sessionID).
-		Order("id DESC").Offset(maxContextMessages - 1).Limit(1).First(&boundary).Error; err != nil {
+	boundary, err := s.repo.SummaryBoundary(sessionID, maxContextMessages-1)
+	if err != nil {
 		return
 	}
-	var olds []model.ChatMessage
-	s.db.Where("session_id = ? AND id > ? AND id < ?", sessionID, sess.SummaryUptoID, boundary.ID).
-		Order("id ASC").Find(&olds)
+	olds, err := s.repo.MessagesBetween(sessionID, sess.SummaryUptoID, boundary.ID)
+	if err != nil {
+		zap.L().Warn("会话摘要查询旧消息失败", zap.Int64("sessionId", sessionID), zap.Error(err))
+		return
+	}
 	if len(olds) == 0 {
 		return
 	}
@@ -214,8 +218,10 @@ func (s *ChatService) MaybeSummarize(sessionID int64, modelName string, llmConfi
 		return
 	}
 	newUpto := olds[len(olds)-1].ID
-	s.db.Model(&model.ChatSession{}).Where("id = ?", sessionID).
-		Updates(map[string]any{"summary": resp.Summary, "summary_upto_id": newUpto})
+	if err := s.repo.UpdateSessionSummary(sessionID, resp.Summary, newUpto); err != nil {
+		zap.L().Warn("会话摘要更新失败", zap.Int64("sessionId", sessionID), zap.Error(err))
+		return
+	}
 	zap.L().Info("会话摘要已更新", zap.Int64("sessionId", sessionID),
 		zap.Int("summarized", len(olds)), zap.Int64("uptoId", newUpto))
 }
@@ -234,14 +240,12 @@ func (s *ChatService) SaveMessageWithTokens(sessionID int64, role, content strin
 		Content:    content,
 		TokenCount: tokenCount,
 	}
-	return s.db.Create(msg).Error
+	return s.repo.CreateMessage(msg)
 }
 
 // ListModels 查询所有启用的 LLM 模型配置，ApiKey 字段不返回（json:"-"）
 func (s *ChatService) ListModels() ([]model.ChatModel, error) {
-	var models []model.ChatModel
-	err := s.db.Where("enabled = 1").Find(&models).Error
-	return models, err
+	return s.repo.ListEnabledModels()
 }
 
 // GetModelConfigByName 按模型名查启用的模型配置，用于多模型路由：
@@ -251,11 +255,11 @@ func (s *ChatService) GetModelConfigByName(modelName string) *model.ChatModel {
 	if modelName == "" {
 		return nil
 	}
-	var m model.ChatModel
-	if err := s.db.Where("model_name = ? AND enabled = 1", modelName).First(&m).Error; err != nil {
+	m, err := s.repo.FindEnabledModelByName(modelName)
+	if err != nil {
 		return nil
 	}
-	return &m
+	return m
 }
 
 // LlmConfigBody 把模型配置转为 FastAPI llm_config 字段；api_url/api_key 均为空时
@@ -270,33 +274,19 @@ func LlmConfigBody(m *model.ChatModel) map[string]string {
 
 // PageModels 分页查询全部模型配置（含禁用），供管理员模型管理页使用
 func (s *ChatService) PageModels(pageNum, pageSize int, modelName string) (common.PageResult[model.ChatModel], error) {
-	var models []model.ChatModel
-	var total int64
-	q := s.db.Model(&model.ChatModel{})
-	if modelName != "" {
-		q = q.Where("model_name LIKE ?", "%"+modelName+"%")
-	}
-	if err := q.Count(&total).Error; err != nil {
-		return common.PageResult[model.ChatModel]{}, err
-	}
-	pg := common.PageQuery{PageNum: pageNum, PageSize: pageSize}
-	pg.Normalize()
-	if err := q.Offset(pg.Offset()).Limit(pg.PageSize).Order("id DESC").Find(&models).Error; err != nil {
-		return common.PageResult[model.ChatModel]{}, err
-	}
-	return common.PageResult[model.ChatModel]{Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: models}, nil
+	return s.repo.PageModels(pageNum, pageSize, modelName)
 }
 
 // UpdateModelStatus 启用/禁用模型
 func (s *ChatService) UpdateModelStatus(id int64, enabled int8) error {
-	return s.db.Model(&model.ChatModel{}).Where("id = ?", id).Update("enabled", enabled).Error
+	return s.repo.UpdateModelStatus(id, enabled)
 }
 
 // AddModel 新增 LLM 模型配置，仅管理员可操作；api_key 加密落库
 func (s *ChatService) AddModel(m *model.ChatModel) error {
 	m.ID = 0
 	m.ApiKey = crypto.EncryptIfNeeded(m.ApiKey)
-	return s.db.Create(m).Error
+	return s.repo.CreateModel(m)
 }
 
 // UpdateModel 更新 LLM 模型配置
@@ -304,11 +294,8 @@ func (s *ChatService) UpdateModel(m *model.ChatModel) error {
 	if m.ID == 0 {
 		return common.NewBizError(common.CodeBadRequest, "模型ID不能为空")
 	}
-	var existing model.ChatModel
-	if err := s.db.First(&existing, m.ID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return common.ErrNotFound("模型")
-		}
+	existing, err := s.repo.FindModelByID(m.ID)
+	if err != nil {
 		return err
 	}
 	// ApiKey 的 json tag 为 "-"，请求体不会带入；Save 全字段覆盖前必须回填，否则密钥被清空。
@@ -319,10 +306,10 @@ func (s *ChatService) UpdateModel(m *model.ChatModel) error {
 		m.ApiKey = crypto.EncryptIfNeeded(m.ApiKey)
 	}
 	m.CreatedAt = existing.CreatedAt
-	return s.db.Save(m).Error
+	return s.repo.SaveModel(m)
 }
 
 // DeleteModel 删除 LLM 模型配置
 func (s *ChatService) DeleteModel(id int64) error {
-	return s.db.Delete(&model.ChatModel{}, id).Error
+	return s.repo.DeleteModel(id)
 }

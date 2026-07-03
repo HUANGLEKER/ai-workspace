@@ -5,14 +5,15 @@ import (
 	"time"
 
 	"github.com/aiworkspace/backend/internal/model"
+	"gorm.io/gorm"
 )
 
-func newUsageEnv(t *testing.T) (*UsageService, *ChatService) {
+func newUsageEnv(t *testing.T) (*UsageService, *ChatService, *gorm.DB) {
 	db := newTestDB(t)
 	if err := db.AutoMigrate(&model.UsageDaily{}); err != nil {
 		t.Fatalf("迁移 usage_daily 失败: %v", err)
 	}
-	return NewUsageService(db), NewChatService(db, nil)
+	return NewUsageService(db), NewChatService(db, nil), db
 }
 
 func seedMsgs(t *testing.T, cs *ChatService, userID int64, modelName string, tokens []int) {
@@ -31,7 +32,7 @@ func seedMsgs(t *testing.T, cs *ChatService, userID int64, modelName string, tok
 
 // 聚合正确性：按用户+模型分组求和，user 消息不计入；重复执行幂等
 func TestAggregateDayIdempotent(t *testing.T) {
-	us, cs := newUsageEnv(t)
+	us, cs, db := newUsageEnv(t)
 	seedMsgs(t, cs, userA, "m1", []int{10, 20})
 	seedMsgs(t, cs, userA, "m2", []int{5})
 	seedMsgs(t, cs, userB, "m1", []int{7})
@@ -43,7 +44,7 @@ func TestAggregateDayIdempotent(t *testing.T) {
 	}
 
 	var rows []model.UsageDaily
-	us.db.Order("user_id, model_name").Find(&rows)
+	db.Order("user_id, model_name").Find(&rows)
 	if len(rows) != 3 {
 		t.Fatalf("期望 3 行聚合，实际 %d: %+v", len(rows), rows)
 	}
@@ -60,13 +61,13 @@ func TestAggregateDayIdempotent(t *testing.T) {
 
 // 空模型名归入 (default)
 func TestAggregateDefaultModel(t *testing.T) {
-	us, cs := newUsageEnv(t)
+	us, cs, db := newUsageEnv(t)
 	seedMsgs(t, cs, userA, "", []int{3})
 	if err := us.AggregateDay(time.Now()); err != nil {
 		t.Fatalf("聚合失败: %v", err)
 	}
 	var row model.UsageDaily
-	us.db.First(&row)
+	db.First(&row)
 	if row.ModelName != "(default)" || row.Tokens != 3 {
 		t.Fatalf("默认模型行不符: %+v", row)
 	}
@@ -74,15 +75,18 @@ func TestAggregateDefaultModel(t *testing.T) {
 
 // UserTotals：历史走聚合表、今日实时，二者相加且按用户隔离
 func TestUserTotals(t *testing.T) {
-	us, cs := newUsageEnv(t)
+	us, cs, db := newUsageEnv(t)
 	// 历史聚合行（昨天）
 	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
-	us.db.Create(&model.UsageDaily{UserID: userA, StatDate: yesterday, ModelName: "m1", Tokens: 100, MsgCount: 2})
-	us.db.Create(&model.UsageDaily{UserID: userB, StatDate: yesterday, ModelName: "m1", Tokens: 999, MsgCount: 1})
+	db.Create(&model.UsageDaily{UserID: userA, StatDate: yesterday, ModelName: "m1", Tokens: 100, MsgCount: 2})
+	db.Create(&model.UsageDaily{UserID: userB, StatDate: yesterday, ModelName: "m1", Tokens: 999, MsgCount: 1})
 	// 今日实时消息
 	seedMsgs(t, cs, userA, "m1", []int{40})
 
-	total, today := us.UserTotals(userA)
+	total, today, err := us.UserTotals(userA)
+	if err != nil {
+		t.Fatalf("查询用量失败: %v", err)
+	}
 	if today != 40 || total != 140 {
 		t.Fatalf("期望 total=140 today=40，实际 total=%d today=%d", total, today)
 	}

@@ -1,0 +1,99 @@
+package repository
+
+import (
+	"errors"
+
+	"gorm.io/gorm"
+
+	"github.com/aiworkspace/backend/internal/common"
+	"github.com/aiworkspace/backend/internal/model"
+)
+
+type UserRepository interface {
+	PageUsers(pageNum, pageSize int, username string) (common.PageResult[model.SysUser], error)
+	CountByUsername(username string) (int64, error)
+	Create(user *model.SysUser) error
+	FindByID(id int64) (*model.SysUser, error)
+	Save(user *model.SysUser) error
+	DeleteByID(id int64) error
+	UpdateStatus(id int64, status int8) error
+	UpdatePassword(userID int64, passwordHash string) error
+	UpdateProfile(userID int64, nickname, email string) error
+	UpdateAvatar(userID int64, objectName string) (int64, error)
+	ListRoleCodes(userID int64) ([]string, error)
+}
+
+type gormUserRepo struct {
+	db *gorm.DB
+}
+
+func NewUserRepository(db *gorm.DB) UserRepository {
+	return &gormUserRepo{db: db}
+}
+
+func (r *gormUserRepo) PageUsers(pageNum, pageSize int, username string) (common.PageResult[model.SysUser], error) {
+	var users []model.SysUser
+	q := r.db.Model(&model.SysUser{})
+	if username != "" {
+		q = q.Where("username LIKE ?", "%"+username+"%")
+	}
+	return paginate(q, pageNum, pageSize, "", &users)
+}
+
+func (r *gormUserRepo) CountByUsername(username string) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.SysUser{}).Where("username = ?", username).Count(&count).Error
+	return count, err
+}
+
+func (r *gormUserRepo) Create(user *model.SysUser) error {
+	return r.db.Create(user).Error
+}
+
+func (r *gormUserRepo) FindByID(id int64) (*model.SysUser, error) {
+	var user model.SysUser
+	err := r.db.First(&user, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("user")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func (r *gormUserRepo) Save(user *model.SysUser) error {
+	return r.db.Save(user).Error
+}
+
+func (r *gormUserRepo) DeleteByID(id int64) error {
+	return r.db.Delete(&model.SysUser{}, id).Error
+}
+
+func (r *gormUserRepo) UpdateStatus(id int64, status int8) error {
+	return r.db.Model(&model.SysUser{}).Where("id = ?", id).Update("status", status).Error
+}
+
+func (r *gormUserRepo) UpdatePassword(userID int64, passwordHash string) error {
+	return r.db.Model(&model.SysUser{}).Where("id = ?", userID).
+		Updates(map[string]any{"password": passwordHash, "must_change_pwd": 0}).Error
+}
+
+func (r *gormUserRepo) UpdateProfile(userID int64, nickname, email string) error {
+	return r.db.Model(&model.SysUser{}).Where("id = ?", userID).
+		Updates(map[string]any{"nickname": nickname, "email": email}).Error
+}
+
+func (r *gormUserRepo) UpdateAvatar(userID int64, objectName string) (int64, error) {
+	res := r.db.Model(&model.SysUser{}).Where("id = ?", userID).Update("avatar", objectName)
+	return res.RowsAffected, res.Error
+}
+
+func (r *gormUserRepo) ListRoleCodes(userID int64) ([]string, error) {
+	var roles []string
+	err := r.db.Model(&model.SysRole{}).
+		Joins("JOIN sys_user_role ur ON ur.role_id = sys_role.id").
+		Where("ur.user_id = ?", userID).
+		Pluck("role_code", &roles).Error
+	return roles, err
+}
