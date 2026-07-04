@@ -11,5 +11,5 @@ RUN uv sync --frozen --no-dev
 EXPOSE 8001
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \
   CMD uv run python -c "import urllib.request;urllib.request.urlopen('http://localhost:8001/health')" || exit 1
-# 配置经环境变量注入（pydantic BaseSettings），容器内不依赖 .env 文件
+# 配置由 compose env_file / environment 注入（pydantic BaseSettings 读取环境变量）
 CMD ["uv", "run", "python", "main.py"]

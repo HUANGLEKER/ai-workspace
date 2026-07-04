@@ -17,6 +17,9 @@ services:
     container_name: ai-workspace-ai
     ports:
       - "8001:8001"
+    env_file:
+      # 加载真实 LLM / Embedding 配置；不要把 ai-service/.env 提交到仓库。
+      - ./ai-service/.env
     environment:
       APP_DEBUG: "false"
       REDIS_HOST: redis
@@ -25,12 +28,6 @@ services:
       # MeiliSearch 用于 RAG 关键词召回；master key 从宿主环境透传。
       MEILISEARCH_URL: http://meilisearch:7700
       MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_API_BASE: ${LLM_API_BASE:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-      EMBEDDING_API_BASE: ${EMBEDDING_API_BASE:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
     restart: unless-stopped
 
   web:

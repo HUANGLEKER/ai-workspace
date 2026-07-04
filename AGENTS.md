@@ -61,12 +61,13 @@ cp .env.example .env && uv sync && uv run python main.py   # 8001
 
 ```bash
 docker-compose -f docker-compose.infra.yml up -d
+cp ai-service/.env.example ai-service/.env   # 填入真实 LLM_* / EMBEDDING_*，尤其 EMBEDDING_API_KEY
 docker-compose -f docker-compose.app.yml up -d --build      # 入口 http://localhost:3000
 ```
 
-两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务配置经环境变量注入；AI 服务通过 `MEILISEARCH_URL` 连接 MeiliSearch；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
+两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务通过 `docker-compose.app.yml` 的 `env_file` 加载 `ai-service/.env`，并用容器内主机名覆盖 Redis/ChromaDB/MinIO/MeiliSearch 地址；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
 
-`docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅宿主环境变量、后端 `config.docker.yaml` 这类已挂载配置可通过重启容器生效。
+`docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
 
 ### 本地基础设施（`docker-compose.infra.yml`）
 

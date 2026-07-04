@@ -107,6 +107,9 @@ def _load_document(file_path: str, file_name: str) -> list[str]:
 
 async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     """构建单文档索引，确保向量索引与关键词索引最终对应同一批切片。"""
+    # 先初始化嵌入客户端，避免配置缺失时清掉已有可用索引。
+    embeddings = get_embeddings()
+
     # 重建前先删除旧索引，避免同一文档重复切片影响召回结果。
     delete_vectors_by_document(req.kb_id, req.document_id)
     try:
@@ -121,7 +124,6 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     )
     chunks = splitter.create_documents(texts)
 
-    embeddings = get_embeddings()
     collection = get_or_create_collection(req.kb_id)
 
     total = 0
