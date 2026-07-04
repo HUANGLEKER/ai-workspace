@@ -31,7 +31,7 @@ pnpm test:watch               # vitest watch
 
 ## 目录结构（`src/`）
 
-- `api/` —— 各功能的 Axios HTTP 客户端模块；`sse.ts` 为共用 SSE 工具，`request.ts` 为 Axios 实例（拦截器注入 token、统一错误处理）
+- `api/` —— 各功能的 Axios HTTP 客户端模块；`sse.ts` 为共用 SSE 工具，`request.ts` 为 Axios 实例（拦截器注入 token、统一错误处理）。资源管理模块需覆盖后端已有的 list/get/add/update/delete 能力，尤其是 Agent/Workflow/Prompt/Tool/MCP 的 `GET /:id` 详情接口，避免未来列表页裁剪字段后缺少详情查询入口。
 - `views/` —— 页面组件（chat / knowledge[base/document/rag] / file / agent / workflow / mcp / prompt / tool / dashboard / monitor / system[user/job/model] / login）
 - `components/ui/` —— 统一组件库；`components/chat/` —— 复用的对话组件（ChatMessageList/RagSources/PromptPicker/Thinking/Artifact 等）；其中 **Chat 与 RAG 两页共用的布局骨架**抽成 `Conversation*`：`ConversationShell`（两栏外壳 + 可折叠会话侧栏，折叠态经插槽作用域暴露）、`ConversationList`（会话项：选中/内联重命名/删除/折叠）、`ConversationMessages`（消息流 + Artifact 分屏，`#composer` 插槽 + 暴露 `scrollToBottom`/`scheduleScroll`）、`ConversationComposer`（输入区 + 键盘交互）。两页只保留各自 store、流式管线与标题/空态。`components/workflow/WorkflowCanvas.vue` —— Vue Flow 画布
 - `composables/` —— 可复用组合式函数（流式 markdown、滚动、动效、artifact 面板等）
@@ -57,4 +57,4 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 
 ## 测试
 
-vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）后请跑 `pnpm test`。
+vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）或前后端接口封装后请跑对应 spec；新增/调整 API 路径时优先补 `api/__tests__` 中的路径契约测试。

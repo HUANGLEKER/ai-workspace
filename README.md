@@ -335,11 +335,13 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Chat** | `POST /api/chat/send`（SSE）· `/api/chat/session/`（CRUD）| 滚动摘要降 token |
 | **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· ChromaDB + MeiliSearch Hybrid Search · RRF 融合 + 可选 rerank · 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库 |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
-| **Agent** | `/api/agent/` + `POST /api/agent/{id}/run` | 用户私有 · HTTP/MCP 工具循环 |
-| **Workflow** | `/api/workflow/` + `POST /api/workflow/{id}/run` | LangGraph 画布定义 |
+| **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` | 用户私有 · HTTP/MCP 工具循环 |
+| **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` | LangGraph 画布定义 |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
-| **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（+ `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
+| **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
+
+现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除，避免继续新增 `/delete/:id`、`/update` 这类与 HTTP Method 重复表意的路径。
 
 ### FastAPI 内部接口（仅后端调用，不对外暴露）
 

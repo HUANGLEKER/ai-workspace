@@ -57,6 +57,8 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。完整端点清单见根 `CLAUDE.md`。
 
+现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除。新增 list/get/update/delete 必须继续走 repository 归属校验，并同步前端 `src/api/*.ts` 封装与路径契约测试。
+
 ## 嵌入管道（Go 侧职责）
 
 文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。

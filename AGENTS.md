@@ -99,7 +99,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 
 ## 关键 API 约定
 
-所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `internal/common/result.go`。
+所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `internal/common/result.go`。现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除，避免继续新增与 HTTP Method 重复表意的动词路径。
 
 - **Auth**：`POST /api/auth/login`、`/logout`、`GET /api/auth/info`
 - **用户管理**：`/api/user/`（page/add/update/delete/status）—— 仅管理员；bcrypt，更新时用户名不可变
@@ -107,12 +107,12 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序。
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
 - **Monitor**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch。
-- **Agent**：`/api/agent/`（CRUD + `POST /{id}/run`）—— 私有 `create_by`
-- **Workflow**：`/api/workflow/`（CRUD + `POST /{id}/run`）—— 私有。`definition` 为画布图 JSON（节点 start/llm/http/search/end），Vue Flow 画布编辑、FastAPI `engine.py` 拓扑执行
+- **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`
+- **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。`definition` 为画布图 JSON（节点 start/llm/http/search/end），Vue Flow 画布编辑、FastAPI `engine.py` 拓扑执行
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
-- **Prompt**：`/api/prompt/`（CRUD）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
-- **Tool**：`/api/tool/`（CRUD）—— 私有；`tool_type` http/builtin，`config` 为 JSON
-- **MCP**：`/api/mcp/`（CRUD + `POST /test/{id}`）—— 私有；`transport` sse/stdio
+- **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
+- **Tool**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON
+- **MCP**：`/api/mcp/`（list/get/add/update/delete + `POST /test/{id}`）—— 私有；`transport` sse/stdio
 
 ## 数据库关键表
 
