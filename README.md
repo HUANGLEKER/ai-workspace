@@ -263,6 +263,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 ```
 
 > ⚠️ 应用容器与本机开发进程端口冲突（3000/8080/8001），二者择一运行。
+> `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅宿主环境变量、后端 `config.docker.yaml` 这类已挂载配置可通过重启容器生效。
 
 ---
 
@@ -310,6 +311,8 @@ docker-compose -f docker-compose.app.yml up -d --build
 |---|---|
 | `docker-compose.infra.yml` | MySQL/Redis/MinIO/ChromaDB/MeiliSearch；命名网络 `ai-workspace-net`；数据持久化到命名卷；`init.sql` 只读挂载 |
 | `docker-compose.app.yml` | backend/ai-service/web；以 `external` 方式加入同一网络；LLM 与 MeiliSearch 密钥从宿主环境透传；nginx 反代 `/api` 并开启 SSE 透传 |
+
+应用 compose 面向容器化整栈验证和部署，默认通过 Dockerfile 把 backend、ai-service、web 构建进镜像。它不会把本地源码目录 bind mount 到容器内，因此本地项目改动不会自动映射进正在运行的容器。代码或依赖变更后请重新构建应用镜像；只修改宿主环境变量、MeiliSearch/LLM 密钥或后端 `config.docker.yaml` 时，可重启对应容器让配置生效。
 
 ---
 

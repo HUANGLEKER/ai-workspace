@@ -66,6 +66,8 @@ docker-compose -f docker-compose.app.yml up -d --build      # 入口 http://loca
 
 两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务配置经环境变量注入；AI 服务通过 `MEILISEARCH_URL` 连接 MeiliSearch；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
 
+`docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅宿主环境变量、后端 `config.docker.yaml` 这类已挂载配置可通过重启容器生效。
+
 ### 本地基础设施（`docker-compose.infra.yml`）
 
 MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 9011 控制台）、ChromaDB（8000）、MeiliSearch（7700，`meili-data`），各自持久化卷。
