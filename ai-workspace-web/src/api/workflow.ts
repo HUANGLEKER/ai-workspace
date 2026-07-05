@@ -26,5 +26,5 @@ export const getWorkflow = (id: number) => request.get<unknown, Workflow>(`/work
 export const addWorkflow = (data: Workflow) => request.post('/workflow/add', data)
 export const updateWorkflow = (data: Workflow) => request.put('/workflow/update', data)
 export const deleteWorkflow = (id: number) => request.delete(`/workflow/delete/${id}`)
-export const runWorkflow = (id: number, input: string) =>
-  request.post<unknown, WorkflowRunResult>(`/workflow/${id}/run`, { input })
+export const runWorkflow = (id: number, input: string, useMemory = false) =>
+  request.post<unknown, WorkflowRunResult>(`/workflow/${id}/run`, { input, useMemory })

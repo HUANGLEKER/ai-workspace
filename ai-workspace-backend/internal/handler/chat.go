@@ -132,6 +132,7 @@ func ChatSend(c *gin.Context) {
 		Content   string `json:"content"   binding:"required"`
 		Model     string `json:"model"`
 		WebSearch bool   `json:"webSearch"` // 可选；开启后 FastAPI 经 LLM tool-calling 联网搜索
+		UseMemory bool   `json:"useMemory"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
@@ -180,6 +181,7 @@ func ChatSend(c *gin.Context) {
 	for _, m := range history {
 		messages = append(messages, map[string]string{"role": m.Role, "content": m.Content})
 	}
+	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Content, "chat", req.SessionID, req.UseMemory)
 
 	body := map[string]any{
 		"session_id":        fmt.Sprintf("%d", req.SessionID),
@@ -187,6 +189,7 @@ func ChatSend(c *gin.Context) {
 		"model":             req.Model,
 		"stream":            true,
 		"enable_web_search": req.WebSearch,
+		"memory_context":    memoryContext,
 	}
 	// 多模型路由：模型在 chat_model 表配了 api_url/api_key 则随请求透传，
 	// 让 FastAPI 按请求构建客户端；未配置则 FastAPI 回退 .env 默认提供方
@@ -205,6 +208,14 @@ func ChatSend(c *gin.Context) {
 	if titleChanged {
 		if titleFrame, mErr := json.Marshal(map[string]string{"type": "title", "title": autoTitle}); mErr == nil {
 			fmt.Fprintf(w, "data: %s\n\n", titleFrame)
+			if canFlush {
+				flusher.Flush()
+			}
+		}
+	}
+	if len(memoryContext) > 0 {
+		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
+			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
 			if canFlush {
 				flusher.Flush()
 			}

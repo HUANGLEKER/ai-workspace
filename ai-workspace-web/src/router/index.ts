@@ -53,6 +53,12 @@ const router = createRouter({
           meta: { title: '知识库问答', fullPage: true }
         },
         {
+          path: 'memory',
+          name: 'Memory',
+          component: () => import('@/views/memory/index.vue'),
+          meta: { title: '记忆中心' }
+        },
+        {
           path: 'file',
           name: 'File',
           component: () => import('@/views/file/index.vue'),

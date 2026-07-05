@@ -121,6 +121,20 @@ export interface TokenUsage {
   totalTokens: number
 }
 
+export interface MemoryReference {
+  memory_id?: number
+  memoryId?: number
+  memory_type?: string
+  memoryType?: string
+  scope_type?: string
+  scopeType?: string
+  scope_id?: number
+  scopeId?: number
+  title?: string
+  content: string
+  score?: number
+}
+
 // 知识库相关
 export interface KnowledgeBase {
   id: number

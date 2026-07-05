@@ -38,6 +38,7 @@ func Setup(r *gin.Engine) {
 	registerFileRoutes(auth)
 	registerAgentRoutes(auth)
 	registerWorkflowRoutes(auth)
+	registerMemoryRoutes(auth)
 	registerPromptRoutes(auth)
 	registerToolRoutes(auth)
 	registerMCPRoutes(auth)

@@ -24,6 +24,10 @@
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 DROP TABLE IF EXISTS `agent`;
+DROP TABLE IF EXISTS `agent_run_step`;
+DROP TABLE IF EXISTS `agent_run`;
+DROP TABLE IF EXISTS `agent_team`;
+DROP TABLE IF EXISTS `agent_template`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `agent` (
@@ -42,6 +46,80 @@ CREATE TABLE `agent` (
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent定义表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `agent_template` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL COMMENT '模板名称',
+  `description` text COMMENT '模板描述',
+  `role` varchar(64) NOT NULL COMMENT 'Agent角色',
+  `system_prompt` text NOT NULL COMMENT '系统提示词',
+  `default_tools` json DEFAULT NULL COMMENT '默认工具JSON数组',
+  `visibility` varchar(32) NOT NULL DEFAULT 'system' COMMENT 'system/public/private',
+  `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_visibility` (`visibility`),
+  KEY `idx_create_by` (`create_by`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent模板市场';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `agent_team` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL COMMENT '团队名称',
+  `description` text COMMENT '团队描述',
+  `routing_mode` varchar(32) NOT NULL COMMENT 'supervisor/sequential',
+  `config` json NOT NULL COMMENT '团队配置JSON',
+  `create_by` bigint NOT NULL COMMENT '创建人ID',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_create_by` (`create_by`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent Team配置表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `agent_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `team_id` bigint NOT NULL COMMENT 'Agent Team ID',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `input` json DEFAULT NULL COMMENT '运行输入',
+  `output` json DEFAULT NULL COMMENT '运行输出',
+  `status` varchar(32) NOT NULL COMMENT 'RUNNING/SUCCESS/FAILED',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_team_id` (`team_id`),
+  KEY `idx_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent Team运行记录';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `agent_run_step` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `run_id` bigint NOT NULL COMMENT '运行ID',
+  `agent_id` bigint DEFAULT NULL COMMENT 'Agent ID',
+  `step_no` int NOT NULL COMMENT '步骤序号',
+  `step_type` varchar(32) DEFAULT NULL COMMENT '步骤类型/角色',
+  `input` json DEFAULT NULL COMMENT '步骤输入',
+  `output` json DEFAULT NULL COMMENT '步骤输出',
+  `status` varchar(32) DEFAULT NULL COMMENT '步骤状态',
+  `latency_ms` bigint DEFAULT NULL COMMENT '耗时毫秒',
+  `token_usage` json DEFAULT NULL COMMENT 'Token用量',
+  `error_msg` text COMMENT '错误信息',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_run_id` (`run_id`),
+  KEY `idx_agent_id` (`agent_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent Team执行步骤';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `chat_message`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -192,6 +270,44 @@ CREATE TABLE `kb_knowledge_base` (
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `memory_embedding_task`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `memory_embedding_task` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `memory_id` bigint NOT NULL COMMENT '记忆ID',
+  `task_status` varchar(32) NOT NULL COMMENT 'PENDING/RUNNING/SUCCESS/FAILED',
+  `error_msg` text COMMENT '失败原因',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_memory_id` (`memory_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='记忆向量构建任务表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `memory_item`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `memory_item` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `memory_type` varchar(32) NOT NULL COMMENT 'preference/profile/project/skill/constraint/decision/session',
+  `scope_type` varchar(32) NOT NULL COMMENT 'global/chat/rag/agent/workflow/project',
+  `scope_id` bigint DEFAULT NULL COMMENT '作用域ID',
+  `title` varchar(255) DEFAULT NULL COMMENT '标题',
+  `content` text NOT NULL COMMENT '记忆内容',
+  `source_type` varchar(32) DEFAULT NULL COMMENT '来源类型',
+  `source_id` bigint DEFAULT NULL COMMENT '来源ID',
+  `confidence` decimal(5,4) DEFAULT '1.0000' COMMENT '置信度',
+  `status` tinyint DEFAULT '1' COMMENT '1=启用 0=禁用',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_user_type` (`user_id`,`memory_type`,`deleted`),
+  KEY `idx_scope` (`scope_type`,`scope_id`,`deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='用户记忆表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `mcp_server`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -416,6 +532,15 @@ INSERT INTO `sys_user_role` (`user_id`, `role_id`) VALUES (1, 1);
 -- 默认 LLM 模型（api_url/api_key 由管理员在系统-模型管理页配置）
 INSERT INTO `chat_model` (`id`, `model_name`, `provider`, `api_url`, `api_key`, `enabled`, `deleted`)
 VALUES (1, 'deepseek-chat', 'DeepSeek', '', '', 1, 0);
+
+-- Agent Marketplace 系统模板
+INSERT INTO `agent_template` (`id`, `name`, `description`, `role`, `system_prompt`, `default_tools`, `visibility`, `deleted`)
+VALUES
+(1, 'Planner', '拆解任务并生成可执行计划', 'planner', '你是 Planner，负责把用户目标拆解为清晰、可验证的步骤。', JSON_ARRAY(), 'system', 0),
+(2, 'Coder', '按项目约定实现代码修改', 'coder', '你是 Coder，负责根据计划实现最小、清晰、可测试的代码修改。', JSON_ARRAY(), 'system', 0),
+(3, 'Reviewer', '审查代码风险、回归与测试缺口', 'reviewer', '你是 Reviewer，负责找出代码中的 bug、风险、回归与缺失测试。', JSON_ARRAY(), 'system', 0),
+(4, 'Tester', '设计测试与验证步骤', 'tester', '你是 Tester，负责设计自动化测试与手动验收步骤，并报告验证证据。', JSON_ARRAY(), 'system', 0),
+(5, 'Technical Writer', '整理技术文档和交付说明', 'summarizer', '你是 Technical Writer，负责把复杂实现整理为准确、简洁的技术说明。', JSON_ARRAY(), 'system', 0);
 
 -- 每日用量聚合排程（00:05 重算最近 2 天）
 INSERT INTO `sys_job` (`job_name`, `invoke_target`, `cron_expression`, `job_params`, `status`, `remark`, `deleted`)

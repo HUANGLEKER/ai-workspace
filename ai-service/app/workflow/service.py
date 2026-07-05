@@ -9,7 +9,7 @@ from app.workflow.engine import run_definition
 async def run_workflow(req: WorkflowRunRequest) -> WorkflowRunResponse:
     """执行工作流：按 definition 图运行（空则回退默认单节点）；异常转 failed 状态。"""
     try:
-        outputs = await run_definition(req.definition or "", req.inputs, req.model)
+        outputs = await run_definition(req.definition or "", req.inputs, req.model, req.memory_context)
         return WorkflowRunResponse(
             session_id=req.session_id,
             workflow_id=req.workflow_id,

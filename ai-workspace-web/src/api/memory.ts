@@ -1,0 +1,85 @@
+/**
+ * Memory Center API
+ *
+ * Memory 按 userId 私有，Go 后端负责权限与元数据，FastAPI 负责抽取和语义召回。
+ */
+import request from './request'
+import type { PageResult } from '@/types'
+
+export interface MemoryItem {
+  id?: number
+  userId?: number
+  memoryType: string
+  scopeType: string
+  scopeId?: number
+  title?: string
+  content: string
+  sourceType?: string
+  sourceId?: number
+  confidence?: number
+  status?: number
+  createTime?: string
+  updateTime?: string
+}
+
+export interface MemoryMessage {
+  role: string
+  content: string
+}
+
+export interface MemoryReference {
+  memory_id?: number
+  memoryId?: number
+  memory_type?: string
+  memoryType?: string
+  scope_type?: string
+  scopeType?: string
+  scope_id?: number
+  scopeId?: number
+  title?: string
+  content: string
+  score?: number
+}
+
+export interface MemoryPageParams {
+  page?: number
+  size?: number
+  keyword?: string
+  memoryType?: string
+  scopeType?: string
+  status?: number
+}
+
+export const pageMemories = (params: MemoryPageParams) =>
+  request.get<unknown, PageResult<MemoryItem>>('/memory/page', { params })
+
+export const getMemory = (id: number) =>
+  request.get<unknown, MemoryItem>(`/memory/${id}`)
+
+export const addMemory = (data: Partial<MemoryItem> & { memoryType: string; scopeType: string; content: string }) =>
+  request.post('/memory/add', data)
+
+export const updateMemory = (id: number, data: Partial<MemoryItem> & { memoryType: string; scopeType: string; content: string }) =>
+  request.put(`/memory/${id}`, data)
+
+export const deleteMemory = (id: number) =>
+  request.delete(`/memory/${id}`)
+
+export const disableMemory = (id: number) =>
+  request.post(`/memory/${id}/disable`)
+
+export const extractMemory = (data: {
+  scopeType: string
+  scopeId?: number
+  sourceType?: string
+  sourceId?: number
+  messages: MemoryMessage[]
+}) => request.post<unknown, MemoryItem[]>('/memory/extract', data)
+
+export const searchMemory = (data: {
+  query: string
+  scopeType?: string
+  scopeId?: number
+  memoryType?: string
+  topK?: number
+}) => request.post<unknown, MemoryReference[]>('/memory/search', data)

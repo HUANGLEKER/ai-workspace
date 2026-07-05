@@ -73,7 +73,11 @@
     <!-- 运行 -->
     <AppDialog v-model="runVisible" :title="`运行 · ${runTarget?.name}`" width="600px">
       <AppTextarea v-model="runPrompt" :rows="3" placeholder="输入提示词 (prompt)" />
-      <div class="mt-3 text-right">
+      <div class="mt-3 flex items-center justify-between gap-3">
+        <label class="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <AppSwitch v-model="runUseMemory" />
+          使用记忆
+        </label>
         <AppButton variant="primary" :loading="running" @click="doRun">运行</AppButton>
       </div>
       <div v-if="runStatus" class="mt-4">
@@ -103,7 +107,7 @@ import {
 import { listModels } from '@/api/chat'
 import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTextarea, AppSelect, AppRadioGroup,
-  AppTag, AppEmpty, AppLoading, toast, confirm
+  AppSwitch, AppTag, AppEmpty, AppLoading, toast, confirm
 } from '@/components/ui'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 
@@ -139,6 +143,7 @@ const runPrompt = ref('')
 const runOutput = ref('')
 const runStatus = ref('')
 const running = ref(false)
+const runUseMemory = ref(false)
 
 onMounted(() => { load(); loadModels() })
 
@@ -185,6 +190,7 @@ function openRun(row: WorkflowType) {
   runPrompt.value = ''
   runOutput.value = ''
   runStatus.value = ''
+  runUseMemory.value = false
   runVisible.value = true
 }
 async function doRun() {
@@ -193,7 +199,7 @@ async function doRun() {
   runOutput.value = ''
   runStatus.value = ''
   try {
-    const res = await runWorkflow(runTarget.value.id, runPrompt.value)
+    const res = await runWorkflow(runTarget.value.id, runPrompt.value, runUseMemory.value)
     runStatus.value = res.status
     runOutput.value = JSON.stringify(res.outputs, null, 2)
   } catch { } finally { running.value = false }

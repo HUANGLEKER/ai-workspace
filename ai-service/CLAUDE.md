@@ -4,7 +4,7 @@
 
 ## 角色
 
-FastAPI 0.115 + LangGraph + LangChain + OpenAI 兼容客户端。承担**所有 LLM 交互**：对话流式、文档嵌入、RAG 检索与生成、工具调用 Agent、工作流执行。仅由 Go 后端经内网调用，**不直接对客户端暴露**，**不读 MySQL**。依赖 `pyproject.toml` + `uv.lock`（`uv` 管理）。
+FastAPI 0.115 + LangGraph + LangChain + OpenAI 兼容客户端。承担**所有 LLM 交互**：对话流式、文档嵌入、RAG 检索与生成、Memory 抽取/语义召回、工具调用 Agent、工作流执行。仅由 Go 后端经内网调用，**不直接对客户端暴露**，**不读 MySQL**。依赖 `pyproject.toml` + `uv.lock`（`uv` 管理）。
 
 ## 常用命令
 
@@ -33,7 +33,8 @@ FastAPI 用 **Redis DB 1**（Go 后端用 DB 0）。**切换嵌入模型后必�
 - `chat/` —— LLM 调用、SSE 流式（`POST /chat`）；流尾补 `{type:'usage'}` 帧
 - `rag/` —— Hybrid Search + 答案生成（`POST /rag/chat`）。检索由 `graph.py` 的 **LangGraph StateGraph** 编排：`recall`（本地召回：ChromaDB 向量召回 + MeiliSearch 关键词召回，RRF 融合）与 `web`（联网搜索，按 `enable_web_search` 短路）并行 fan-out → `merge`（合并 + `rerank.py` 精排）产出 `sources`。生成在图外做 token 流式，保住「先发 sources 帧再逐 token」契约。`service.py` 负责上下文拼接 / 流式生成 / 引用对齐。注入顺序：`system_prompt`（角色/风格）→ RAG 引用规则+上下文 → history → 当前问题（引用规则离问题最近）。检索仅用当前 `question`，history 仅注入生成阶段。
 - `embedding/` —— 切片、嵌入、写 ChromaDB 与 MeiliSearch（`POST /embedding/build`、`DELETE /embedding/delete`）。`service.py:_load_document` 按扩展名分发 loader：pdf→`PyPDFLoader`、doc/docx→`Docx2txtLoader`、xls/xlsx→自定义 `_load_excel`（xlsx 用 openpyxl 只读、xls 用 xlrd），其余按纯文本。**支持的扩展名须与后端 `config.yaml` 的 `doc_exts` 白名单及前端 `accept` 三处对齐**。按 `EMBED_BATCH_SIZE`(64) 分批嵌入 + 分批 upsert 防 OOM。
-- `agent/` —— 工具调用 agent（`POST /agent/run`）：绑定 `HttpToolSpec` 构建的 HTTP 工具（`httpx` 执行）+ 经 `langchain-mcp-adapters`（`MultiServerMCPClient`）从 SSE MCP 加载的工具，跑有界 think→act 循环，返回答案与 `steps` 轨迹。MCP 导入做保护，缺库时服务仍可运行。
+- `memory/` —— Memory Center 内部能力（`POST /memory/extract`、`/memory/search`、`/memory/build`，`DELETE /memory/delete`）：抽取候选记忆、写入/删除 ChromaDB `memory_center` collection、按 `user_id`/scope/status 语义召回，并通过 `context_builder.py` 注入 Chat/RAG/Agent/Workflow。FastAPI 不读 MySQL，只处理 Go 传入的内容和 metadata。
+- `agent/` —— 工具调用 agent（`POST /agent/run`）：绑定 `HttpToolSpec` 构建的 HTTP 工具（`httpx` 执行）+ 经 `langchain-mcp-adapters`（`MultiServerMCPClient`）从 SSE MCP 加载的工具，跑有界 think→act 循环，返回答案与 `steps` 轨迹。Sprint 12 另提供 `POST /agent/team/run`，按 Go 传入的 team config 产出多 Agent step trace。MCP 导入做保护，缺库时服务仍可运行。
 - `workflow/` —— 基于 LangGraph 的引擎（`POST /workflow/run`）。`engine.py` 拓扑执行画布图 JSON（节点 start/llm/http/search/end，输出以 id 存变量表供下游 `{{nodeId}}` 引用）；为空回退默认单节点 LLM。
 - `llm/provider.py` —— LLM 提供方抽象（LangChain 接 OpenAI）。多模型路由：Go 把 `llm_config {api_base, api_key}` 随请求透传，按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。
 - `vectorstore/chroma_client.py` —— ChromaDB HTTP 客户端
@@ -45,7 +46,7 @@ FastAPI 用 **Redis DB 1**（Go 后端用 DB 0）。**切换嵌入模型后必�
 
 ## SSE 契约
 
-token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'title'|'status'}` 由前端 `onMeta` 分拣。RAG 必须先发 `sources` 帧再逐 token。所有流式响应经 Go 后端透传到浏览器。
+token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'title'|'status'|'memory'}` 由前端 `onMeta` 分拣。RAG 必须先发 `sources` 帧再逐 token。启用 `useMemory` 时，Go 会先召回记忆并把 `memory_context` 传入 FastAPI；所有流式响应经 Go 后端透传到浏览器。
 
 ## 测试
 
@@ -54,6 +55,8 @@ token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'
 - `tests.test_rerank`：rerank 降级与排序行为
 - `tests.test_hybrid_search`：RRF 融合、关键词召回失败时降级为纯向量召回
 - `tests.test_meili_client`：MeiliSearch 写入、删除与过滤表达式
+- `tests.test_memory`：Memory 抽取 JSON 解析、ChromaDB build/search/delete、Context Builder 注入顺序
+- `tests.test_agent_team`：Agent Team 基础编排、max_steps 与 step trace 契约
 
 改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后请跑：
 

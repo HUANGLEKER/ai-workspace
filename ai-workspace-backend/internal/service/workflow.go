@@ -74,7 +74,7 @@ func (s *WorkflowService) GetOwned(id, userID int64) (*model.Workflow, error) {
 }
 
 // Run 执行工作流：校验归属后将 definition 与输入 POST 给 FastAPI /workflow/run
-func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, input string) (any, error) {
+func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, input string, memoryContext []MemoryReference) (any, error) {
 	wf, err := s.GetOwned(workflowID, userID)
 	if err != nil {
 		return nil, err
@@ -82,11 +82,12 @@ func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, inp
 	// 契约对齐 FastAPI WorkflowRunRequest：workflow_id 为字符串，
 	// session_id 必填，输入为 inputs 字典（默认图从 inputs.prompt 取提示词）
 	body := map[string]any{
-		"workflow_id": strconv.FormatInt(workflowID, 10),
-		"session_id":  "default",
-		"inputs":      map[string]any{"prompt": input},
-		"model":       wf.Model,
-		"definition":  wf.Definition,
+		"workflow_id":    strconv.FormatInt(workflowID, 10),
+		"session_id":     "default",
+		"inputs":         map[string]any{"prompt": input},
+		"model":          wf.Model,
+		"definition":     wf.Definition,
+		"memory_context": memoryContext,
 	}
 	data, err := s.ai.PostForData(ctx, "/workflow/run", body)
 	if err != nil {

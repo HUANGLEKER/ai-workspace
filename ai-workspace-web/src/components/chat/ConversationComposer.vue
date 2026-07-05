@@ -28,6 +28,19 @@
           <Globe class="h-3.5 w-3.5" />
           联网
         </button>
+        <button
+          type="button"
+          :disabled="streaming"
+          class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out disabled:opacity-50"
+          :class="useMemory
+            ? 'border-primary bg-primary text-primary-fg'
+            : 'border-zinc-200/80 text-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'"
+          :title="useMemory ? '记忆已开启' : '记忆已关闭'"
+          @click="emit('update:useMemory', !useMemory)"
+        >
+          <Brain class="h-3.5 w-3.5" />
+          记忆
+        </button>
       </div>
       <span class="text-xs text-zinc-400 dark:text-zinc-500">{{ hint }}</span>
     </div>
@@ -62,7 +75,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Send, CircleStop, Globe } from 'lucide-vue-next'
+import { Send, CircleStop, Globe, Brain } from 'lucide-vue-next'
 import { AppSelect, AppTextarea, type SelectOption } from '@/components/ui'
 import PromptPicker from './PromptPicker.vue'
 
@@ -72,6 +85,7 @@ const props = defineProps<{
   selectedModel: string
   modelOptions: SelectOption[]
   webSearch: boolean
+  useMemory: boolean
   placeholder: string
   hint: string
   modelPlaceholder?: string
@@ -83,6 +97,7 @@ const emit = defineEmits<{
   'update:modelValue': [string]
   'update:selectedModel': [string]
   'update:webSearch': [boolean]
+  'update:useMemory': [boolean]
   send: []
   stop: []
   'prompt-use': [string, boolean]

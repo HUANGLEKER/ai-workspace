@@ -81,13 +81,16 @@ func RunWorkflow(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Input string `json:"input"`
+		Input     string `json:"input"`
+		UseMemory bool   `json:"useMemory"`
 	}
 	if err = c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	result, err := service.WorkflowSvc.Run(c.Request.Context(), id, middleware.CurrentUserID(c), req.Input)
+	userID := middleware.CurrentUserID(c)
+	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "workflow", id, req.UseMemory)
+	result, err := service.WorkflowSvc.Run(c.Request.Context(), id, userID, req.Input, memoryContext)
 	if err != nil {
 		handleBizError(c, err)
 		return

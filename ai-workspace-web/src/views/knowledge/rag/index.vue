@@ -57,6 +57,16 @@
           </button>
         </div>
         <div class="flex items-center gap-1">
+          <AppButton
+            v-if="memoryRefs.length"
+            variant="ghost"
+            size="sm"
+            :icon="Brain"
+            :title="memoryRefsTitle"
+          >
+            记忆 {{ memoryRefs.length }}
+          </AppButton>
+          <AppButton variant="ghost" size="sm" :icon="Brain" :disabled="streaming || messages.length === 0" @click="handleExtractMemory">生成记忆</AppButton>
           <AppButton v-if="artifact.artifacts.value.length && !artifact.open.value" variant="ghost" size="sm" :icon="LayoutPanelLeft" @click="artifact.show(artifact.artifacts.value)">Artifact</AppButton>
           <AppButton variant="ghost" size="sm" :icon="Trash2" @click="clearMessages">清空</AppButton>
         </div>
@@ -85,6 +95,7 @@
             v-model="inputText"
             v-model:selected-model="selectedModel"
             v-model:web-search="webSearch"
+            v-model:use-memory="useMemory"
             :streaming="streaming"
             :model-options="modelOptions"
             placeholder="输入你的问题，回答将引用文档内容..."
@@ -114,10 +125,11 @@
  * 本组件保留 RAG 专属的数据 store、知识库选择、流式管线与交互状态。
  */
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { Plus, Trash2, FileSearch, BookOpen, LayoutPanelLeft, Sparkles, X } from 'lucide-vue-next'
+import { Plus, Trash2, FileSearch, BookOpen, LayoutPanelLeft, Sparkles, X, Brain } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import type { RagSession, ChatMessage, RagSource, TokenUsage } from '@/types'
 import { ragChatStream, clearRagMessages, updateRagSessionPrompt } from '@/api/kb'
+import { extractMemory, type MemoryReference } from '@/api/memory'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
 import ConversationShell from '@/components/chat/ConversationShell.vue'
@@ -134,6 +146,8 @@ const { sessions, sessionsLoading, currentSession, messages, selectedModel, mode
 const inputText = ref('')
 const streaming = ref(false)
 const webSearch = ref(false)
+const useMemory = ref(false)
+const memoryRefs = ref<MemoryReference[]>([])
 const caretFading = ref(false)
 const noAnimateIdx = ref(-1)
 
@@ -200,6 +214,7 @@ const displayUsage = computed<TokenUsage | null>(() => {
   return null
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
+const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
 
 onMounted(() => {
   ragStore.loadModels()
@@ -208,6 +223,7 @@ onMounted(() => {
 
 function onKbChange(id: unknown) {
   cancelFade()
+  memoryRefs.value = []
   artifact.close()
   artifact.clearVersions()
   ragStore.selectKb(id as number | undefined)
@@ -215,6 +231,7 @@ function onKbChange(id: unknown) {
 
 async function selectSession(session: RagSession) {
   cancelFade()
+  memoryRefs.value = []
   artifact.close()
   artifact.clearVersions()
   await ragStore.selectSession(session)
@@ -255,6 +272,7 @@ async function clearMessages() {
   if (!ok) return
   try {
     cancelFade()
+    memoryRefs.value = []
     artifact.close()
     await clearRagMessages(currentSession.value.id)
     ragStore.clearMessages()
@@ -323,6 +341,7 @@ function streamReply(content: string) {
   streaming.value = true
   usage.value = null
   liveSources.value = []
+  memoryRefs.value = []
   resetStream()
   thinkingState.start()
   artifact.newTurn()
@@ -330,7 +349,7 @@ function streamReply(content: string) {
   streamController = new AbortController()
 
   ragChatStream(
-    { sessionId: currentSession.value.id, question: content, model: selectedModel.value || undefined, webSearch: webSearch.value },
+    { sessionId: currentSession.value.id, question: content, model: selectedModel.value || undefined, webSearch: webSearch.value, useMemory: useMemory.value },
     (text) => {
       if (firstToken) {
         firstToken = false
@@ -364,9 +383,29 @@ function streamReply(content: string) {
     {
       onUsage: (u) => { usage.value = u },
       onTitle: (title) => { if (currentSession.value) ragStore.setSessionTitle(currentSession.value.id, title) },
-      onStatus: () => thinkingState.addPhase('websearch', '联网搜索中')
+      onStatus: () => thinkingState.addPhase('websearch', '联网搜索中'),
+      onMemory: (memories) => {
+        memoryRefs.value = memories
+        if (memories.length) thinkingState.addPhase('memory', '召回长期记忆')
+      }
     }
   )
+}
+
+async function handleExtractMemory() {
+  if (!currentSession.value || messages.value.length === 0) return
+  try {
+    const created = await extractMemory({
+      scopeType: 'rag',
+      scopeId: currentSession.value.id,
+      sourceType: 'rag_session',
+      sourceId: currentSession.value.id,
+      messages: messages.value.map((msg) => ({ role: msg.role, content: msg.content }))
+    })
+    toast.success(created.length ? `已生成 ${created.length} 条记忆` : '没有可生成的记忆')
+  } catch {
+    toast.error('生成记忆失败')
+  }
 }
 
 function handleStop() {

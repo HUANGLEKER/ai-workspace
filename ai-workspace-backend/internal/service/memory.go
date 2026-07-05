@@ -1,0 +1,237 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/aiworkspace/backend/internal/common"
+	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/repository"
+)
+
+var MemorySvc *MemoryService
+
+type MemoryMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type ExtractMemoryInput struct {
+	UserID     int64           `json:"user_id"`
+	ScopeType  string          `json:"scope_type"`
+	ScopeID    int64           `json:"scope_id"`
+	SourceType string          `json:"source_type"`
+	SourceID   int64           `json:"source_id"`
+	Messages   []MemoryMessage `json:"messages"`
+	Model      string          `json:"model,omitempty"`
+	LlmConfig  map[string]any  `json:"llm_config,omitempty"`
+}
+
+type MemorySearchInput struct {
+	UserID     int64  `json:"user_id"`
+	Query      string `json:"query"`
+	ScopeType  string `json:"scope_type,omitempty"`
+	ScopeID    int64  `json:"scope_id,omitempty"`
+	TopK       int    `json:"top_k"`
+	Status     int8   `json:"status"`
+	MemoryType string `json:"memory_type,omitempty"`
+}
+
+type MemoryReference struct {
+	MemoryID   int64   `json:"memory_id"`
+	MemoryType string  `json:"memory_type"`
+	ScopeType  string  `json:"scope_type"`
+	ScopeID    int64   `json:"scope_id"`
+	Title      string  `json:"title"`
+	Content    string  `json:"content"`
+	Score      float64 `json:"score"`
+}
+
+type extractedMemory struct {
+	Type       string  `json:"type"`
+	Title      string  `json:"title"`
+	Content    string  `json:"content"`
+	Confidence float64 `json:"confidence"`
+}
+
+type extractResponse struct {
+	Memories []extractedMemory `json:"memories"`
+}
+
+type searchResponse struct {
+	Memories []MemoryReference `json:"memories"`
+}
+
+type MemoryService struct {
+	repo repository.MemoryRepository
+	ai   MemoryCaller
+}
+
+func NewMemoryService(db *gorm.DB, ai MemoryCaller) *MemoryService {
+	return &MemoryService{repo: repository.NewMemoryRepository(db), ai: ai}
+}
+
+func (s *MemoryService) Page(userID int64, query repository.MemoryQuery) (*common.PageResult[model.MemoryItem], error) {
+	return s.repo.Page(userID, query)
+}
+
+func (s *MemoryService) GetOwned(id, userID int64) (*model.MemoryItem, error) {
+	return s.repo.FindOwned(id, userID)
+}
+
+func (s *MemoryService) Create(ctx context.Context, item *model.MemoryItem, userID int64) error {
+	if strings.TrimSpace(item.Content) == "" {
+		return common.NewBizError(common.CodeBadRequest, "记忆内容不能为空")
+	}
+	item.ID = 0
+	item.UserID = userID
+	item.MemoryType = defaultString(item.MemoryType, "preference")
+	item.ScopeType = defaultString(item.ScopeType, "global")
+	if item.Confidence <= 0 {
+		item.Confidence = 1
+	}
+	if item.Status == 0 {
+		item.Status = model.MemoryStatusEnabled
+	}
+	if err := s.repo.Create(item); err != nil {
+		return err
+	}
+	return s.buildEmbedding(ctx, item)
+}
+
+func (s *MemoryService) Update(ctx context.Context, item *model.MemoryItem, userID int64) error {
+	existing, err := s.GetOwned(item.ID, userID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(item.Content) == "" {
+		return common.NewBizError(common.CodeBadRequest, "记忆内容不能为空")
+	}
+	item.UserID = existing.UserID
+	item.CreatedAt = existing.CreatedAt
+	if item.MemoryType == "" {
+		item.MemoryType = existing.MemoryType
+	}
+	if item.ScopeType == "" {
+		item.ScopeType = existing.ScopeType
+	}
+	if item.Confidence <= 0 {
+		item.Confidence = existing.Confidence
+	}
+	if item.Status == 0 {
+		item.Status = existing.Status
+	}
+	if err = s.repo.Save(item); err != nil {
+		return err
+	}
+	if item.Status == model.MemoryStatusEnabled {
+		return s.buildEmbedding(ctx, item)
+	}
+	return s.deleteEmbedding(ctx, item.ID)
+}
+
+func (s *MemoryService) Delete(ctx context.Context, id, userID int64) error {
+	if _, err := s.GetOwned(id, userID); err != nil {
+		return err
+	}
+	if err := s.deleteEmbedding(ctx, id); err != nil {
+		return err
+	}
+	return s.repo.DeleteByID(id)
+}
+
+func (s *MemoryService) Disable(ctx context.Context, id, userID int64) error {
+	item, err := s.GetOwned(id, userID)
+	if err != nil {
+		return err
+	}
+	item.Status = model.MemoryStatusDisabled
+	if err = s.repo.Save(item); err != nil {
+		return err
+	}
+	return s.deleteEmbedding(ctx, id)
+}
+
+func (s *MemoryService) Extract(ctx context.Context, input ExtractMemoryInput) ([]model.MemoryItem, error) {
+	raw, err := s.ai.PostForData(ctx, "/memory/extract", input)
+	if err != nil {
+		return nil, err
+	}
+	var result extractResponse
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	items := make([]model.MemoryItem, 0, len(result.Memories))
+	for _, m := range result.Memories {
+		item := model.MemoryItem{
+			UserID: input.UserID, MemoryType: defaultString(m.Type, "preference"),
+			ScopeType: input.ScopeType, ScopeID: input.ScopeID, Title: m.Title,
+			Content: m.Content, SourceType: input.SourceType, SourceID: input.SourceID,
+			Confidence: m.Confidence, Status: model.MemoryStatusEnabled,
+		}
+		if err = s.Create(ctx, &item, input.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (s *MemoryService) Search(ctx context.Context, input MemorySearchInput) ([]MemoryReference, error) {
+	if input.TopK <= 0 {
+		input.TopK = 5
+	}
+	if input.Status == 0 {
+		input.Status = model.MemoryStatusEnabled
+	}
+	raw, err := s.ai.PostForData(ctx, "/memory/search", input)
+	if err != nil {
+		return nil, err
+	}
+	var result searchResponse
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return result.Memories, nil
+}
+
+func (s *MemoryService) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbeddingTask, error) {
+	return s.repo.LatestEmbeddingTask(memoryID)
+}
+
+func (s *MemoryService) buildEmbedding(ctx context.Context, item *model.MemoryItem) error {
+	task := &model.MemoryEmbeddingTask{MemoryID: item.ID, TaskStatus: model.MemoryTaskRunning}
+	if err := s.repo.CreateEmbeddingTask(task); err != nil {
+		return err
+	}
+	body := map[string]any{
+		"memory_id": item.ID, "user_id": item.UserID, "memory_type": item.MemoryType,
+		"scope_type": item.ScopeType, "scope_id": item.ScopeID, "title": item.Title,
+		"content": item.Content, "status": item.Status,
+	}
+	err := s.ai.Send(ctx, "/memory/build", body, time.Minute)
+	if err != nil {
+		task.TaskStatus = model.MemoryTaskFailed
+		task.ErrorMsg = err.Error()
+		_ = s.repo.UpdateEmbeddingTask(task)
+		return err
+	}
+	task.TaskStatus = model.MemoryTaskSuccess
+	return s.repo.UpdateEmbeddingTask(task)
+}
+
+func (s *MemoryService) deleteEmbedding(ctx context.Context, memoryID int64) error {
+	return s.ai.SendMethod(ctx, http.MethodDelete, "/memory/delete", map[string]any{"memory_id": memoryID}, 30*time.Second)
+}
+
+func defaultString(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}

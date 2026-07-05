@@ -5,6 +5,7 @@ import {
   Bot,
   Boxes,
   Cpu,
+  Brain,
   FileSearch,
   Folder,
   LayoutDashboard,
@@ -41,7 +42,8 @@ export const navGroups: NavGroup[] = [
     label: '知识',
     items: [
       { path: '/knowledge/base', title: '知识库', icon: BookOpen },
-      { path: '/knowledge/rag', title: '知识库问答', icon: FileSearch }
+      { path: '/knowledge/rag', title: '知识库问答', icon: FileSearch },
+      { path: '/memory', title: '记忆中心', icon: Brain }
     ]
   },
   {

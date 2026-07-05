@@ -1,8 +1,8 @@
 # AI Workspace
 
-> 个人 AI 中枢平台 —— 集成 Chat、知识库、RAG、提示词中心、工作流、Agent、MCP、工具中心、文件中心与仪表盘，目标是以单一自托管平台替代 **ChatGPT + Dify + OpenWebUI + Notion AI** 的组合。
+> 个人 AI 中枢平台 —— 集成 Chat、知识库、RAG、Memory Center、Agent Team、Agent Marketplace、提示词中心、工作流、MCP、工具中心、文件中心与仪表盘，目标是以单一自托管平台替代 **ChatGPT + Dify + OpenWebUI + Notion AI** 的组合。
 
-![version](https://img.shields.io/badge/version-1.0-blue) ![go](https://img.shields.io/badge/Go-1.23-00ADD8) ![vue](https://img.shields.io/badge/Vue-3-42b883) ![python](https://img.shields.io/badge/FastAPI-0.115-009688) ![license](https://img.shields.io/badge/license-private-lightgrey)
+![version](https://img.shields.io/badge/version-1.2-blue) ![go](https://img.shields.io/badge/Go-1.23-00ADD8) ![vue](https://img.shields.io/badge/Vue-3-42b883) ![python](https://img.shields.io/badge/FastAPI-0.115-009688) ![license](https://img.shields.io/badge/license-private-lightgrey)
 
 ---
 
@@ -16,6 +16,8 @@
 |---|---|
 | **统一 AI 入口** | 一个账号体系（RBAC）下完成对话、检索、内容生成、自动化等全部 AI 任务 |
 | **私有知识库 + RAG** | 上传文档自动向量化，问答时检索增强，答案可溯源（来源引用） |
+| **Memory Center** | 抽取长期偏好、项目事实、约束和决策，语义召回后注入 Chat/RAG/Agent/Workflow 上下文 |
+| **Agent Team + Marketplace** | 系统角色模板可导入为个人 Agent，Agent Team 可编排多角色运行并持久化 step trace |
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow（LangGraph 画布）、Cron Job 实现任务自动化 |
 | **可扩展工具生态** | 内置工具中心 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
 | **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB/MeiliSearch）本地持久化，密钥加密落库，多用户资源严格隔离 |
@@ -23,13 +25,13 @@
 
 ### 核心模块
 
-`Chat（SSE 流式）` · `知识库 & RAG` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控`
+`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控`
 
 ---
 
 ## 2. 技术架构
 
-三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。
+三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过 Context Builder 注入各类 AI 调用。
 
 ### 架构图
 
@@ -45,7 +47,7 @@ graph TB
 
     subgraph Backend["Go 后端 :8080 (Gin + GORM)"]
         MW[中间件: JWT / RBAC / CORS / 限流 / 日志]
-        SVC[业务层: auth/chat/kb/file/agent<br/>workflow/job/prompt/tool/mcp/monitor]
+        SVC[业务层: auth/chat/kb/memory/file/agent<br/>workflow/job/prompt/tool/mcp/monitor]
         SCH[Cron 调度器 robfig/cron]
     end
 
@@ -53,7 +55,8 @@ graph TB
         CHAT[chat 流式]
         RAG[rag 检索+生成]
         EMB[embedding 嵌入管道]
-        AG[agent 工具调用循环]
+        MEM[memory 抽取+语义召回]
+        AG[agent 工具调用循环<br/>agent team 基础编排]
         WF[workflow 引擎]
     end
 
@@ -72,6 +75,7 @@ graph TB
     SVC -->|HTTP 内网| CHAT
     SVC -->|HTTP 内网| RAG
     SVC -->|HTTP 内网| EMB
+    SVC -->|HTTP 内网| MEM
     SVC -->|HTTP 内网| AG
     SVC -->|HTTP 内网| WF
     SVC --> MYSQL
@@ -85,6 +89,8 @@ graph TB
     EMB --> MEILI
     EMB --> MINIO
     EMB --> LLM
+    MEM --> CHROMA
+    MEM --> LLM
     AG --> LLM
     WF --> LLM
     CHAT --> REDIS
@@ -124,7 +130,7 @@ sequenceDiagram
 | **前端** | Vue 3.5 · TypeScript 5.7 · Vite 6 · TailwindCSS 4（`@tailwindcss/vite` + typography）· Radix Vue（headless 组件）· lucide-vue-next（图标）· Pinia · Vue Router 4 · Vue Flow（工作流画布）· markdown-it + highlight.js + mermaid（解析下放 Web Worker）· DOMPurify · Vitest |
 | **后端** | Go 1.23 · Gin · GORM（+ soft_delete 插件）· JWT · robfig/cron v3（动态调度）· zap + lumberjack（日志）· gopsutil（监控）· Viper（配置）· Swagger/swag |
 | **AI 服务** | Python · FastAPI 0.115 · LangGraph · LangChain · OpenAI SDK · langchain-mcp-adapters（MCP 工具）· httpx · uv（依赖管理） |
-| **数据库** | MySQL 8（22 张表，utf8mb4，软删除）|
+| **数据库** | MySQL 8（28 张表，utf8mb4，软删除）|
 | **缓存** | Redis 7（后端 DB 0 / AI 服务 DB 1，AOF 持久化）|
 | **向量库** | ChromaDB（HTTP 客户端模式）|
 | **关键词索引** | MeiliSearch（Hybrid Search 关键词召回，RRF 融合）|
@@ -141,7 +147,7 @@ AI Workspace/
 ├── ai-workspace-web/              # 前端（Vue3 + TS + Tailwind4 + Radix Vue）
 │   └── src/
 │       ├── api/                   # Axios HTTP 客户端模块（sse.ts 为共用 SSE 工具）
-│       ├── views/                 # 页面组件（chat / knowledge / agent / workflow ...）
+│       ├── views/                 # 页面组件（chat / knowledge / memory / agent / workflow ...）
 │       ├── components/ui/         # 统一组件库（AppButton/AppInput/AppDialog… 经 index.ts 出口）
 │       ├── components/workflow/   # Vue Flow 工作流画布
 │       ├── composables/           # 可复用组合式函数
@@ -153,7 +159,7 @@ AI Workspace/
 ├── ai-workspace-backend/          # Go 后端（Gin + GORM）
 │   ├── cmd/server/                # 程序入口（main.go）
 │   ├── internal/
-│   │   ├── handler/               # Gin handler（各业务模块）
+│   │   ├── handler/               # Gin handler（各业务模块，含 memory）
 │   │   ├── service/               # 业务编排层（鉴权后调用 repository / FastAPI / MinIO）
 │   │   ├── repository/            # 数据访问层（DAO）：专用 repository + OwnedRepository[T] 统一查询/分页/归属
 │   │   ├── model/                 # GORM 模型（软删除 / Owned 接口）
@@ -172,6 +178,7 @@ AI Workspace/
 │       ├── chat/                  # LLM 调用 + SSE 流式
 │       ├── rag/                   # Hybrid Search（向量 + 关键词 + RRF）+ rerank + 答案生成
 │       ├── embedding/             # 文档解析 + 切片 + 嵌入 + 写入 ChromaDB/MeiliSearch
+│       ├── memory/                # 记忆抽取、语义召回、Context Builder
 │       ├── agent/                 # 工具调用 agent（HTTP 工具 + MCP 工具）
 │       ├── workflow/              # LangGraph 工作流引擎（engine.py 拓扑执行）
 │       ├── llm/provider.py        # LLM 提供方抽象（LRU 缓存多模型客户端）
@@ -338,8 +345,9 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **用户管理** | `/api/user/`（page/add/update/delete/status）| 仅管理员，bcrypt 密码 |
 | **Chat** | `POST /api/chat/send`（SSE）· `/api/chat/session/`（CRUD）| 滚动摘要降 token |
 | **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· ChromaDB + MeiliSearch Hybrid Search · RRF 融合 + 可选 rerank · 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库 |
+| **Memory** | `/api/memory/page` · `GET /api/memory/:id` · `POST /api/memory/add` · `PUT /api/memory/:id` · `DELETE /api/memory/:id` · `/extract` · `/search` · `/:id/disable` | 用户私有 `user_id` · 长期记忆/会话记忆/语义记忆 · ChromaDB `memory_center` collection · Chat/RAG/Agent/Workflow `useMemory` |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
-| **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` | 用户私有 · HTTP/MCP 工具循环 |
+| **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` + `/template/*` + `/team/*` + `/run/:id/steps` | 用户私有 · HTTP/MCP 工具循环 · Marketplace 模板导入 · Agent Team 运行轨迹 |
 | **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` | LangGraph 画布定义 |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
@@ -349,17 +357,17 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 
 ### FastAPI 内部接口（仅后端调用，不对外暴露）
 
-`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /workflow/run` · `GET /health`（`http://localhost:8001`）
+`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /agent/team/run` · `POST /workflow/run` · `POST /memory/extract` · `POST /memory/search` · `POST /memory/build` · `DELETE /memory/delete` · `GET /health`（`http://localhost:8001`）
 
 ### SSE 流式约定
 
-Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE），前端统一走 `api/sse.ts:streamSSE`：处理鉴权头、UTF-8 增量解码、`data: <json>` 解析、`data: [DONE]` 哨兵、`AbortSignal` 取消。Go handler 将 FastAPI 的 SSE 透传到浏览器。
+Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE），前端统一走 `api/sse.ts:streamSSE`：处理鉴权头、UTF-8 增量解码、`data: <json>` 解析、`data: [DONE]` 哨兵、`AbortSignal` 取消。Go handler 将 FastAPI 的 SSE 透传到浏览器。旁路帧包括 `{type:'sources'|'usage'|'title'|'status'|'memory'}`；启用 `useMemory` 时，`memory` 帧携带本轮引用的记忆。
 
 ---
 
 ## 8. 数据库设计
 
-MySQL 8，**22 张表**，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。DDL 与种子数据全部在 `ai-workspace/sql/init.sql`。
+MySQL 8，**28 张表**，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。DDL 与种子数据全部在 `ai-workspace/sql/init.sql`。
 
 ### 表结构关系
 
@@ -389,15 +397,16 @@ erDiagram
 | **Chat** | `chat_session` · `chat_message` · `chat_model` | 会话/消息（`user_id`）；`summary`+`summary_upto_id` 滚动摘要；`chat_model` 多模型路由（Go 管理）|
 | **知识库** | `kb_knowledge_base` · `kb_document` · `kb_chunk_task` | RAG 管道（`create_by`）；`status` PENDING→PROCESSING→DONE/FAILED；`task_status` PENDING/RUNNING/SUCCESS/FAILED；嵌入分批防 OOM；同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；`embeddingReconcileJob` 对账自愈卡死文档 |
 | **知识库问答** | `rag_session` · `rag_message` | 问答会话/消息（`user_id`，每会话绑定 `kb_id`）；与 chat 同构、独立成表；`rag_session.system_prompt` 会话级提示词（来自提示词中心）；`rag_message.sources` 存来源引用 JSON；多轮取最近 N 条历史 |
+| **Memory** | `memory_item` · `memory_embedding_task` | 记忆元数据与向量构建状态（`user_id`）；`status` 1=启用、0=禁用；FastAPI 维护 ChromaDB `memory_center` 向量集合 |
 | **文件** | `file_info` | 文件中心，归属列 `upload_by` |
-| **Agent/Workflow** | `agent` · `workflow` | `tools`/`definition` 为 JSON 字符串（`create_by`）|
+| **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` | Agent/Workflow 归属 `create_by`；Agent Team run 归属 `user_id`；Team Run 持久化 step trace |
 | **自动化** | `sys_job` · `sys_job_log` | cron 任务（`status` 0=运行/1=暂停）；日志**物理删除**、仅 `create_time`、无 `deleted` 列 |
 | **能力扩展** | `prompt` · `tool` · `mcp_server` | 提示词/工具/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答（插入输入框 / 设为会话系统提示词，支持 `{{变量}}` 填空）；`mcp_server.transport` sse/stdio |
 | **统计** | `usage_daily` | 按用户按日用量聚合 |
 
 ### 资源归属（强约束）
 
-用户私有资源严格隔离，唯一强制入口下沉到 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，专用 repository 负责查询、分页、状态更新和事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息=`user_id`，文件=`upload_by`。
+用户私有资源严格隔离，唯一强制入口下沉到 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，专用 repository 负责查询、分页、状态更新和事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息/Memory=`user_id`，文件=`upload_by`。
 
 > 维护约定：任何表结构变更必须同步更新 `init.sql`。
 
@@ -436,7 +445,7 @@ flowchart TB
   - **Go**：`gofmt` 检查 → `go vet` → `go test` → `go build`
   - **前端**：`pnpm install --frozen-lockfile` → `vue-tsc --noEmit` → `vitest run` → `vite build`
   - **AI 服务**：`uv sync --frozen` → 导入冒烟（路由装配 + 配置加载）
-- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client`。
+- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory`。
 
 ### 9.3 生产环境（加固清单）
 
@@ -457,7 +466,7 @@ flowchart TB
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
 - **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 `init.sql`；新增基础设施依赖要同步配置结构、监控探测和前端展示。
-- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。
+- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 
 ---

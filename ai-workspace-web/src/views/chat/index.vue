@@ -41,6 +41,16 @@
           </button>
         </div>
         <div class="flex items-center gap-1">
+          <AppButton
+            v-if="memoryRefs.length"
+            variant="ghost"
+            size="sm"
+            :icon="Brain"
+            :title="memoryRefsTitle"
+          >
+            记忆 {{ memoryRefs.length }}
+          </AppButton>
+          <AppButton variant="ghost" size="sm" :icon="Brain" :disabled="streaming || messages.length === 0" @click="handleExtractMemory">生成记忆</AppButton>
           <AppButton v-if="artifact.artifacts.value.length && !artifact.open.value" variant="ghost" size="sm" :icon="LayoutPanelLeft" @click="artifact.show(artifact.artifacts.value)">Artifact</AppButton>
           <AppButton variant="ghost" size="sm" :icon="Trash2" @click="clearMessages">清空</AppButton>
         </div>
@@ -68,6 +78,7 @@
             v-model="inputText"
             v-model:selected-model="selectedModel"
             v-model:web-search="webSearch"
+            v-model:use-memory="useMemory"
             :streaming="streaming"
             :model-options="modelOptions"
             placeholder="输入消息..."
@@ -101,10 +112,11 @@
  * 本组件只保留 chat 专属的数据 store、流式管线与交互状态。
  */
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { Plus, Trash2, MessageSquare, LayoutPanelLeft, Sparkles, X } from 'lucide-vue-next'
+import { Plus, Trash2, MessageSquare, LayoutPanelLeft, Sparkles, X, Brain } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import type { ChatSession, ChatMessage, TokenUsage } from '@/types'
 import { sendMessageStream, updateSessionPrompt } from '@/api/chat'
+import { extractMemory, type MemoryReference } from '@/api/memory'
 import { useChatStore } from '@/stores/chat'
 import { AppButton, toast, confirm } from '@/components/ui'
 import ConversationShell from '@/components/chat/ConversationShell.vue'
@@ -121,6 +133,8 @@ const { sessions, sessionsLoading, currentSession, messages, selectedModel, mode
 const inputText = ref('')
 const streaming = ref(false)
 const webSearch = ref(false)
+const useMemory = ref(false)
+const memoryRefs = ref<MemoryReference[]>([])
 const caretFading = ref(false)
 const noAnimateIdx = ref(-1)
 
@@ -181,6 +195,7 @@ const displayUsage = computed<TokenUsage | null>(() => {
   return null
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
+const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
 
 onMounted(() => {
   chatStore.loadModels()
@@ -189,6 +204,7 @@ onMounted(() => {
 
 async function selectSession(session: ChatSession) {
   cancelFade()
+  memoryRefs.value = []
   artifact.close()
   artifact.clearVersions() // 切换会话清空 Artifact 版本链，避免跨会话串味
   await chatStore.selectSession(session)
@@ -227,6 +243,7 @@ async function clearMessages() {
   const ok = await confirm({ title: '清空确认', message: '确定清空当前对话记录吗？', confirmText: '确定清空', danger: true })
   if (ok) {
     cancelFade()
+    memoryRefs.value = []
     artifact.close()
     chatStore.clearMessages()
   }
@@ -291,6 +308,7 @@ function streamReply(content: string) {
   if (!currentSession.value) return
   streaming.value = true
   usage.value = null
+  memoryRefs.value = []
   resetStream()
   thinkingState.start() // Feature 1：先展示思考阶段
   artifact.newTurn()
@@ -333,10 +351,31 @@ function streamReply(content: string) {
     },
     {
       webSearch: webSearch.value,
+      useMemory: useMemory.value,
       // 联网搜索状态帧：点亮 thinking 指示器的「联网搜索中」阶段（不进入答案正文）
-      onStatus: () => thinkingState.addPhase('websearch', '联网搜索中')
+      onStatus: () => thinkingState.addPhase('websearch', '联网搜索中'),
+      onMemory: (memories) => {
+        memoryRefs.value = memories
+        if (memories.length) thinkingState.addPhase('memory', '召回长期记忆')
+      }
     }
   )
+}
+
+async function handleExtractMemory() {
+  if (!currentSession.value || messages.value.length === 0) return
+  try {
+    const created = await extractMemory({
+      scopeType: 'chat',
+      scopeId: currentSession.value.id,
+      sourceType: 'chat_session',
+      sourceId: currentSession.value.id,
+      messages: messages.value.map((msg) => ({ role: msg.role, content: msg.content }))
+    })
+    toast.success(created.length ? `已生成 ${created.length} 条记忆` : '没有可生成的记忆')
+  } catch {
+    toast.error('生成记忆失败')
+  }
 }
 
 function handleStop() {

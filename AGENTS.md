@@ -4,7 +4,7 @@ This file provides guidance to Codex when working with code in this repository.
 
 ## 项目概览
 
-**AI Workspace v1.0** —— 一个集成了 Chat、知识库、RAG、提示词中心、工作流、Agent、MCP、工具中心、文件中心与仪表盘的个人 AI 平台。目标是作为个人 AI 中枢，替代 ChatGPT + Dify + OpenWebUI + Notion AI 的组合。
+**AI Workspace v1.2** —— 一个集成了 Chat、知识库、RAG、Memory Center、Agent Team、Agent Marketplace、提示词中心、工作流、MCP、工具中心、文件中心与仪表盘的个人 AI 平台。目标是作为个人 AI 中枢，替代 ChatGPT + Dify + OpenWebUI + Notion AI 的组合。
 
 ## 子项目文档（先看对应子目录的 AGENTS.md）
 
@@ -31,7 +31,7 @@ This file provides guidance to Codex when working with code in this repository.
 
 ## 架构
 
-三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。
+三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过统一 Context Builder 注入 Chat/RAG/Agent/Workflow。
 
 ```
 Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MeiliSearch, MinIO] → LLM
@@ -75,26 +75,28 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 
 ### 数据库
 
-`docker-compose.infra.yml` 把 `ai-workspace/sql/init.sql` 挂为 MySQL 初始化脚本（仅数据卷首次执行），含全部 22 张表 DDL 与种子数据。**维护约定：任何表结构变更必须同步更新 init.sql**（`docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出）。
+`docker-compose.infra.yml` 把 `ai-workspace/sql/init.sql` 挂为 MySQL 初始化脚本（仅数据卷首次执行），含全部 28 张表 DDL 与种子数据。**维护约定：任何表结构变更必须同步更新 init.sql**（`docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出）。
 
 ## 测试
 
 - 前端：vitest（`pnpm test`），覆盖 utils/api/composables。
 - Go 后端：`go test ./...`，service 层已有覆盖。
-- AI 服务：unittest 覆盖 rerank、Hybrid Search/RRF、MeiliSearch 客户端；CI 暂为 uv 冻结安装 + 导入冒烟。
+- AI 服务：unittest 覆盖 rerank、Hybrid Search/RRF、MeiliSearch 客户端、Memory extract/search/context builder；CI 暂为 uv 冻结安装 + 导入冒烟。
 - CI（`.github/workflows/ci.yml`）：Go gofmt/vet/test/build、前端 vue-tsc/vitest/build、AI 服务 uv 冻结安装 + 导入冒烟。
 
 ## 跨服务契约（关键，改任一端都要核对）
 
-- **SSE 流式**：Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE）。前端共用 `api/sse.ts:streamSSE`；FastAPI 产出 token 帧 + 旁路帧 `{type:'sources'|'usage'|'title'|'status'}`；Go handler 透传到浏览器。RAG 须先发 `sources` 帧再逐 token，流尾补 `{type:'usage'}`。
+- **SSE 流式**：Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE）。前端共用 `api/sse.ts:streamSSE`；FastAPI 产出 token 帧 + 旁路帧 `{type:'sources'|'usage'|'title'|'status'|'memory'}`；Go handler 透传到浏览器。RAG 须先发 `sources` 帧再逐 token，流尾补 `{type:'usage'}`。启用 `useMemory` 时，Go 先召回当前用户记忆并下发 `{type:'memory'}` 帧。
+- **Memory Center**：Go 负责 `/api/memory/*`、MySQL 元数据、`user_id` 归属、抽取结果落库与 `memory_embedding_task` 状态；FastAPI 负责 `/memory/extract`、`/memory/build`、`/memory/search`、`/memory/delete`，只处理 Go 传入的内容和 metadata，不直接读 MySQL。
+- **Agent Team / Marketplace**：Go 负责 `/api/agent/template/*`、`/api/agent/team/*`、`/api/agent/run/:id/steps`、模板可见性、Team `create_by` 归属、`agent_run` 与 `agent_run_step` 持久化；FastAPI 负责内部 `POST /agent/team/run`，按 Go 传入的 team config 执行并返回 step trace，不直接读 MySQL。
 - **多模型路由**：Go 按会话/请求模型名查 `chat_model`，把 `api_url`/`api_key` 以 `llm_config {api_base, api_key}` 随 `/chat`、`/rag/chat` 透传，FastAPI 按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。`llm_config` 仅内网流转。
 - **嵌入管道**：Go 异步调 FastAPI `POST /embedding/build`；FastAPI 同步写入 ChromaDB 向量索引与 MeiliSearch 关键词索引，删除文档/知识库时两套索引必须一起清理；状态流转 `kb_document.status`：PENDING→PROCESSING→DONE/FAILED；`kb_chunk_task.task_status`：PENDING/RUNNING/SUCCESS/FAILED。文档类型白名单须三处对齐：后端 `config.yaml` 的 `doc_exts`（pdf/txt/md/doc/docx/xls/xlsx）、FastAPI 嵌入 loader、前端 `accept`。
 - **链路追踪**：OpenTelemetry 串联 Gin→FastAPI，W3C `traceparent` 传播；两端经端点开关（Go `config.tracing.endpoint`、FastAPI `TRACING_ENDPOINT`），留空 no-op。与既有 `X-Request-ID` 并存。
-- **FastAPI 内部接口**（不对客户端暴露）：`POST /chat`、`/rag/chat`、`/embedding/build`、`/agent/run`、`/workflow/run`，`DELETE /embedding/delete`。健康检查 `GET :8001/health`。
+- **FastAPI 内部接口**（不对客户端暴露）：`POST /chat`、`/rag/chat`、`/embedding/build`、`/agent/run`、`/agent/team/run`、`/workflow/run`、`/memory/extract`、`/memory/search`、`/memory/build`，`DELETE /embedding/delete`、`/memory/delete`。健康检查 `GET :8001/health`。
 
 ## 资源归属（防 IDOR，Go 后端强约束）
 
-用户私有资源按当前用户隔离。归属列名不一致：KB/文档/Agent/Workflow/Prompt/Tool/MCP→`create_by`；Chat/RAG 会话/消息→`user_id`；文件→`upload_by`。**唯一强制入口**下沉在 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，Chat/KB/File/User/Usage/Dashboard/Job/RAG/Agent/Prompt/Tool/MCP/Workflow 等专用 repository 封装查询、分页、状态更新与事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。详见后端 AGENTS.md。
+用户私有资源按当前用户隔离。归属列名不一致：KB/文档/Agent/Workflow/Prompt/Tool/MCP→`create_by`；Chat/RAG 会话/消息/Memory→`user_id`；文件→`upload_by`。**唯一强制入口**下沉在 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，Chat/KB/File/User/Usage/Dashboard/Job/RAG/Agent/Prompt/Tool/MCP/Workflow/Memory 等专用 repository 封装查询、分页、状态更新与事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。详见后端 AGENTS.md。
 
 ## RBAC / 鉴权
 
@@ -108,9 +110,10 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **用户管理**：`/api/user/`（page/add/update/delete/status）—— 仅管理员；bcrypt，更新时用户名不可变
 - **Chat**：`POST /api/chat/send`（SSE），会话 CRUD `/api/chat/session/`
 - **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序。
+- **Memory**：`/api/memory/page`、`GET /:id`、`POST /add`、`PUT /:id`、`DELETE /:id`、`POST /extract`、`POST /search`、`POST /:id/disable`。元数据私有归属 `user_id`；语义向量由 FastAPI 写入 ChromaDB `memory_center` collection；Chat/RAG/Agent/Workflow 请求可用 `useMemory` 召回并注入上下文。
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
 - **Monitor**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch。
-- **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`
+- **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`。Sprint 12 新增 Marketplace 与 Team：`GET /template/list`、`POST /template/import`、`GET /team/page`、`GET /team/:id`、`POST /team/add`、`PUT /team/:id`、`DELETE /team/:id`、`POST /team/:id/run`、`GET /run/:id/steps`。
 - **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。`definition` 为画布图 JSON（节点 start/llm/http/search/end），Vue Flow 画布编辑、FastAPI `engine.py` 拓扑执行
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
 - **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
@@ -124,8 +127,10 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - `chat_session`/`chat_message`/`chat_model` —— chat。`chat_session.summary`+`summary_upto_id` 为滚动摘要（超 `summarizeThreshold`(40) 时 Go 异步调 FastAPI `/chat/summarize` 压缩旧消息）；上下文 = system prompt + summary + id>summary_upto_id 的最近消息。`chat_model` 由 Go 完全管理，FastAPI 不读 MySQL。
 - `kb_knowledge_base`/`kb_document`/`kb_chunk_task` —— 知识库 + RAG 管道
 - `rag_session`/`rag_message` —— 知识库问答（与 chat 同构独立成表，归属 `user_id`、绑 `kb_id`、`system_prompt`、`sources` JSON）；多轮取最近 N 条历史，不做滚动摘要
+- `memory_item`/`memory_embedding_task` —— Memory Center（归属 `user_id`）；长期偏好、画像、项目事实、约束、决策和会话记忆；`status` 1=启用、0=禁用；构建任务 `PENDING/RUNNING/SUCCESS/FAILED`
 - `file_info` —— 文件中心（`upload_by`）
-- `agent`（`tools` JSON 数组）、`workflow`（`definition` JSON）
+- `agent`（`tools` JSON 数组）、`agent_template`、`agent_team`、`agent_run`、`agent_run_step` —— Agent / Agent Team / Marketplace（Team 归属 `create_by`，Run 归属 `user_id`，step trace 可查询）
+- `workflow`（`definition` JSON）
 - `sys_job`/`sys_job_log` —— cron + 日志（`sys_job.status` 0=运行/1=暂停；`sys_job_log` 无 `deleted`、物理删除、仅 `create_time`）
 - `prompt`、`tool`、`mcp_server`（`transport` sse/stdio）
 
@@ -143,6 +148,8 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 8. Sprint 8 ✓ —— Agent 运行时工具使用：真实 HTTP 工具 + SSE MCP 工具加载
 9. Sprint 9 ✓ —— 架构优化：统一 FastApiClient、线程池隔离、上下文有界化、前端 streamSSE（Element Plus 已废弃，UI 栈迁移至 Tailwind 4 + Radix Vue）
 10. Sprint 10 ✓ —— 后端迁移至 Go（Gin + GORM），替换 Spring Boot
+11. Sprint 11 ✓ —— Memory Center：长期记忆、语义召回、Context Builder、Chat/RAG/Agent/Workflow `useMemory`
+12. Sprint 12 ✓ —— Multi-Agent 与 Agent Marketplace：系统角色模板、模板导入、Agent Team CRUD、基础 Team Run 与 step trace
 
 # Superpowers-ZH 中文增强版
 

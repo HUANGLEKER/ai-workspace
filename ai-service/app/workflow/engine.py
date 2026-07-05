@@ -23,6 +23,8 @@ import httpx
 from langchain_core.messages import HumanMessage
 
 from app.llm.provider import get_chat_llm
+from app.memory.context_builder import format_memory_context
+from app.models.memory import MemoryReference
 
 _VAR_RE = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
 MAX_NODES = 50  # 单次执行节点数上限，防御异常大图
@@ -60,7 +62,7 @@ def _topo_order(nodes: list[dict], edges: list[dict]) -> list[str]:
     return order
 
 
-async def _run_node(node: dict, vars: dict[str, Any], model: str | None) -> str:
+async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_prompt: str = "") -> str:
     """执行单个节点，返回其输出文本。"""
     ntype = node.get("type")
     data = node.get("data") or {}
@@ -71,6 +73,8 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None) -> str:
 
     if ntype == "llm":
         prompt = _render(str(data.get("prompt", "")), vars)
+        if memory_prompt:
+            prompt = memory_prompt + "\n\n" + prompt
         llm = get_chat_llm(model=model)
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
         return resp.content if isinstance(resp.content, str) else str(resp.content)
@@ -112,7 +116,12 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None) -> str:
     raise ValueError(f"不支持的节点类型: {ntype}")
 
 
-async def run_definition(definition: str, inputs: dict[str, Any], model: str | None) -> dict[str, Any]:
+async def run_definition(
+    definition: str,
+    inputs: dict[str, Any],
+    model: str | None,
+    memory_context: list[MemoryReference] | None = None,
+) -> dict[str, Any]:
     """执行 definition 图，返回 outputs。definition 为空/无节点时回退默认单节点 LLM。"""
     spec = _parse(definition)
     nodes = spec.get("nodes") if spec else None
@@ -121,6 +130,9 @@ async def run_definition(definition: str, inputs: dict[str, Any], model: str | N
         # 向后兼容：无定义时等价于原默认图——取 prompt 调 LLM
         prompt = inputs.get("prompt") or inputs.get("input") or ""
         llm = get_chat_llm(model=model)
+        memory_prompt = format_memory_context(memory_context)
+        if memory_prompt:
+            prompt = memory_prompt + "\n\n" + prompt
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
         return {"result": resp.content if isinstance(resp.content, str) else str(resp.content)}
 
@@ -132,12 +144,13 @@ async def run_definition(definition: str, inputs: dict[str, Any], model: str | N
 
     # 变量表初始化：input/prompt 均指向用户输入，便于模板引用
     user_input = inputs.get("input") or inputs.get("prompt") or ""
-    vars: dict[str, Any] = {"input": user_input, "prompt": user_input, **inputs}
+    memory_prompt = format_memory_context(memory_context)
+    vars: dict[str, Any] = {"input": user_input, "prompt": user_input, "memory": memory_prompt, **inputs}
 
     last_output = ""
     for nid in order:
         node = node_map[nid]
-        out = await _run_node(node, vars, model)
+        out = await _run_node(node, vars, model, memory_prompt)
         vars[nid] = out
         # result 取最后一个「实质」节点（llm/http）的输出，start/end 只透传不计入
         if node.get("type") not in ("start", "end"):

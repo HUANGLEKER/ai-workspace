@@ -4,6 +4,7 @@ from typing import AsyncIterator
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from app.llm.provider import get_chat_llm
 from app.models.chat import ChatRequest, Message, SummarizeRequest
+from app.memory.context_builder import format_memory_context
 from app.observability import LlmCallTimer
 
 _SUMMARIZE_PROMPT = """你是对话摘要助手。请把【已有摘要】与【新增对话】融合，生成一份更新后的简洁摘要，
@@ -48,6 +49,17 @@ def _to_lc_message(msg: Message):
         return SystemMessage(content=msg.content)
 
 
+def _inject_memory(messages, memory_context):
+    formatted = format_memory_context(memory_context)
+    if not formatted:
+        return messages
+    memory_msg = SystemMessage(content=formatted)
+    insert_at = 0
+    if messages and isinstance(messages[0], SystemMessage):
+        insert_at = 1
+    return [*messages[:insert_at], memory_msg, *messages[insert_at:]]
+
+
 async def stream_chat(req: ChatRequest) -> AsyncIterator[str]:
     """流式生成对话回复，逐 token 产出 SSE 数据帧，结尾以 [DONE] 哨兵收尾。"""
     cfg = req.llm_config
@@ -57,7 +69,7 @@ async def stream_chat(req: ChatRequest) -> AsyncIterator[str]:
         api_key=cfg.api_key if cfg else None,
         api_base=cfg.api_base if cfg else None,
     )
-    lc_messages = [_to_lc_message(m) for m in req.messages]
+    lc_messages = _inject_memory([_to_lc_message(m) for m in req.messages], req.memory_context)
 
     if getattr(req, "enable_web_search", False):
         from app.utils.web_search import web_search

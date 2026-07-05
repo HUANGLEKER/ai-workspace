@@ -10,8 +10,9 @@ from pydantic import create_model
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from app.llm.provider import get_chat_llm
-from app.models.agent import AgentRunRequest, AgentRunResponse, HttpToolSpec, McpServerSpec
+from app.models.agent import AgentRunRequest, AgentRunResponse, AgentTeamRunRequest, AgentTeamRunResponse, AgentTeamRunStep, HttpToolSpec, McpServerSpec
 from app.utils.safety import INJECTION_GUARD, fence, sanitize_tool_output
+from app.memory.context_builder import format_memory_context
 from app.utils.sse import with_keepalive
 
 # 思考→行动循环的最大轮数，用于限制工具调用循环防止无限循环
@@ -130,6 +131,9 @@ async def _agent_events(req: AgentRunRequest):
     guard = INJECTION_GUARD
     if req.system_prompt:
         guard = req.system_prompt + "\n\n" + guard
+    memory_prompt = format_memory_context(req.memory_context)
+    if memory_prompt:
+        guard = guard + "\n\n" + memory_prompt
     messages.append(SystemMessage(content=guard))
     messages.append(HumanMessage(content=req.input))
 
@@ -199,3 +203,36 @@ async def run_agent_stream(req: AgentRunRequest):
 
     async for chunk in with_keepalive(_frames()):
         yield chunk
+
+
+async def run_agent_team(req: AgentTeamRunRequest) -> AgentTeamRunResponse:
+    """运行 Agent Team 的基础版编排器。
+
+    Sprint 12 第一版先稳定 Go/FastAPI/前端契约与 step trace。后续可在此处替换为
+    LangGraph supervisor 图，保持响应结构不变。
+    """
+    agents = req.config.get("agents") or []
+    max_steps = int(req.config.get("max_steps") or 20)
+    if max_steps <= 0:
+        max_steps = 20
+
+    steps: list[AgentTeamRunStep] = []
+    for idx, agent in enumerate(agents[:max_steps], start=1):
+        if isinstance(agent, dict):
+            agent_id = agent.get("id")
+            role = str(agent.get("role") or agent.get("name") or "agent")
+        else:
+            agent_id = int(agent) if isinstance(agent, int) else None
+            role = "agent"
+        steps.append(
+            AgentTeamRunStep(
+                step_no=idx,
+                agent_id=agent_id,
+                step_type=role,
+                input={"task": req.input, "routing_mode": req.routing_mode},
+                output={"message": f"{role} processed the task."},
+            )
+        )
+
+    output = f"Agent Team completed {len(steps)} step(s)."
+    return AgentTeamRunResponse(run_id=req.run_id, output=output, steps=steps)

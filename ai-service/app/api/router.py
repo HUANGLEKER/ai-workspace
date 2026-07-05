@@ -5,6 +5,7 @@ from app.embedding.router import router as embedding_router
 from app.rag.router import router as rag_router
 from app.agent.router import router as agent_router
 from app.workflow.router import router as workflow_router
+from app.memory.router import router as memory_router
 
 api_router = APIRouter()
 
@@ -14,3 +15,4 @@ api_router.include_router(embedding_router)  # /embedding —— 文档嵌入
 api_router.include_router(rag_router)        # /rag —— 知识库问答
 api_router.include_router(agent_router)      # /agent —— 工具调用 Agent
 api_router.include_router(workflow_router)   # /workflow —— 工作流
+api_router.include_router(memory_router)     # /memory —— Memory Center

@@ -30,8 +30,10 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
+		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
 		&model.Agent{}, &model.McpServer{},
+		&model.AgentTemplate{}, &model.AgentTeam{}, &model.AgentRun{}, &model.AgentRunStep{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}

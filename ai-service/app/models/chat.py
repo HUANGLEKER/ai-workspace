@@ -1,6 +1,7 @@
 """对话相关的请求/响应数据模型。"""
 from pydantic import BaseModel
 from typing import Optional
+from app.models.memory import MemoryReference
 
 
 class Message(BaseModel):
@@ -30,6 +31,7 @@ class ChatRequest(BaseModel):
     temperature: float = 0.7
     max_tokens: Optional[int] = None
     enable_web_search: bool = False
+    memory_context: list[MemoryReference] = []
 
 
 class SummarizeRequest(BaseModel):

@@ -4,6 +4,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from app.models.chat import LlmConfig, Message
+from app.models.memory import MemoryReference
 
 
 class RagChatRequest(BaseModel):
@@ -22,6 +23,7 @@ class RagChatRequest(BaseModel):
     history: list[Message] = []
     # 会话级系统提示词，与 RAG 引用规则共同注入生成阶段。
     system_prompt: Optional[str] = None
+    memory_context: list[MemoryReference] = []
 
 
 class SourceDocument(BaseModel):

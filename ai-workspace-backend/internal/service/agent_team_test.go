@@ -1,0 +1,92 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/aiworkspace/backend/internal/common"
+	"github.com/aiworkspace/backend/internal/model"
+)
+
+func TestAgentTeamServiceListsSystemAndUserTemplates(t *testing.T) {
+	svc := NewAgentTeamService(newTestDB(t), &fakeAI{})
+	if err := svc.CreateTemplate(&model.AgentTemplate{
+		Name:         "Security Reviewer",
+		Role:         "reviewer",
+		SystemPrompt: "Review code for security risks.",
+		Visibility:   model.AgentTemplateVisibilitySystem,
+	}, 0); err != nil {
+		t.Fatalf("create system template: %v", err)
+	}
+	if err := svc.CreateTemplate(&model.AgentTemplate{
+		Name:         "My Coder",
+		Role:         "coder",
+		SystemPrompt: "Write code in the local style.",
+		Visibility:   model.AgentTemplateVisibilityPrivate,
+	}, 7); err != nil {
+		t.Fatalf("create private template: %v", err)
+	}
+	if err := svc.CreateTemplate(&model.AgentTemplate{
+		Name:         "Other Private",
+		Role:         "planner",
+		SystemPrompt: "Plan for another user.",
+		Visibility:   model.AgentTemplateVisibilityPrivate,
+	}, 8); err != nil {
+		t.Fatalf("create other private template: %v", err)
+	}
+
+	templates, err := svc.ListTemplates(7)
+	if err != nil {
+		t.Fatalf("list templates: %v", err)
+	}
+	if len(templates) != 2 {
+		t.Fatalf("templates len = %d, want 2: %+v", len(templates), templates)
+	}
+}
+
+func TestAgentTeamServiceRejectsCrossUserTeamAccess(t *testing.T) {
+	svc := NewAgentTeamService(newTestDB(t), &fakeAI{})
+	team := &model.AgentTeam{Name: "Code Team", RoutingMode: "supervisor", Config: `{"agents":[]}`}
+	if err := svc.CreateTeam(team, 1); err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+
+	_, err := svc.GetTeamOwned(team.ID, 2)
+	assertBizCode(t, err, common.CodeForbidden)
+}
+
+func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {
+	payload := json.RawMessage(`{
+		"run_id": 0,
+		"output": "done",
+		"steps": [
+			{"step_no": 1, "agent_id": 11, "step_type": "planner", "input": {"task":"build"}, "output": {"plan":"code"}, "status": "SUCCESS", "latency_ms": 12},
+			{"step_no": 2, "agent_id": 12, "step_type": "reviewer", "output": {"review":"ok"}, "status": "SUCCESS"}
+		]
+	}`)
+	ai := &fakeAI{postData: payload}
+	svc := NewAgentTeamService(newTestDB(t), ai)
+	team := &model.AgentTeam{Name: "Code Team", RoutingMode: "supervisor", Config: `{"agents":[11,12],"max_steps":5}`}
+	if err := svc.CreateTeam(team, 5); err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+
+	result, err := svc.RunTeam(context.Background(), team.ID, 5, "build")
+	if err != nil {
+		t.Fatalf("run team: %v", err)
+	}
+	if result.Output != "done" || result.RunID == 0 {
+		t.Fatalf("run result mismatch: %+v", result)
+	}
+	if len(ai.calls) != 1 || ai.calls[0] != "/agent/team/run" {
+		t.Fatalf("ai calls mismatch: %#v", ai.calls)
+	}
+	steps, err := svc.ListRunSteps(result.RunID, 5)
+	if err != nil {
+		t.Fatalf("list steps: %v", err)
+	}
+	if len(steps) != 2 || steps[0].StepType != "planner" || steps[1].StepType != "reviewer" {
+		t.Fatalf("steps mismatch: %+v", steps)
+	}
+}

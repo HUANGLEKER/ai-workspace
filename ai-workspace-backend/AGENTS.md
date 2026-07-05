@@ -26,10 +26,10 @@ go test ./...                # 单元测试（service 层已有覆盖）
 
 ## 目录结构（`internal/`）
 
-- `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/file/agent/workflow/job/prompt/tool/mcp/user/monitor/dashboard）；`sse.go` 为 SSE 透传
+- `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/memory/file/agent/agent_team/workflow/job/prompt/tool/mcp/user/monitor/dashboard）；`sse.go` 为 SSE 透传
 - `service/` —— 业务编排层：处理鉴权后的业务规则、FastAPI/MinIO/调度器调用，持有 repository 接口，不直接写 GORM 查询
 - `model/` —— GORM 模型（软删除走 `gorm.io/plugin/soft_delete` **milli 模式**）
-- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Agent/Prompt/Tool/MCP/Workflow 的查询、分页、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
+- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow 的查询、分页、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
 - `router/` —— `router.go` 分层 public → auth → admin；`register.go` 注册各模块
 - `middleware/` —— JWT、CORS、RequestLogger、Recovery、AdminRequired、RateLimit、RequestID
 - `config/` —— Viper 配置加载，全局 `config.Global`
@@ -42,7 +42,7 @@ go test ./...                # 单元测试（service 层已有覆盖）
 每个 list/get/update/delete 路径都必须按调用者 user id 校验归属。归属列名不一致：
 
 - KB/文档/Agent/Workflow/Prompt/Tool/MCP：`create_by`
-- Chat / RAG 会话/消息：`user_id`
+- Chat / RAG 会话/消息 / Memory：`user_id`
 - 文件：`upload_by`
 
 **唯一强制入口**下沉到 `repository/`：`repository/owned.go` 统一单条 404/403 与归属列语义，专用 repository 负责列表/统计过滤、分页、状态更新与事务删除。列名由模型实现 `model.Owned` 接口声明（`model/owned.go`），嵌入 `UserOwnedModel` 即自动获得 `create_by` 归属。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 等字面量归属条件。**
@@ -55,9 +55,13 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 ## API 约定
 
-所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。完整端点清单见根 `AGENTS.md`。
+所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`、`/api/agent/{id}/run/stream`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。完整端点清单见根 `AGENTS.md`。
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除。新增 list/get/update/delete 必须继续走 repository 归属校验，并同步前端 `src/api/*.ts` 封装与路径契约测试。
+
+Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/add`、`PUT /api/memory/:id`、`DELETE /api/memory/:id`、`POST /api/memory/extract`、`POST /api/memory/search`、`POST /api/memory/:id/disable`。Go 侧保存 `memory_item` 与 `memory_embedding_task`，并调用 FastAPI `/memory/*` 构建/删除/召回向量；Chat/RAG/Agent/Workflow 请求体支持 `useMemory`，召回失败 fail-open。
+
+Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/template/import`、`GET /api/agent/team/page`、`GET /api/agent/team/:id`、`POST /api/agent/team/add`、`PUT /api/agent/team/:id`、`DELETE /api/agent/team/:id`、`POST /api/agent/team/:id/run`、`GET /api/agent/run/:id/steps`。Team 按 `create_by` 私有隔离，run 按 `user_id` 隔离；Go 侧调用 FastAPI `/agent/team/run` 后持久化 `agent_run_step`。
 
 ## 嵌入管道（Go 侧职责）
 
@@ -69,4 +73,4 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 ## 数据库维护约定
 
-任何表结构变更**必须同步更新** `ai-workspace/sql/init.sql`（22 张表 DDL + 种子）。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。
+任何表结构变更**必须同步更新** `ai-workspace/sql/init.sql`（28 张表 DDL + 种子）。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。

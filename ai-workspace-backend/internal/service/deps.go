@@ -31,6 +31,13 @@ type RunCaller interface {
 	PostForData(ctx context.Context, path string, body any) (json.RawMessage, error)
 }
 
+// MemoryCaller 是 Memory Center 对 FastAPI 的最小依赖面。
+type MemoryCaller interface {
+	PostForData(ctx context.Context, path string, body any) (json.RawMessage, error)
+	Send(ctx context.Context, path string, body any, timeout time.Duration) error
+	SendMethod(ctx context.Context, method, path string, body any, timeout time.Duration) error
+}
+
 // ObjectStore 是 KB/文件服务对对象存储的最小依赖面。
 type ObjectStore interface {
 	Upload(ctx context.Context, objectName string, reader io.Reader, size int64, contentType string) error
@@ -60,7 +67,9 @@ func Init() {
 	RagSvc = NewRagService(db)
 	KBSvc = NewKBService(db, fastapi.Client, minioStore{})
 	AgentSvc = NewAgentService(db, fastapi.Client)
+	AgentTeamSvc = NewAgentTeamService(db, fastapi.Client)
 	WorkflowSvc = NewWorkflowService(db, fastapi.Client)
+	MemorySvc = NewMemoryService(db, fastapi.Client)
 	PromptSvc = NewPromptService(db)
 	ToolSvc = NewToolService(db)
 	MCPSvc = NewMCPService(db)

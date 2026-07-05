@@ -160,6 +160,7 @@ func RAGChat(c *gin.Context) {
 		TopK      int    `json:"topK"`
 		Model     string `json:"model"`     // 可选；指定则按 chat_model 配置做多模型路由
 		WebSearch bool   `json:"webSearch"` // 可选；开启后 FastAPI 检索图并入联网搜索召回
+		UseMemory bool   `json:"useMemory"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
@@ -185,6 +186,7 @@ func RAGChat(c *gin.Context) {
 	if req.Model == "" {
 		req.Model = sess.ModelName
 	}
+	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Question, "rag", req.SessionID, req.UseMemory)
 
 	// 多轮上下文：取本轮之前的历史消息，再持久化当前问题（避免把当前问题混入 history）
 	history, err := service.RagSvc.RecentContextMessages(req.SessionID)
@@ -217,6 +219,7 @@ func RAGChat(c *gin.Context) {
 		"stream":            true,
 		"enable_web_search": req.WebSearch,
 		"history":           historyMsgs,
+		"memory_context":    memoryContext,
 	}
 	// 会话绑定了系统提示词（来自提示词中心）：透传给 FastAPI，与 RAG 引用规则
 	// 一并注入为 system 消息，让回答符合提示词设定的风格/角色
@@ -240,6 +243,14 @@ func RAGChat(c *gin.Context) {
 	if titleChanged {
 		if titleFrame, mErr := json.Marshal(map[string]string{"type": "title", "title": autoTitle}); mErr == nil {
 			fmt.Fprintf(w, "data: %s\n\n", titleFrame)
+			if canFlush {
+				flusher.Flush()
+			}
+		}
+	}
+	if len(memoryContext) > 0 {
+		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
+			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
 			if canFlush {
 				flusher.Flush()
 			}

@@ -24,6 +24,14 @@ func (m ChatSession) OwnerID() int64      { return m.UserID }
 func (m RagSession) OwnerColumn() string { return "user_id" }
 func (m RagSession) OwnerID() int64      { return m.UserID }
 
+// MemoryItem 是用户私有记忆，归属列为 user_id
+func (m MemoryItem) OwnerColumn() string { return "user_id" }
+func (m MemoryItem) OwnerID() int64      { return m.UserID }
+
+// AgentTeam 是用户私有多 Agent 编排配置，归属列为 create_by
+func (m AgentTeam) OwnerColumn() string { return "create_by" }
+func (m AgentTeam) OwnerID() int64      { return m.CreateBy }
+
 // FileInfo 的归属列是 upload_by（区别于 KB 的 create_by）
 func (m FileInfo) OwnerColumn() string { return "upload_by" }
 func (m FileInfo) OwnerID() int64      { return m.UploadBy }

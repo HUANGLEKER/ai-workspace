@@ -90,12 +90,15 @@ func RunAgent(c *gin.Context) {
 	var req struct {
 		Input     string `json:"input"`
 		SessionID string `json:"sessionId"`
+		UseMemory bool   `json:"useMemory"`
 	}
 	if err = c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	result, err := service.AgentSvc.Run(c.Request.Context(), id, middleware.CurrentUserID(c), req.Input, req.SessionID, middleware.IsAdmin(c))
+	userID := middleware.CurrentUserID(c)
+	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "agent", id, req.UseMemory)
+	result, err := service.AgentSvc.Run(c.Request.Context(), id, userID, req.Input, req.SessionID, middleware.IsAdmin(c), memoryContext)
 	if err != nil {
 		handleBizError(c, err)
 		return
@@ -113,6 +116,7 @@ func RunAgentStream(c *gin.Context) {
 	var req struct {
 		Input     string `json:"input"`
 		SessionID string `json:"sessionId"`
+		UseMemory bool   `json:"useMemory"`
 	}
 	if err = c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
@@ -120,7 +124,9 @@ func RunAgentStream(c *gin.Context) {
 	}
 
 	// 归属校验 + 工具解析在发送 SSE 头之前完成，越权/错误用普通 JSON 响应兜底
-	body, err := service.AgentSvc.BuildRunBody(id, middleware.CurrentUserID(c), req.Input, req.SessionID, middleware.IsAdmin(c))
+	userID := middleware.CurrentUserID(c)
+	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "agent", id, req.UseMemory)
+	body, err := service.AgentSvc.BuildRunBody(id, userID, req.Input, req.SessionID, middleware.IsAdmin(c), memoryContext)
 	if err != nil {
 		handleBizError(c, err)
 		return
@@ -131,6 +137,14 @@ func RunAgentStream(c *gin.Context) {
 	w := c.Writer
 	flusher, canFlush := w.(http.Flusher)
 	ctx := c.Request.Context()
+	if len(memoryContext) > 0 {
+		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
+			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
+			if canFlush {
+				flusher.Flush()
+			}
+		}
+	}
 
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {

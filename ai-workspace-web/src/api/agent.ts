@@ -28,13 +28,64 @@ export interface AgentRunResult {
   steps: Record<string, unknown>[]
 }
 
+export interface AgentTemplate {
+  id: number
+  name: string
+  description?: string
+  role: string
+  systemPrompt: string
+  defaultTools?: string
+  visibility: 'system' | 'public' | 'private'
+  createBy?: number
+}
+
+export interface AgentTeam {
+  id?: number
+  name: string
+  description?: string
+  routingMode: string
+  config: Record<string, unknown> | string
+  createTime?: string
+}
+
+export interface AgentRunStep {
+  id: number
+  runId: number
+  agentId?: number
+  stepNo: number
+  stepType?: string
+  input?: string
+  output?: string
+  status?: string
+  latencyMs?: number
+  tokenUsage?: string
+  errorMsg?: string
+}
+
+export interface AgentTeamRunResult {
+  runId: number
+  output: string
+  steps: AgentRunStep[]
+}
+
 export const listAgents = () => request.get<unknown, Agent[]>('/agent/list')
 export const getAgent = (id: number) => request.get<unknown, Agent>(`/agent/${id}`)
 export const addAgent = (data: Agent) => request.post('/agent/add', data)
 export const updateAgent = (data: Agent) => request.put('/agent/update', data)
 export const deleteAgent = (id: number) => request.delete(`/agent/delete/${id}`)
-export const runAgent = (id: number, input: string) =>
-  request.post<unknown, AgentRunResult>(`/agent/${id}/run`, { input })
+export const runAgent = (id: number, input: string, useMemory = false) =>
+  request.post<unknown, AgentRunResult>(`/agent/${id}/run`, { input, useMemory })
+export const listAgentTemplates = () => request.get<unknown, AgentTemplate[]>('/agent/template/list')
+export const importAgentTemplate = (templateId: number) => request.post<unknown, Agent>('/agent/template/import', { templateId })
+export const pageAgentTeams = (params?: { page?: number; size?: number; keyword?: string }) =>
+  request.get('/agent/team/page', { params })
+export const getAgentTeam = (id: number) => request.get<unknown, AgentTeam>(`/agent/team/${id}`)
+export const addAgentTeam = (data: AgentTeam) => request.post('/agent/team/add', data)
+export const updateAgentTeam = (id: number, data: AgentTeam) => request.put(`/agent/team/${id}`, data)
+export const deleteAgentTeam = (id: number) => request.delete(`/agent/team/${id}`)
+export const runAgentTeam = (id: number, input: string) =>
+  request.post<unknown, AgentTeamRunResult>(`/agent/team/${id}/run`, { input })
+export const getAgentRunSteps = (runId: number) => request.get<unknown, AgentRunStep[]>(`/agent/run/${runId}/steps`)
 
 /** Agent 流式运行的一步执行轨迹 */
 export interface AgentStep {
@@ -54,12 +105,14 @@ export function runAgentStream(
   handlers: {
     onStep: (step: AgentStep) => void
     onAnswer: (output: string) => void
+    onMemory?: (memories: unknown[]) => void
     onDone: () => void
     onError: (err: string) => void
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  useMemory = false
 ): Promise<void> {
-  return streamSSE(`/api/agent/${id}/run/stream`, { input }, {
+  return streamSSE(`/api/agent/${id}/run/stream`, { input, useMemory }, {
     signal,
     // step/answer/error 帧不是展示文本，统一走 onMeta 分拣
     extract: () => undefined,
@@ -68,6 +121,7 @@ export function runAgentStream(
         const frame = JSON.parse(data)
         if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
         else if (frame.type === 'answer') handlers.onAnswer(frame.output ?? '')
+        else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
         else if (frame.type === 'error') handlers.onError(frame.error ?? '运行出错')
       } catch {
         /* 忽略无法解析的帧 */

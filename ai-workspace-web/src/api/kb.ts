@@ -8,7 +8,7 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
-import type { KnowledgeBase, KbDocument, PageResult, RagSource, RagSession, ChatMessage, TokenUsage } from '@/types'
+import type { KnowledgeBase, KbDocument, PageResult, RagSource, RagSession, ChatMessage, TokenUsage, MemoryReference } from '@/types'
 
 export const listKnowledgeBases = () =>
   request.get<unknown, KnowledgeBase[]>('/kb/list')
@@ -81,13 +81,13 @@ function safeParseSources(s: string): RagSource[] | undefined {
  * 其余结构化帧（sources/usage/title）经 onMeta 旁路分发，与正文渲染解耦。
  */
 export const ragChatStream = (
-  params: { sessionId: number; question: string; topK?: number; model?: string; webSearch?: boolean },
+  params: { sessionId: number; question: string; topK?: number; model?: string; webSearch?: boolean; useMemory?: boolean },
   onChunk: (text: string) => void,
   onSources: (sources: RagSource[]) => void,
   onDone: () => void,
   onError: (err: string) => void,
   signal?: AbortSignal,
-  opts?: { onUsage?: (usage: TokenUsage) => void; onTitle?: (title: string) => void; onStatus?: (status: string) => void }
+  opts?: { onUsage?: (usage: TokenUsage) => void; onTitle?: (title: string) => void; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
 ) =>
   streamSSE('/api/rag/chat', params, {
     onChunk,
@@ -116,6 +116,7 @@ export const ragChatStream = (
           })
         } else if (j.type === 'title' && opts?.onTitle && j.title) opts.onTitle(j.title)
         else if (j.type === 'status' && opts?.onStatus && j.status) opts.onStatus(j.status)
+        else if (j.type === 'memory' && opts?.onMemory) opts.onMemory(j.memories ?? [])
       } catch {
         /* 非 JSON 元数据帧，忽略 */
       }

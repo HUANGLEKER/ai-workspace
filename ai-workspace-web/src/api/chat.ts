@@ -10,7 +10,7 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
-import type { ChatSession, ChatMessage, ChatModel, PageResult, TokenUsage } from '@/types'
+import type { ChatSession, ChatMessage, ChatModel, PageResult, TokenUsage, MemoryReference } from '@/types'
 
 export const listModels = () =>
   request.get<unknown, ChatModel[]>('/chat/model/list')
@@ -58,11 +58,11 @@ export const sendMessageStream = (
   signal?: AbortSignal,
   onUsage?: (usage: TokenUsage) => void,
   onTitle?: (title: string) => void,
-  opts?: { webSearch?: boolean; onStatus?: (status: string) => void }
+  opts?: { webSearch?: boolean; useMemory?: boolean; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
 ) =>
   streamSSE(
     '/api/chat/send',
-    { sessionId, content, webSearch: opts?.webSearch ?? false },
+    { sessionId, content, webSearch: opts?.webSearch ?? false, useMemory: opts?.useMemory ?? false },
     {
       onChunk,
       onDone,
@@ -70,7 +70,7 @@ export const sendMessageStream = (
       signal,
       // token 统计帧 / 自动标题帧 / 联网搜索状态帧不进入正文渲染，经 onMeta 旁路解析后分发
       onMeta:
-        onUsage || onTitle || opts?.onStatus
+        onUsage || onTitle || opts?.onStatus || opts?.onMemory
           ? (data) => {
               try {
                 const j = JSON.parse(data)
@@ -84,6 +84,8 @@ export const sendMessageStream = (
                   onTitle(j.title)
                 } else if (j.type === 'status' && opts?.onStatus && j.status) {
                   opts.onStatus(j.status)
+                } else if (j.type === 'memory' && opts?.onMemory) {
+                  opts.onMemory(j.memories ?? [])
                 }
               } catch {
                 /* 非 JSON 元数据帧，忽略 */

@@ -2,7 +2,52 @@
   <div class="pb-6">
     <div class="mb-4 flex items-start justify-between gap-4">
       <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">Agent</h2>
-      <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 Agent</AppButton>
+      <div class="flex gap-2">
+        <AppButton variant="secondary" :icon="Plus" @click="openTeamDialog()">新建 Team</AppButton>
+        <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 Agent</AppButton>
+      </div>
+    </div>
+
+    <div class="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.1fr]">
+      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Marketplace</h3>
+          <span class="text-xs text-zinc-400">{{ templates.length }} 个模板</span>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div v-for="tpl in templates" :key="tpl.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="truncate text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ tpl.name }}</div>
+                <div class="text-xs text-zinc-400">{{ tpl.role }}</div>
+              </div>
+              <AppButton size="sm" variant="ghost" @click="handleImportTemplate(tpl.id)">导入</AppButton>
+            </div>
+            <p class="mt-2 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">{{ tpl.description || tpl.systemPrompt }}</p>
+          </div>
+          <AppEmpty v-if="!templates.length" class="py-8" description="暂无模板" :icon="Bot" />
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Agent Teams</h3>
+          <span class="text-xs text-zinc-400">{{ teams.length }} 个团队</span>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div v-for="team in teams" :key="team.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
+            <div class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ team.name }}</div>
+            <p class="mt-1 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">{{ team.description || 'Supervisor 编排团队' }}</p>
+            <div class="mt-2 text-xs text-zinc-400">模式：{{ team.routingMode }}</div>
+            <div class="mt-3 flex gap-1">
+              <AppButton size="sm" variant="ghost" :icon="Play" @click="openTeamRun(team)">运行</AppButton>
+              <AppButton size="sm" variant="ghost" :icon="Pencil" @click="openTeamDialog(team)">编辑</AppButton>
+              <AppButton size="sm" variant="danger-ghost" :icon="Trash2" @click="handleDeleteTeam(team.id!)">删除</AppButton>
+            </div>
+          </div>
+          <AppEmpty v-if="!teams.length" class="py-8" description="还没有 Agent Team" :icon="Bot" />
+        </div>
+      </section>
     </div>
 
     <!-- Agent 卡片网格 -->
@@ -67,10 +112,35 @@
       </template>
     </AppDialog>
 
+    <AppDialog v-model="teamDialogVisible" :title="editingTeam ? '编辑 Agent Team' : '新建 Agent Team'" width="560px" @close="resetTeamForm">
+      <AppFormItem label="名称" required>
+        <AppInput v-model="teamForm.name" placeholder="例如 Code Review Team" />
+      </AppFormItem>
+      <AppFormItem label="描述">
+        <AppInput v-model="teamForm.description" placeholder="一句话描述团队用途" />
+      </AppFormItem>
+      <AppFormItem label="成员 Agent">
+        <AppMultiSelect v-model="selectedTeamAgents" :options="agents.map(a => a.name)" placeholder="按顺序选择团队成员" />
+      </AppFormItem>
+      <AppFormItem label="最大步骤">
+        <AppInput v-model="teamMaxSteps" placeholder="20" />
+      </AppFormItem>
+      <template #footer>
+        <AppButton @click="teamDialogVisible = false">取消</AppButton>
+        <AppButton variant="primary" :loading="teamSubmitting" @click="handleTeamSubmit">
+          {{ editingTeam ? '保存修改' : '确认创建' }}
+        </AppButton>
+      </template>
+    </AppDialog>
+
     <!-- 运行 -->
     <AppDialog v-model="runVisible" :title="`运行 · ${runTarget?.name}`" width="600px">
       <AppTextarea v-model="runInput" :rows="3" placeholder="输入你的问题或指令" />
-      <div class="mt-3 text-right">
+      <div class="mt-3 flex items-center justify-between gap-3">
+        <label class="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <AppSwitch v-model="runUseMemory" />
+          使用记忆
+        </label>
         <AppButton variant="primary" :loading="running" @click="doRun">运行</AppButton>
       </div>
       <div v-if="runOutput" class="mt-4">
@@ -94,6 +164,29 @@
         <AppButton @click="runVisible = false">关闭</AppButton>
       </template>
     </AppDialog>
+
+    <AppDialog v-model="teamRunVisible" :title="`运行 Team · ${teamRunTarget?.name}`" width="620px">
+      <AppTextarea v-model="teamRunInput" :rows="3" placeholder="输入团队任务" />
+      <div class="mt-3 flex justify-end">
+        <AppButton variant="primary" :loading="teamRunning" @click="doTeamRun">运行</AppButton>
+      </div>
+      <div v-if="teamRunOutput" class="mt-4">
+        <div class="mb-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-100">输出</div>
+        <pre class="whitespace-pre-wrap break-words rounded-xl bg-zinc-50 p-3 text-sm text-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">{{ teamRunOutput }}</pre>
+      </div>
+      <div v-if="teamRunSteps.length" class="mt-4">
+        <div class="mb-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">团队执行轨迹</div>
+        <ol class="space-y-2">
+          <li v-for="step in teamRunSteps" :key="step.id || step.stepNo" class="rounded-xl border border-zinc-200/80 p-3 text-sm dark:border-zinc-800">
+            <div class="font-medium text-zinc-800 dark:text-zinc-100">#{{ step.stepNo }} {{ step.stepType || 'agent' }}</div>
+            <pre class="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-500">{{ step.output || step.errorMsg || '' }}</pre>
+          </li>
+        </ol>
+      </div>
+      <template #footer>
+        <AppButton @click="teamRunVisible = false">关闭</AppButton>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
@@ -108,19 +201,23 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { Plus, Bot, Play, Pencil, Trash2 } from 'lucide-vue-next'
 import {
-  listAgents, addAgent, updateAgent, deleteAgent, runAgentStream, type Agent
+  listAgents, addAgent, updateAgent, deleteAgent, runAgentStream,
+  listAgentTemplates, importAgentTemplate, pageAgentTeams, addAgentTeam, updateAgentTeam,
+  deleteAgentTeam, runAgentTeam, type Agent, type AgentTemplate, type AgentTeam, type AgentRunStep
 } from '@/api/agent'
 import { listModels } from '@/api/chat'
 import { listTools, type Tool } from '@/api/tool'
 import { listMcpServers, type McpServer } from '@/api/mcp'
 import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTextarea, AppSelect, AppMultiSelect,
-  AppRadioGroup, AppTag, AppAvatar, AppEmpty, AppLoading, toast, confirm
+  AppRadioGroup, AppSwitch, AppTag, AppAvatar, AppEmpty, AppLoading, toast, confirm
 } from '@/components/ui'
 
 const loading = ref(false)
 const submitting = ref(false)
 const agents = ref<Agent[]>([])
+const templates = ref<AgentTemplate[]>([])
+const teams = ref<AgentTeam[]>([])
 const models = ref<{ modelName?: string }[]>([])
 const toolOptions = ref<Tool[]>([])
 const mcpOptions = ref<McpServer[]>([])
@@ -141,8 +238,21 @@ const runInput = ref('')
 const runOutput = ref('')
 const runSteps = ref<Record<string, unknown>[]>([])
 const running = ref(false)
+const runUseMemory = ref(false)
+const teamDialogVisible = ref(false)
+const teamSubmitting = ref(false)
+const editingTeam = ref<AgentTeam | null>(null)
+const teamForm = reactive<AgentTeam>({ name: '', description: '', routingMode: 'supervisor', config: { agents: [], max_steps: 20, stop_condition: 'final_answer' } })
+const selectedTeamAgents = ref<string[]>([])
+const teamMaxSteps = ref('20')
+const teamRunVisible = ref(false)
+const teamRunTarget = ref<AgentTeam | null>(null)
+const teamRunInput = ref('')
+const teamRunOutput = ref('')
+const teamRunSteps = ref<AgentRunStep[]>([])
+const teamRunning = ref(false)
 
-onMounted(() => { load(); loadModels(); loadTools(); loadMcp() })
+onMounted(() => { load(); loadModels(); loadTools(); loadMcp(); loadTemplates(); loadTeams() })
 
 async function load() {
   loading.value = true
@@ -156,6 +266,15 @@ async function loadTools() {
 }
 async function loadMcp() {
   try { mcpOptions.value = await listMcpServers() } catch { mcpOptions.value = [] }
+}
+async function loadTemplates() {
+  try { templates.value = await listAgentTemplates() } catch { templates.value = [] }
+}
+async function loadTeams() {
+  try {
+    const result = await pageAgentTeams({ page: 1, size: 20 }) as unknown as { list?: AgentTeam[] }
+    teams.value = result.list || []
+  } catch { teams.value = [] }
 }
 
 function parseNames(json?: string): string[] {
@@ -201,12 +320,20 @@ async function handleDelete(id: number) {
   if (!ok) return
   try { await deleteAgent(id); toast.success('删除成功'); load() } catch { }
 }
+async function handleImportTemplate(id: number) {
+  try {
+    await importAgentTemplate(id)
+    toast.success('模板已导入')
+    load()
+  } catch { }
+}
 
 function openRun(row: Agent) {
   runTarget.value = row
   runInput.value = ''
   runOutput.value = ''
   runSteps.value = []
+  runUseMemory.value = false
   runVisible.value = true
 }
 async function doRun() {
@@ -218,14 +345,79 @@ async function doRun() {
   await runAgentStream(runTarget.value.id, runInput.value, {
     onStep: (step) => { runSteps.value = [...runSteps.value, step as unknown as Record<string, unknown>] },
     onAnswer: (output) => { runOutput.value = output || '(无输出)' },
+    onMemory: (memories) => {
+      if (memories.length) runSteps.value = [{ type: 'memory', content: `已召回 ${memories.length} 条记忆` }, ...runSteps.value]
+    },
     onDone: () => { running.value = false },
     onError: (err) => { toast.error('运行失败：' + err); running.value = false }
-  })
+  }, undefined, runUseMemory.value)
+}
+
+function openTeamDialog(row?: AgentTeam) {
+  editingTeam.value = row || null
+  Object.assign(teamForm, row || { name: '', description: '', routingMode: 'supervisor', config: { agents: [], max_steps: 20, stop_condition: 'final_answer' } })
+  const config = parseTeamConfig(row?.config)
+  selectedTeamAgents.value = (config.agents || []).map((id: number) => agents.value.find(a => a.id === id)?.name).filter(Boolean) as string[]
+  teamMaxSteps.value = String(config.max_steps || 20)
+  teamDialogVisible.value = true
+}
+function resetTeamForm() {
+  editingTeam.value = null
+  selectedTeamAgents.value = []
+}
+function parseTeamConfig(config?: AgentTeam['config']): { agents?: number[]; max_steps?: number; stop_condition?: string } {
+  if (!config) return {}
+  if (typeof config === 'string') {
+    try { return JSON.parse(config) } catch { return {} }
+  }
+  return config as { agents?: number[]; max_steps?: number; stop_condition?: string }
+}
+async function handleTeamSubmit() {
+  if (!teamForm.name.trim()) {
+    toast.warning('请输入团队名称')
+    return
+  }
+  const agentIds = selectedTeamAgents.value
+    .map(name => agents.value.find(a => a.name === name)?.id)
+    .filter((id): id is number => Boolean(id))
+  const payload: AgentTeam = {
+    ...teamForm,
+    config: { agents: agentIds, max_steps: Number(teamMaxSteps.value) || 20, stop_condition: 'final_answer' }
+  }
+  teamSubmitting.value = true
+  try {
+    if (editingTeam.value?.id) await updateAgentTeam(editingTeam.value.id, payload)
+    else await addAgentTeam(payload)
+    toast.success('Team 已保存')
+    teamDialogVisible.value = false
+    loadTeams()
+  } catch { } finally { teamSubmitting.value = false }
+}
+async function handleDeleteTeam(id: number) {
+  const ok = await confirm({ title: '删除确认', message: '确定删除该 Agent Team 吗？', confirmText: '确定删除', danger: true })
+  if (!ok) return
+  try { await deleteAgentTeam(id); toast.success('删除成功'); loadTeams() } catch { }
+}
+function openTeamRun(team: AgentTeam) {
+  teamRunTarget.value = team
+  teamRunInput.value = ''
+  teamRunOutput.value = ''
+  teamRunSteps.value = []
+  teamRunVisible.value = true
+}
+async function doTeamRun() {
+  if (!teamRunInput.value.trim() || !teamRunTarget.value?.id) return
+  teamRunning.value = true
+  try {
+    const result = await runAgentTeam(teamRunTarget.value.id, teamRunInput.value)
+    teamRunOutput.value = result.output || '(无输出)'
+    teamRunSteps.value = result.steps || []
+  } catch { } finally { teamRunning.value = false }
 }
 
 function stepLabel(t: unknown): string {
   const map: Record<string, string> = {
-    llm: '模型', tool_call: '调用工具', tool_result: '工具结果', mcp: 'MCP', warning: '警告'
+    llm: '模型', tool_call: '调用工具', tool_result: '工具结果', mcp: 'MCP', warning: '警告', memory: '记忆'
   }
   return map[String(t)] || String(t)
 }

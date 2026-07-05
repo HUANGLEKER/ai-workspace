@@ -13,6 +13,7 @@ from typing import AsyncIterator
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, BaseMessage
 from app.llm.provider import get_chat_llm
 from app.models.rag import RagChatRequest, SourceDocument
+from app.memory.context_builder import format_memory_context
 from app.observability import LlmCallTimer
 from app.rag.graph import retrieve
 from app.utils.safety import INJECTION_GUARD, fence
@@ -66,6 +67,9 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
     llm_messages: list[BaseMessage] = []
     if req.system_prompt and req.system_prompt.strip():
         llm_messages.append(SystemMessage(content=req.system_prompt.strip()))
+    memory_prompt = format_memory_context(req.memory_context)
+    if memory_prompt:
+        llm_messages.append(SystemMessage(content=memory_prompt))
     llm_messages += [system_msg, *history_msgs, human_msg]
 
     cfg = req.llm_config

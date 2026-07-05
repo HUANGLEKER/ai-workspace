@@ -92,6 +92,15 @@ func registerFileRoutes(rg *gin.RouterGroup) {
 
 func registerAgentRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/agent")
+	g.GET("/template/list", handler.ListAgentTemplates)
+	g.POST("/template/import", handler.ImportAgentTemplate)
+	g.GET("/team/page", handler.PageAgentTeams)
+	g.GET("/team/:id", handler.GetAgentTeam)
+	g.POST("/team/add", handler.AddAgentTeam)
+	g.PUT("/team/:id", handler.UpdateAgentTeam)
+	g.DELETE("/team/:id", handler.DeleteAgentTeam)
+	g.POST("/team/:id/run", middleware.LLMRateLimit(), handler.RunAgentTeam)
+	g.GET("/run/:id/steps", handler.ListAgentRunSteps)
 	g.GET("/list", handler.ListAgents)
 	g.GET("/:id", handler.GetAgent)
 	g.POST("/add", handler.AddAgent)
@@ -109,6 +118,18 @@ func registerWorkflowRoutes(rg *gin.RouterGroup) {
 	g.PUT("/update", handler.UpdateWorkflow)
 	g.DELETE("/delete/:id", handler.DeleteWorkflow)
 	g.POST("/:id/run", middleware.LLMRateLimit(), handler.RunWorkflow)
+}
+
+func registerMemoryRoutes(rg *gin.RouterGroup) {
+	g := rg.Group("/memory")
+	g.GET("/page", handler.PageMemories)
+	g.GET("/:id", handler.GetMemory)
+	g.POST("/add", handler.AddMemory)
+	g.PUT("/:id", handler.UpdateMemory)
+	g.DELETE("/:id", handler.DeleteMemory)
+	g.POST("/extract", handler.ExtractMemory)
+	g.POST("/search", handler.SearchMemory)
+	g.POST("/:id/disable", handler.DisableMemory)
 }
 
 func registerPromptRoutes(rg *gin.RouterGroup) {
