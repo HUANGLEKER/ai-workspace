@@ -130,7 +130,7 @@ sequenceDiagram
 | **前端** | Vue 3.5 · TypeScript 5.7 · Vite 6 · TailwindCSS 4（`@tailwindcss/vite` + typography）· Radix Vue（headless 组件）· lucide-vue-next（图标）· Pinia · Vue Router 4 · Vue Flow（工作流画布）· markdown-it + highlight.js + mermaid（解析下放 Web Worker）· DOMPurify · Vitest |
 | **后端** | Go 1.23 · Gin · GORM（+ soft_delete 插件）· JWT · robfig/cron v3（动态调度）· zap + lumberjack（日志）· gopsutil（监控）· Viper（配置）· Swagger/swag |
 | **AI 服务** | Python · FastAPI 0.115 · LangGraph · LangChain · OpenAI SDK · langchain-mcp-adapters（MCP 工具）· httpx · uv（依赖管理） |
-| **数据库** | MySQL 8（28 张表，utf8mb4，软删除）|
+| **数据库** | MySQL 8（utf8mb4，软删除，SQL migration + init 快照）|
 | **缓存** | Redis 7（后端 DB 0 / AI 服务 DB 1，AOF 持久化）|
 | **向量库** | ChromaDB（HTTP 客户端模式）|
 | **关键词索引** | MeiliSearch（Hybrid Search 关键词召回，RRF 融合）|
@@ -158,6 +158,7 @@ AI Workspace/
 │
 ├── ai-workspace-backend/          # Go 后端（Gin + GORM）
 │   ├── cmd/server/                # 程序入口（main.go）
+│   ├── cmd/migrate/               # 独立 schema migration CLI（golang-migrate）
 │   ├── internal/
 │   │   ├── handler/               # Gin handler（各业务模块，含 memory）
 │   │   ├── service/               # 业务编排层（鉴权后调用 repository / FastAPI / MinIO）
@@ -168,10 +169,11 @@ AI Workspace/
 │   │   ├── config/                # Viper 配置加载（config.Global）
 │   │   ├── scheduler/             # 动态 cron 调度器
 │   │   └── common/                # 标准响应包装 + 上传校验
+│   ├── migrations/                # SQL migration（000001_init 为当前 schema 基线）
 │   ├── pkg/                       # 基础设施客户端：database/redis/minio/logger/fastapi/crypto/tracing
 │   ├── config.yaml                # 本地开发配置
 │   ├── config.docker.yaml         # 容器内配置（主机名为 compose 服务名）
-│   └── Makefile                   # run / build / swag / tidy
+│   └── Makefile                   # run / build / swag / tidy / migrate-*
 │
 ├── ai-service/                    # FastAPI AI 服务（LangGraph + LangChain）
 │   └── app/
@@ -180,13 +182,13 @@ AI Workspace/
 │       ├── embedding/             # 文档解析 + 切片 + 嵌入 + 写入 ChromaDB/MeiliSearch
 │       ├── memory/                # 记忆抽取、语义召回、Context Builder
 │       ├── agent/                 # 工具调用 agent（HTTP 工具 + MCP 工具）
-│       ├── workflow/              # LangGraph 工作流引擎（engine.py 拓扑执行）
+│       ├── workflow/              # Workflow 2.0 Runtime（路径执行 + Sprint 13 节点）
 │       ├── llm/provider.py        # LLM 提供方抽象（LRU 缓存多模型客户端）
 │       ├── vectorstore/           # ChromaDB 与 MeiliSearch 客户端
 │       ├── tracing.py             # OpenTelemetry 初始化（续接 Go 网关 traceparent）
 │       └── config/settings.py     # Pydantic BaseSettings（从 .env 加载）
 │
-├── ai-workspace/sql/init.sql      # 全部表 DDL + 种子数据（MySQL 首次启动自动执行）
+├── ai-workspace/sql/init.sql      # 当前 schema 快照 + 种子数据（MySQL 首次启动自动执行）
 ├── docker-compose.infra.yml       # 基础设施：MySQL / Redis / MinIO / ChromaDB / MeiliSearch
 ├── docker-compose.app.yml         # 应用：backend / ai-service / web（nginx）
 └── .github/workflows/ci.yml       # CI：Go vet+test+build / 前端 tsc+vitest+build / AI 导入冒烟
@@ -226,7 +228,7 @@ flowchart LR
 docker-compose -f docker-compose.infra.yml up -d
 ```
 
-- MySQL 8（3306）：首次启动自动执行 `init.sql`，建表 + 种子数据（admin/123456）
+- MySQL 8（3306）：首次启动自动执行 `init.sql` 快照，建表 + 种子数据（admin/123456）；后续 schema 变更用后端 `migrations/`
 - Redis 7（6379，AOF 持久化）
 - MinIO（9000 S3 API / 9011 控制台，minioadmin/minioadmin）
 - ChromaDB（8000）
@@ -238,6 +240,8 @@ docker-compose -f docker-compose.infra.yml up -d
 cd ai-workspace-backend
 go mod tidy
 make run            # = go run ./cmd/server -config config.yaml
+make migrate-up     # 执行未应用的 SQL migration
+make migrate-version # 查看当前 schema migration 版本
 # 其他：make build / make swag / go vet ./... / gofmt -l -w .
 ```
 
@@ -348,7 +352,7 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Memory** | `/api/memory/page` · `GET /api/memory/:id` · `POST /api/memory/add` · `PUT /api/memory/:id` · `DELETE /api/memory/:id` · `/extract` · `/search` · `/:id/disable` | 用户私有 `user_id` · 长期记忆/会话记忆/语义记忆 · ChromaDB `memory_center` collection · Chat/RAG/Agent/Workflow `useMemory` |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
 | **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` + `/template/*` + `/team/*` + `/run/:id/steps` | 用户私有 · HTTP/MCP 工具循环 · Marketplace 模板导入 · Agent Team 运行轨迹 |
-| **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` | LangGraph 画布定义 |
+| **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` + `/run/page` + `/run/:id/steps` + cancel/retry + approval approve/reject | Workflow 2.0 Runtime；start/llm/http/search/end + condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Run/Step/Approval 持久化 |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
@@ -367,7 +371,7 @@ Chat/RAG 用原生 `fetch()`（Axios 不支持 SSE），前端统一走 `api/sse
 
 ## 8. 数据库设计
 
-MySQL 8，**28 张表**，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。DDL 与种子数据全部在 `ai-workspace/sql/init.sql`。
+MySQL 8，统一约定：`BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete milli 模式：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`、时间戳由 GORM 自动填充。Schema 变更以 `ai-workspace-backend/migrations/` 为主线，`ai-workspace/sql/init.sql` 作为 Docker MySQL 首次初始化快照与种子数据保留。
 
 ### 表结构关系
 
@@ -399,7 +403,7 @@ erDiagram
 | **知识库问答** | `rag_session` · `rag_message` | 问答会话/消息（`user_id`，每会话绑定 `kb_id`）；与 chat 同构、独立成表；`rag_session.system_prompt` 会话级提示词（来自提示词中心）；`rag_message.sources` 存来源引用 JSON；多轮取最近 N 条历史 |
 | **Memory** | `memory_item` · `memory_embedding_task` | 记忆元数据与向量构建状态（`user_id`）；`status` 1=启用、0=禁用；FastAPI 维护 ChromaDB `memory_center` 向量集合 |
 | **文件** | `file_info` | 文件中心，归属列 `upload_by` |
-| **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` | Agent/Workflow 归属 `create_by`；Agent Team run 归属 `user_id`；Team Run 持久化 step trace |
+| **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` · `workflow_run` · `workflow_run_step` · `workflow_approval` | Agent/Workflow 归属 `create_by`；Agent Team run 与 Workflow Run 归属 `user_id`；Team/Workflow Run 持久化 step trace |
 | **自动化** | `sys_job` · `sys_job_log` | cron 任务（`status` 0=运行/1=暂停）；日志**物理删除**、仅 `create_time`、无 `deleted` 列 |
 | **能力扩展** | `prompt` · `tool` · `mcp_server` | 提示词/工具/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答（插入输入框 / 设为会话系统提示词，支持 `{{变量}}` 填空）；`mcp_server.transport` sse/stdio |
 | **统计** | `usage_daily` | 按用户按日用量聚合 |
@@ -408,7 +412,7 @@ erDiagram
 
 用户私有资源严格隔离，唯一强制入口下沉到 `internal/repository/`：`owned.go` 统一 404/403 与归属列语义，专用 repository 负责查询、分页、状态更新和事务删除；service 层只做业务编排并持有 repository 接口。**禁止在 service 层手写 GORM 查询或 `Where("create_by = ?")` 字面量**。归属列：KB/文档/Agent/Workflow/Prompt/Tool/MCP=`create_by`，Chat/RAG 会话/消息/Memory=`user_id`，文件=`upload_by`。
 
-> 维护约定：任何表结构变更必须同步更新 `init.sql`。
+> 维护约定：任何表结构变更必须同步更新 GORM model、repository、migration、`init.sql` 与必要测试数据。
 
 ---
 
@@ -465,7 +469,7 @@ flowchart TB
 ## 附录：开发规范要点
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
-- **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 `init.sql`；新增基础设施依赖要同步配置结构、监控探测和前端展示。
+- **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 GORM model、repository、migration、`init.sql` 与必要测试数据；新增基础设施依赖要同步配置结构、监控探测和前端展示。
 - **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 

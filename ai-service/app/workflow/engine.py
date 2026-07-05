@@ -1,20 +1,27 @@
-"""工作流执行引擎（P3-1）。
+"""工作流执行引擎（P3-1 / Sprint 13 partial）。
 
-执行画布序列化的 definition JSON：按拓扑顺序逐节点运行，节点输出以 node id 存入
-共享变量表，供下游节点用 {{nodeId}} 模板引用。definition 为空时回退默认单节点（向后兼容）。
+执行画布序列化的 definition JSON：从入口节点沿出边路径逐节点运行，condition/switch
+节点可选择下一条路径；节点输出以 node id 存入共享变量表，供下游节点用
+{{nodeId}} 模板引用。definition 为空时回退默认单节点（向后兼容）。
 
 definition schema:
     {
-      "nodes": [{"id": "...", "type": "start|llm|http|search|end", "data": {...}}],
-      "edges": [{"source": "id", "target": "id"}]
+      "nodes": [{"id": "...", "type": "start|llm|http|search|condition|switch|transform|end", "data": {...}}],
+      "edges": [{"source": "id", "target": "id", "sourceHandle": "true|false", "label": "case"}]
     }
 节点 data 约定：
     start:  无（入口，把 inputs 注入变量表，含 inputs.input/inputs.prompt）
     llm:    {"prompt": "模板，可含 {{input}} {{节点id}}"}
     http:   {"method": "GET|POST", "url": "...", "body": "模板字符串"}
     search: {"query": "搜索词模板，可含 {{input}} {{节点id}}", "topK": 3}（联网搜索，输出格式化网页片段）
+    condition: {"expression": "{{input}} == 'yes'"}（按 true/false 出边路由）
+    switch: {"value": "{{type}}"}（按出边 label/sourceHandle/data.branch 匹配，支持 default）
+    transform: {"template": "...", "format": "text|json"}（模板转换）
     end:    无（终点，把上游变量作为最终 outputs.result）
 """
+import ast
+import asyncio
+import copy
 import json
 import re
 from typing import Any
@@ -23,6 +30,7 @@ import httpx
 from langchain_core.messages import HumanMessage
 
 from app.llm.provider import get_chat_llm
+from app.config.settings import settings
 from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
 
@@ -33,6 +41,101 @@ MAX_NODES = 50  # 单次执行节点数上限，防御异常大图
 def _render(template: str, vars: dict[str, Any]) -> str:
     """用变量表替换模板中的 {{key}}；未命中的占位符替换为空串。"""
     return _VAR_RE.sub(lambda m: str(vars.get(m.group(1), "")), template or "")
+
+
+def _node_type(node: dict) -> str:
+    data = node.get("data") or {}
+    return str(node.get("type") or data.get("kind") or "")
+
+
+def _edge_branch(edge: dict) -> str:
+    data = edge.get("data") or {}
+    raw = edge.get("sourceHandle") or edge.get("label") or data.get("branch") or data.get("condition") or ""
+    return str(raw).strip().lower()
+
+
+def _safe_eval(expr: str) -> Any:
+    """Evaluate a small expression subset used by condition nodes."""
+    tree = ast.parse(expr, mode="eval")
+
+    def visit(node: ast.AST) -> Any:
+        if isinstance(node, ast.Expression):
+            return visit(node.body)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not bool(visit(node.operand))
+        if isinstance(node, ast.BoolOp):
+            values = [bool(visit(v)) for v in node.values]
+            if isinstance(node.op, ast.And):
+                return all(values)
+            if isinstance(node.op, ast.Or):
+                return any(values)
+        if isinstance(node, ast.Compare):
+            left = visit(node.left)
+            for op, comparator in zip(node.ops, node.comparators):
+                right = visit(comparator)
+                ok = (
+                    left == right if isinstance(op, ast.Eq)
+                    else left != right if isinstance(op, ast.NotEq)
+                    else left < right if isinstance(op, ast.Lt)
+                    else left <= right if isinstance(op, ast.LtE)
+                    else left > right if isinstance(op, ast.Gt)
+                    else left >= right if isinstance(op, ast.GtE)
+                    else False
+                )
+                if not ok:
+                    return False
+                left = right
+            return True
+        raise ValueError("condition 节点仅支持常量、比较、and/or/not 表达式")
+
+    return visit(tree)
+
+
+def _eval_code(expr: str, vars: dict[str, Any]) -> Any:
+    """Evaluate a constrained expression for code/retry nodes."""
+    safe_builtins = {
+        "len": len,
+        "min": min,
+        "max": max,
+        "sum": sum,
+        "str": str,
+        "int": int,
+        "float": float,
+        "bool": bool,
+        "list": list,
+        "dict": dict,
+        "sorted": sorted,
+    }
+
+    def fail(message: str = "workflow code node failed") -> None:
+        raise ValueError(message)
+
+    return eval(expr, {"__builtins__": safe_builtins}, {**vars, "fail": fail})
+
+
+def _json_or_text(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return value
+
+
+async def _post_runtime_endpoint(path_or_url: str, payload: dict[str, Any]) -> Any:
+    url = path_or_url
+    if url.startswith("/"):
+        url = f"http://127.0.0.1:{settings.app_port}{url}"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.request("POST", url, json=payload)
+        resp.raise_for_status()
+        try:
+            data = resp.json()
+            return data.get("data") if isinstance(data, dict) and "data" in data else data
+        except (ValueError, json.JSONDecodeError):
+            return resp.text
 
 
 def _topo_order(nodes: list[dict], edges: list[dict]) -> list[str]:
@@ -62,14 +165,17 @@ def _topo_order(nodes: list[dict], edges: list[dict]) -> list[str]:
     return order
 
 
-async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_prompt: str = "") -> str:
+async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_prompt: str = "") -> Any:
     """执行单个节点，返回其输出文本。"""
-    ntype = node.get("type")
+    ntype = _node_type(node)
     data = node.get("data") or {}
 
-    if ntype in ("start", "end"):
+    if ntype == "start":
         # start 已在初始化时注入 inputs；end 透传上游结果
         return str(vars.get("input", ""))
+
+    if ntype == "end":
+        return vars.get("_last", vars.get("input", ""))
 
     if ntype == "llm":
         prompt = _render(str(data.get("prompt", "")), vars)
@@ -113,7 +219,173 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_
             f"[{i + 1}] {s.file_name}\n{s.content}" for i, s in enumerate(sources)
         )
 
+    if ntype == "condition":
+        expr = _render(str(data.get("expression") or data.get("condition") or ""), vars)
+        if not expr:
+            return False
+        return bool(_safe_eval(expr))
+
+    if ntype == "switch":
+        return _render(str(data.get("value") or data.get("expression") or "{{input}}"), vars)
+
+    if ntype == "transform":
+        rendered = _render(str(data.get("template") or data.get("output") or data.get("value") or ""), vars)
+        if str(data.get("format") or "").lower() == "json":
+            return json.loads(rendered)
+        return rendered
+
+    if ntype == "loop":
+        raw_items = data.get("items")
+        if isinstance(raw_items, str):
+            rendered_items = _render(raw_items, vars)
+            parsed = _json_or_text(rendered_items)
+            items = parsed if isinstance(parsed, list) else [parsed]
+        else:
+            items = raw_items if isinstance(raw_items, list) else []
+        template = str(data.get("template") or "{{item}}")
+        outputs: list[Any] = []
+        for idx, item in enumerate(items):
+            loop_vars = {**vars, "item": item, "index": idx}
+            outputs.append(_json_or_text(_render(template, loop_vars)))
+        return outputs
+
+    if ntype == "parallel":
+        branches = data.get("branches") if isinstance(data.get("branches"), list) else []
+
+        async def run_branch(branch: dict[str, Any], idx: int) -> Any:
+            branch_vars = copy.deepcopy(vars)
+            branch_vars["branch"] = branch.get("id") or idx
+            if "node" in branch and isinstance(branch["node"], dict):
+                return await _run_node(branch["node"], branch_vars, model, memory_prompt)
+            return _json_or_text(_render(str(branch.get("template") or branch.get("value") or ""), branch_vars))
+
+        return await asyncio.gather(*(run_branch(b, i) for i, b in enumerate(branches)))
+
+    if ntype == "join":
+        source = vars.get(str(data.get("source") or ""), vars.get("_last", ""))
+        separator = str(data.get("separator", "\n"))
+        if isinstance(source, list):
+            return separator.join(str(item) for item in source)
+        if isinstance(source, dict):
+            return separator.join(str(item) for item in source.values())
+        return str(source)
+
+    if ntype == "retry":
+        child = data.get("node")
+        if not isinstance(child, dict):
+            raise ValueError("retry 节点需要 data.node 子节点")
+        max_retries = int(data.get("maxRetries") or data.get("max_retries") or 0)
+        last_error: Exception | None = None
+        for attempt in range(1, max_retries + 2):
+            retry_vars = {**vars, "attempt": attempt}
+            try:
+                output = await _run_node(child, retry_vars, model, memory_prompt)
+                return {"output": output, "retry_count": attempt - 1}
+            except Exception as exc:
+                last_error = exc
+                if attempt > max_retries:
+                    break
+        raise ValueError(f"retry 节点失败: {last_error}")
+
+    if ntype == "wait":
+        seconds = float(data.get("seconds") or data.get("delaySeconds") or 0)
+        await asyncio.sleep(min(max(seconds, 0), 5))
+        return {"status": "WAITING_COMPLETED", "seconds": seconds}
+
+    if ntype == "approval":
+        return {
+            "status": "APPROVAL_REQUIRED",
+            "approver_id": data.get("approverId") or data.get("approver_id"),
+            "message": _render(str(data.get("message") or "Workflow approval required."), vars),
+        }
+
+    if ntype == "webhook":
+        url = _render(str(data.get("url", "")), vars)
+        if not url:
+            raise ValueError("webhook 节点需要 url")
+        payload_tpl = str(data.get("payload") or data.get("body") or "{}")
+        payload = _json_or_text(_render(payload_tpl, vars))
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.request(str(data.get("method") or "POST").upper(), url, json=payload)
+            resp.raise_for_status()
+            return {
+                "status_code": getattr(resp, "status_code", 200) or 200,
+                "body": getattr(resp, "text", ""),
+            }
+
+    if ntype == "memory":
+        return memory_prompt
+
+    if ntype == "rag":
+        query = _render(str(data.get("query") or "{{input}}"), vars)
+        return await _post_runtime_endpoint(
+            str(data.get("url") or "/rag/chat"),
+            {
+                "query": query,
+                "question": query,
+                "input": query,
+                "kb_id": data.get("kbId") or data.get("kb_id"),
+                "model": model,
+                "memory_context": vars.get("memory", ""),
+            },
+        )
+
+    if ntype == "agent":
+        agent_input = _render(str(data.get("input") or "{{input}}"), vars)
+        return await _post_runtime_endpoint(
+            str(data.get("url") or "/agent/run"),
+            {
+                "agent_id": data.get("agentId") or data.get("agent_id"),
+                "input": agent_input,
+                "model": model,
+                "memory_context": vars.get("memory", ""),
+            },
+        )
+
+    if ntype == "code":
+        expr = str(data.get("expression") or "")
+        if not expr:
+            raise ValueError("code 节点需要 expression")
+        return _eval_code(_render(expr, vars), vars)
+
     raise ValueError(f"不支持的节点类型: {ntype}")
+
+
+def _entry_node_id(nodes: list[dict], edges: list[dict]) -> str:
+    for node in nodes:
+        if _node_type(node) == "start":
+            return node["id"]
+    targets = {e.get("target") for e in edges}
+    for node in nodes:
+        if node["id"] not in targets:
+            return node["id"]
+    return nodes[0]["id"]
+
+
+def _next_node_id(node: dict, output: Any, outgoing: list[dict]) -> str | None:
+    if not outgoing:
+        return None
+
+    ntype = _node_type(node)
+    if ntype == "condition":
+        wanted = {"true", "yes", "1"} if bool(output) else {"false", "no", "0"}
+        for edge in outgoing:
+            if _edge_branch(edge) in wanted:
+                return edge.get("target")
+        return outgoing[0 if bool(output) else min(1, len(outgoing) - 1)].get("target")
+
+    if ntype == "switch":
+        value = str(output).strip().lower()
+        default_target: str | None = None
+        for edge in outgoing:
+            branch = _edge_branch(edge)
+            if branch == value:
+                return edge.get("target")
+            if branch in ("default", "else", "*"):
+                default_target = edge.get("target")
+        return default_target or outgoing[0].get("target")
+
+    return outgoing[0].get("target")
 
 
 async def run_definition(
@@ -139,24 +411,43 @@ async def run_definition(
     if len(nodes) > MAX_NODES:
         raise ValueError(f"节点数超过上限 {MAX_NODES}")
 
+    edges = spec.get("edges") or []
     node_map = {n["id"]: n for n in nodes}
-    order = _topo_order(nodes, spec.get("edges") or [])
+    _topo_order(nodes, edges)
+    outgoing: dict[str, list[dict]] = {n["id"]: [] for n in nodes}
+    for edge in edges:
+        src, dst = edge.get("source"), edge.get("target")
+        if src in node_map and dst in node_map:
+            outgoing[src].append(edge)
 
     # 变量表初始化：input/prompt 均指向用户输入，便于模板引用
     user_input = inputs.get("input") or inputs.get("prompt") or ""
     memory_prompt = format_memory_context(memory_context)
     vars: dict[str, Any] = {"input": user_input, "prompt": user_input, "memory": memory_prompt, **inputs}
 
-    last_output = ""
-    for nid in order:
+    last_output: Any = ""
+    current = _entry_node_id(nodes, edges)
+    executed: set[str] = set()
+    for _ in range(MAX_NODES):
+        if not current:
+            break
+        if current in executed:
+            raise ValueError("工作流执行路径存在环")
+        executed.add(current)
+        nid = current
         node = node_map[nid]
         out = await _run_node(node, vars, model, memory_prompt)
         vars[nid] = out
-        # result 取最后一个「实质」节点（llm/http）的输出，start/end 只透传不计入
-        if node.get("type") not in ("start", "end"):
-            last_output = out
+        vars["_last"] = out
+        # result 取最后一个「实质」节点的输出，控制节点和 start/end 不计入
+        ntype = _node_type(node)
+        if ntype not in ("start", "end", "condition", "switch"):
+            last_output = out.get("output") if ntype == "retry" and isinstance(out, dict) and "output" in out else out
+        current = _next_node_id(node, out, outgoing.get(nid, []))
+    else:
+        raise ValueError(f"执行节点数超过上限 {MAX_NODES}")
 
-    return {"result": last_output, "vars": {k: v for k, v in vars.items() if k in node_map}}
+    return {"result": last_output, "vars": {k: v for k, v in vars.items() if k in executed}}
 
 
 def _parse(definition: str) -> dict | None:

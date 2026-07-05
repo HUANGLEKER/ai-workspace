@@ -49,7 +49,7 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 - `api/chat.ts:sendMessageStream` 是其薄封装。
 - 新流式端点（如 RAG `api/kb.ts:ragChatStream`）**必须复用 `streamSSE`** 并自定义 `extract`，不要重写读取循环。
 - RAG 问答页（`views/knowledge/rag`，状态在 `stores/rag.ts`）复用 chat 组件，`onMeta` 旁路分拣 `{type:'sources'|'usage'|'title'|'status'|'memory'}` 帧。
-- Memory Center 页面位于 `views/memory/index.vue`，API 封装在 `api/memory.ts`。Chat/RAG 的 `ConversationComposer` 提供 `v-model:use-memory` 开关；Agent/Workflow 运行弹窗也可传 `useMemory`。Agent 页内包含 Sprint 12 Marketplace 与 Agent Teams，API 封装在 `api/agent.ts`，Team Run 返回 `runId/output/steps` 并展示执行轨迹。
+- Memory Center 页面位于 `views/memory/index.vue`，API 封装在 `api/memory.ts`。Chat/RAG 的 `ConversationComposer` 提供 `v-model:use-memory` 开关；Agent/Workflow 运行弹窗也可传 `useMemory`。Agent 页内包含 Sprint 12 Marketplace 与 Agent Teams，API 封装在 `api/agent.ts`，Team Run 返回 `runId/output/steps` 并展示执行轨迹。Workflow 页和 `api/workflow.ts` 已包含 Sprint 13 Run/Step/Approval：运行记录、步骤查看、取消/重试、审批通过/拒绝；`WorkflowCanvas.vue` 可创建 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点，高级节点配置用 JSON 编辑。
 
 ## 打包
 

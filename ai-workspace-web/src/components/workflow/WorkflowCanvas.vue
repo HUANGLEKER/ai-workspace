@@ -3,10 +3,24 @@
     <!-- 画布 -->
     <div class="relative flex-1 overflow-hidden rounded-xl border border-zinc-200/80 dark:border-zinc-700">
       <!-- 工具栏 -->
-      <div class="absolute left-3 top-3 z-10 flex gap-2">
+      <div class="absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-2">
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('llm')">LLM 节点</AppButton>
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('http')">HTTP 节点</AppButton>
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('search')">搜索节点</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('condition')">条件</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('switch')">分支</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('loop')">循环</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('parallel')">并行</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('join')">合并</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('transform')">转换</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('retry')">重试</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('wait')">等待</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('approval')">审批</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('webhook')">Webhook</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('memory')">记忆</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('rag')">RAG</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('agent')">Agent</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('code')">Code</AppButton>
       </div>
       <VueFlow
         v-model:nodes="nodes"
@@ -67,6 +81,12 @@
           </AppFormItem>
         </template>
 
+        <template v-else-if="isAdvancedKind(selected.kind)">
+          <AppFormItem label="节点配置 JSON">
+            <AppTextarea :model-value="advancedConfigText" :rows="9" placeholder="{ }" @update:model-value="updateAdvancedConfig" />
+          </AppFormItem>
+        </template>
+
         <template v-else>
           <div class="text-xs text-zinc-400">起点/终点节点无需配置。</div>
         </template>
@@ -85,7 +105,7 @@
  * 只换编辑器不换引擎：序列化结果即 FastAPI engine 消费的 definition 契约，
  * 旧 JSON 定义可直接载入。节点位置存进 node 一并持久化，engine 忽略多余字段。
  */
-import { ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { VueFlow, type Connection, addEdge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Plus, Trash2 } from 'lucide-vue-next'
@@ -96,7 +116,7 @@ import '@vue-flow/core/dist/theme-default.css'
 const props = defineProps<{ modelValue?: string }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 
-type NodeKind = 'start' | 'llm' | 'http' | 'search' | 'end'
+type NodeKind = 'start' | 'llm' | 'http' | 'search' | 'condition' | 'switch' | 'loop' | 'parallel' | 'join' | 'retry' | 'wait' | 'approval' | 'webhook' | 'memory' | 'rag' | 'agent' | 'transform' | 'code' | 'end'
 interface NodeData {
   kind: NodeKind
   prompt?: string
@@ -105,6 +125,7 @@ interface NodeData {
   body?: string
   query?: string
   topK?: number
+  [key: string]: unknown
 }
 // Vue Flow 的 Node/Edge 类型极深，会触发 TS2589；画布数组用 any 持有，
 // 类型安全集中在 NodeData（配置面板）这一真正需要约束的部分。
@@ -124,7 +145,27 @@ const methodOptions = [
 ]
 
 function typeLabel(k: NodeKind): string {
-  return { start: '起点', llm: 'LLM', http: 'HTTP', search: '搜索', end: '终点' }[k]
+  return {
+    start: '起点',
+    llm: 'LLM',
+    http: 'HTTP',
+    search: '搜索',
+    condition: '条件',
+    switch: '分支',
+    loop: '循环',
+    parallel: '并行',
+    join: '合并',
+    retry: '重试',
+    wait: '等待',
+    approval: '审批',
+    webhook: 'Webhook',
+    memory: '记忆',
+    rag: 'RAG',
+    agent: 'Agent',
+    transform: '转换',
+    code: 'Code',
+    end: '终点'
+  }[k]
 }
 
 /** 节点展示标签：类型 + 配置摘要 */
@@ -132,6 +173,7 @@ function labelOf(d: NodeData): string {
   if (d.kind === 'llm') return `LLM: ${(d.prompt || '').slice(0, 18) || '(未配置)'}`
   if (d.kind === 'http') return `HTTP ${d.method || 'GET'}: ${(d.url || '').slice(0, 16) || '(未配置)'}`
   if (d.kind === 'search') return `搜索: ${(d.query || '').slice(0, 16) || '(未配置)'}`
+  if (isAdvancedKind(d.kind)) return `${typeLabel(d.kind)}: ${String(d.expression || d.value || d.template || d.url || '').slice(0, 18) || '(配置)'}`
   return typeLabel(d.kind)
 }
 
@@ -140,17 +182,60 @@ function nextId(kind: NodeKind): string {
   return `${kind}_${idSeq++}`
 }
 
-function addNode(kind: 'llm' | 'http' | 'search') {
+function defaultData(kind: NodeKind): NodeData {
+  if (kind === 'llm') return { kind, prompt: '' }
+  if (kind === 'search') return { kind, query: '{{input}}', topK: 3 }
+  if (kind === 'http') return { kind, method: 'GET', url: '', body: '' }
+  if (kind === 'condition') return { kind, expression: "{{input}} == 'yes'" }
+  if (kind === 'switch') return { kind, value: '{{input}}' }
+  if (kind === 'loop') return { kind, items: [], template: '{{item}}' }
+  if (kind === 'parallel') return { kind, branches: [{ id: 'left', template: '{{input}}' }, { id: 'right', template: '{{input}}' }] }
+  if (kind === 'join') return { kind, separator: '\n' }
+  if (kind === 'retry') return { kind, maxRetries: 2, node: { id: 'retry_child', type: 'http', data: { method: 'GET', url: '' } } }
+  if (kind === 'wait') return { kind, seconds: 1 }
+  if (kind === 'approval') return { kind, approverId: 1, message: '请审批此工作流运行。' }
+  if (kind === 'webhook') return { kind, method: 'POST', url: '', payload: '{}' }
+  if (kind === 'memory') return { kind }
+  if (kind === 'rag') return { kind, query: '{{input}}' }
+  if (kind === 'agent') return { kind, input: '{{input}}' }
+  if (kind === 'transform') return { kind, template: '{{input}}', format: 'text' }
+  if (kind === 'code') return { kind, expression: 'input' }
+  return { kind }
+}
+
+function addNode(kind: Exclude<NodeKind, 'start' | 'end'>) {
   const id = nextId(kind)
-  const data: NodeData =
-    kind === 'llm' ? { kind, prompt: '' }
-    : kind === 'search' ? { kind, query: '{{input}}', topK: 3 }
-    : { kind, method: 'GET', url: '', body: '' }
+  const data = defaultData(kind)
   nodes.value = [
     ...nodes.value,
     { id, type: 'default', position: { x: 240, y: 60 + nodes.value.length * 80 }, data, label: labelOf(data) }
   ]
   emitChange()
+}
+
+function isAdvancedKind(kind: NodeKind): boolean {
+  return !['start', 'end', 'llm', 'http', 'search'].includes(kind)
+}
+
+const advancedConfigText = computed(() => {
+  if (!selected.value) return '{}'
+  const { kind: _kind, ...data } = selected.value
+  return JSON.stringify(data, null, 2)
+})
+
+function updateAdvancedConfig(value: string) {
+  if (!selected.value) return
+  try {
+    const parsed = value.trim() ? JSON.parse(value) : {}
+    const kind = selected.value.kind
+    Object.keys(selected.value).forEach((key) => {
+      if (key !== 'kind') delete selected.value?.[key]
+    })
+    Object.assign(selected.value, { kind, ...parsed })
+    syncLabel()
+  } catch {
+    emitChange()
+  }
 }
 
 function onConnect(conn: Connection) {

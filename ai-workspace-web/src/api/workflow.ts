@@ -17,8 +17,57 @@ export interface Workflow {
 }
 
 export interface WorkflowRunResult {
+  runId?: number
+  result?: {
+    status: string
+    outputs: Record<string, unknown>
+  }
+  status?: string
+  outputs?: Record<string, unknown>
+}
+
+export interface WorkflowRunRecord {
+  id: number
+  workflowId: number
+  userId: number
   status: string
-  outputs: Record<string, unknown>
+  input?: string
+  output?: string
+  currentNodeId?: string
+  errorMsg?: string
+  startTime?: string
+  endTime?: string
+  createTime?: string
+}
+
+export interface WorkflowRunStep {
+  id: number
+  runId: number
+  nodeId: string
+  nodeType: string
+  status: string
+  input?: string
+  output?: string
+  retryCount?: number
+  errorMsg?: string
+  createTime?: string
+}
+
+export interface WorkflowApproval {
+  id: number
+  runId: number
+  nodeId: string
+  approverId: number
+  status: string
+  comment?: string
+  createTime?: string
+}
+
+export interface PageResult<T> {
+  total: number
+  pageNum: number
+  pageSize: number
+  records: T[]
 }
 
 export const listWorkflows = () => request.get<unknown, Workflow[]>('/workflow/list')
@@ -28,3 +77,15 @@ export const updateWorkflow = (data: Workflow) => request.put('/workflow/update'
 export const deleteWorkflow = (id: number) => request.delete(`/workflow/delete/${id}`)
 export const runWorkflow = (id: number, input: string, useMemory = false) =>
   request.post<unknown, WorkflowRunResult>(`/workflow/${id}/run`, { input, useMemory })
+export const pageWorkflowRuns = (page = 1, size = 10) =>
+  request.get<unknown, PageResult<WorkflowRunRecord>>('/workflow/run/page', { params: { page, size } })
+export const getWorkflowRun = (id: number) => request.get<unknown, WorkflowRunRecord>(`/workflow/run/${id}`)
+export const listWorkflowRunSteps = (id: number) => request.get<unknown, WorkflowRunStep[]>(`/workflow/run/${id}/steps`)
+export const cancelWorkflowRun = (id: number) => request.post(`/workflow/run/${id}/cancel`)
+export const retryWorkflowRun = (id: number) => request.post<unknown, WorkflowRunResult>(`/workflow/run/${id}/retry`)
+export const listWorkflowApprovals = (status?: string) =>
+  request.get<unknown, WorkflowApproval[]>('/workflow/approval/list', { params: status ? { status } : undefined })
+export const approveWorkflowApproval = (id: number, comment = '') =>
+  request.post(`/workflow/approval/${id}/approve`, { comment })
+export const rejectWorkflowApproval = (id: number, comment = '') =>
+  request.post(`/workflow/approval/${id}/reject`, { comment })

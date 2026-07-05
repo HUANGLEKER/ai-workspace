@@ -75,7 +75,7 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 
 ### 数据库
 
-`docker-compose.infra.yml` 把 `ai-workspace/sql/init.sql` 挂为 MySQL 初始化脚本（仅数据卷首次执行），含全部 28 张表 DDL 与种子数据。**维护约定：任何表结构变更必须同步更新 init.sql**（`docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出）。
+`docker-compose.infra.yml` 把 `ai-workspace/sql/init.sql` 挂为 MySQL 初始化脚本（仅数据卷首次执行），该文件是当前 schema 快照与种子数据。后端 schema 变更以 `ai-workspace-backend/migrations/` 为主线，通过 `make migrate-up` / `make migrate-version` 等命令显式执行；HTTP 服务启动不自动迁移。**维护约定：任何表结构变更必须同步更新 GORM model、repository、migration、init.sql 与必要测试数据**（`docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 可重导出快照）。
 
 ## 测试
 
@@ -114,7 +114,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
 - **Monitor**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch。
 - **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`。Sprint 12 新增 Marketplace 与 Team：`GET /template/list`、`POST /template/import`、`GET /team/page`、`GET /team/:id`、`POST /team/add`、`PUT /team/:id`、`DELETE /team/:id`、`POST /team/:id/run`、`GET /run/:id/steps`。
-- **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。`definition` 为画布图 JSON（节点 start/llm/http/search/end），Vue Flow 画布编辑、FastAPI `engine.py` 拓扑执行
+- **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。Sprint 13 Workflow 2.0 Runtime：`definition` 为 Vue Flow 画布 JSON，FastAPI `engine.py` 支持 start/llm/http/search/end 与 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 `workflow_run`、`workflow_run_step`、`workflow_approval`，并提供 `/run/page`、`/run/:id/steps`、cancel/retry、approval approve/reject
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
 - **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
 - **Tool**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON

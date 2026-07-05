@@ -1,8 +1,11 @@
 package repository
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 
+	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 )
 
@@ -48,6 +51,16 @@ type WorkflowRepository interface {
 	Create(w *model.Workflow) error
 	Save(w *model.Workflow) error
 	DeleteByID(id int64) error
+	CreateRun(run *model.WorkflowRun) error
+	SaveRun(run *model.WorkflowRun) error
+	PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error)
+	FindRunOwned(runID, userID int64) (*model.WorkflowRun, error)
+	CreateRunStep(step *model.WorkflowRunStep) error
+	ListRunSteps(runID int64) ([]model.WorkflowRunStep, error)
+	CreateApproval(approval *model.WorkflowApproval) error
+	ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error)
+	FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error)
+	SaveApproval(approval *model.WorkflowApproval) error
 }
 
 type agentRepo struct{ repo OwnedRepository[model.Agent] }
@@ -58,6 +71,7 @@ type mcpRepo struct {
 }
 type workflowRepo struct {
 	repo OwnedRepository[model.Workflow]
+	db   *gorm.DB
 }
 
 func NewAgentRepository(db *gorm.DB) AgentRepository {
@@ -77,7 +91,7 @@ func NewMCPRepository(db *gorm.DB) MCPRepository {
 }
 
 func NewWorkflowRepository(db *gorm.DB) WorkflowRepository {
-	return &workflowRepo{repo: NewOwnedRepository[model.Workflow](db)}
+	return &workflowRepo{repo: NewOwnedRepository[model.Workflow](db), db: db}
 }
 
 func (r *agentRepo) ListByUser(userID int64) ([]model.Agent, error) {
@@ -151,3 +165,79 @@ func (r *workflowRepo) FindOwned(id, userID int64) (*model.Workflow, error) {
 func (r *workflowRepo) Create(w *model.Workflow) error { return r.repo.Create(w) }
 func (r *workflowRepo) Save(w *model.Workflow) error   { return r.repo.Save(w) }
 func (r *workflowRepo) DeleteByID(id int64) error      { return r.repo.DeleteByID(id) }
+func (r *workflowRepo) CreateRun(run *model.WorkflowRun) error {
+	return r.db.Create(run).Error
+}
+func (r *workflowRepo) SaveRun(run *model.WorkflowRun) error { return r.db.Save(run).Error }
+
+func (r *workflowRepo) PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error) {
+	page.Normalize()
+	q := r.db.Model(&model.WorkflowRun{}).Where("user_id = ?", userID)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, err
+	}
+	var list []model.WorkflowRun
+	err := q.Order("create_time DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return &common.PageResult[model.WorkflowRun]{Total: total, PageNum: page.PageNum, PageSize: page.PageSize, List: list}, nil
+}
+
+func (r *workflowRepo) FindRunOwned(runID, userID int64) (*model.WorkflowRun, error) {
+	var run model.WorkflowRun
+	err := r.db.First(&run, runID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("workflow run")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if run.UserID != userID {
+		return nil, common.ErrForbidden()
+	}
+	return &run, nil
+}
+
+func (r *workflowRepo) CreateRunStep(step *model.WorkflowRunStep) error {
+	return r.db.Create(step).Error
+}
+
+func (r *workflowRepo) ListRunSteps(runID int64) ([]model.WorkflowRunStep, error) {
+	var list []model.WorkflowRunStep
+	err := r.db.Where("run_id = ?", runID).Order("id ASC").Find(&list).Error
+	return list, err
+}
+
+func (r *workflowRepo) CreateApproval(approval *model.WorkflowApproval) error {
+	return r.db.Create(approval).Error
+}
+
+func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error) {
+	q := r.db.Model(&model.WorkflowApproval{}).
+		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
+		Where("workflow_run.user_id = ?", userID)
+	if status != "" {
+		q = q.Where("workflow_approval.status = ?", status)
+	}
+	var list []model.WorkflowApproval
+	err := q.Order("workflow_approval.create_time DESC").Find(&list).Error
+	return list, err
+}
+
+func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error) {
+	var approval model.WorkflowApproval
+	err := r.db.Model(&model.WorkflowApproval{}).
+		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
+		Where("workflow_approval.id = ? AND workflow_run.user_id = ?", approvalID, userID).
+		First(&approval).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("workflow approval")
+	}
+	return &approval, err
+}
+
+func (r *workflowRepo) SaveApproval(approval *model.WorkflowApproval) error {
+	return r.db.Save(approval).Error
+}

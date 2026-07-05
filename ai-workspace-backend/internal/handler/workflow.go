@@ -97,3 +97,113 @@ func RunWorkflow(c *gin.Context) {
 	}
 	common.OK(c, result)
 }
+
+// PageWorkflowRuns GET /api/workflow/run/page
+func PageWorkflowRuns(c *gin.Context) {
+	result, err := service.WorkflowSvc.PageRuns(middleware.CurrentUserID(c), common.ParsePage(c))
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, result)
+}
+
+// GetWorkflowRun GET /api/workflow/run/:id
+func GetWorkflowRun(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	run, err := service.WorkflowSvc.GetRun(id, middleware.CurrentUserID(c))
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OK(c, run)
+}
+
+// ListWorkflowRunSteps GET /api/workflow/run/:id/steps
+func ListWorkflowRunSteps(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	steps, err := service.WorkflowSvc.ListRunSteps(id, middleware.CurrentUserID(c))
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OK(c, steps)
+}
+
+// CancelWorkflowRun POST /api/workflow/run/:id/cancel
+func CancelWorkflowRun(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	if err = service.WorkflowSvc.CancelRun(id, middleware.CurrentUserID(c)); err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OKMsg(c, "取消成功")
+}
+
+// RetryWorkflowRun POST /api/workflow/run/:id/retry
+func RetryWorkflowRun(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	userID := middleware.CurrentUserID(c)
+	result, err := service.WorkflowSvc.RetryRun(c.Request.Context(), id, userID, nil)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OK(c, result)
+}
+
+// ListWorkflowApprovals GET /api/workflow/approval/list
+func ListWorkflowApprovals(c *gin.Context) {
+	list, err := service.WorkflowSvc.ListApprovals(middleware.CurrentUserID(c), c.Query("status"))
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, list)
+}
+
+// ApproveWorkflowApproval POST /api/workflow/approval/:id/approve
+func ApproveWorkflowApproval(c *gin.Context) {
+	updateWorkflowApproval(c, true)
+}
+
+// RejectWorkflowApproval POST /api/workflow/approval/:id/reject
+func RejectWorkflowApproval(c *gin.Context) {
+	updateWorkflowApproval(c, false)
+}
+
+func updateWorkflowApproval(c *gin.Context, approve bool) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	var req struct {
+		Comment string `json:"comment"`
+	}
+	if err = c.ShouldBindJSON(&req); err != nil {
+		common.BadRequest(c, err.Error())
+		return
+	}
+	if approve {
+		err = service.WorkflowSvc.Approve(id, middleware.CurrentUserID(c), req.Comment)
+	} else {
+		err = service.WorkflowSvc.Reject(id, middleware.CurrentUserID(c), req.Comment)
+	}
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OKMsg(c, "处理成功")
+}

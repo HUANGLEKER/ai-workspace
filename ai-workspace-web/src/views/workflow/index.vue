@@ -34,6 +34,51 @@
       <AppLoading v-if="loading" overlay />
     </div>
 
+    <div class="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="mb-3 flex items-center justify-between gap-3">
+          <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">运行记录</h3>
+          <AppButton size="sm" variant="secondary" @click="loadRuns">刷新</AppButton>
+        </div>
+        <div class="divide-y divide-zinc-200/80 dark:divide-zinc-800">
+          <div v-for="run in runs" :key="run.id" class="flex items-center gap-3 py-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-medium text-zinc-800 dark:text-zinc-100">#{{ run.id }}</span>
+                <AppTag :variant="statusVariant(run.status)">{{ run.status }}</AppTag>
+              </div>
+              <div class="mt-1 truncate text-xs text-zinc-400">workflow #{{ run.workflowId }} · {{ run.createTime || '-' }}</div>
+            </div>
+            <AppButton size="sm" variant="ghost" @click="openSteps(run.id)">步骤</AppButton>
+            <AppButton size="sm" variant="ghost" @click="retryRun(run.id)">重试</AppButton>
+            <AppButton v-if="canCancel(run.status)" size="sm" variant="danger-ghost" @click="cancelRun(run.id)">取消</AppButton>
+          </div>
+          <AppEmpty v-if="runs.length === 0" class="py-8" description="暂无运行记录" />
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="mb-3 flex items-center justify-between gap-3">
+          <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">待审批</h3>
+          <AppButton size="sm" variant="secondary" @click="loadApprovals">刷新</AppButton>
+        </div>
+        <div class="divide-y divide-zinc-200/80 dark:divide-zinc-800">
+          <div v-for="approval in approvals" :key="approval.id" class="flex items-center gap-3 py-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-medium text-zinc-800 dark:text-zinc-100">Run #{{ approval.runId }}</span>
+                <AppTag variant="warning">{{ approval.status }}</AppTag>
+              </div>
+              <div class="mt-1 truncate text-xs text-zinc-400">节点：{{ approval.nodeId }} · 审批人：{{ approval.approverId }}</div>
+            </div>
+            <AppButton size="sm" variant="ghost" @click="handleApproval(approval.id, true)">通过</AppButton>
+            <AppButton size="sm" variant="danger-ghost" @click="handleApproval(approval.id, false)">拒绝</AppButton>
+          </div>
+          <AppEmpty v-if="approvals.length === 0" class="py-8" description="暂无待审批" />
+        </div>
+      </section>
+    </div>
+
     <!-- 新增/编辑 -->
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑工作流' : '新建工作流'" width="560px" @close="resetForm">
       <AppFormItem label="名称" required>
@@ -91,6 +136,23 @@
         <AppButton @click="runVisible = false">关闭</AppButton>
       </template>
     </AppDialog>
+
+    <AppDialog v-model="stepsVisible" title="运行步骤" width="720px">
+      <div class="space-y-3">
+        <div v-for="step in runSteps" :key="step.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <div class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ step.nodeId }} · {{ step.nodeType }}</div>
+            <AppTag :variant="statusVariant(step.status)">{{ step.status }}</AppTag>
+          </div>
+          <div class="mb-2 text-xs text-zinc-400">重试次数：{{ step.retryCount || 0 }}</div>
+          <pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-950 dark:text-zinc-200">{{ step.output || step.errorMsg || '-' }}</pre>
+        </div>
+        <AppEmpty v-if="runSteps.length === 0" class="py-8" description="暂无步骤" />
+      </div>
+      <template #footer>
+        <AppButton @click="stepsVisible = false">关闭</AppButton>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
@@ -102,7 +164,22 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { Plus, Workflow, Play, Pencil, Trash2 } from 'lucide-vue-next'
 import {
-  listWorkflows, addWorkflow, updateWorkflow, deleteWorkflow, runWorkflow, type Workflow as WorkflowType
+  approveWorkflowApproval,
+  cancelWorkflowRun,
+  listWorkflowApprovals,
+  listWorkflowRunSteps,
+  listWorkflows,
+  pageWorkflowRuns,
+  rejectWorkflowApproval,
+  retryWorkflowRun,
+  addWorkflow,
+  updateWorkflow,
+  deleteWorkflow,
+  runWorkflow,
+  type WorkflowApproval,
+  type WorkflowRunRecord,
+  type WorkflowRunStep,
+  type Workflow as WorkflowType
 } from '@/api/workflow'
 import { listModels } from '@/api/chat'
 import {
@@ -144,8 +221,12 @@ const runOutput = ref('')
 const runStatus = ref('')
 const running = ref(false)
 const runUseMemory = ref(false)
+const runs = ref<WorkflowRunRecord[]>([])
+const approvals = ref<WorkflowApproval[]>([])
+const stepsVisible = ref(false)
+const runSteps = ref<WorkflowRunStep[]>([])
 
-onMounted(() => { load(); loadModels() })
+onMounted(() => { load(); loadModels(); loadRuns(); loadApprovals() })
 
 async function load() {
   loading.value = true
@@ -153,6 +234,15 @@ async function load() {
 }
 async function loadModels() {
   try { models.value = await listModels() } catch { models.value = [] }
+}
+async function loadRuns() {
+  try {
+    const page = await pageWorkflowRuns(1, 10)
+    runs.value = page.records || []
+  } catch { runs.value = [] }
+}
+async function loadApprovals() {
+  try { approvals.value = await listWorkflowApprovals('PENDING') } catch { approvals.value = [] }
 }
 
 function openDialog(row?: WorkflowType) {
@@ -200,8 +290,55 @@ async function doRun() {
   runStatus.value = ''
   try {
     const res = await runWorkflow(runTarget.value.id, runPrompt.value, runUseMemory.value)
-    runStatus.value = res.status
-    runOutput.value = JSON.stringify(res.outputs, null, 2)
+    const payload = res.result || res
+    runStatus.value = payload.status || ''
+    runOutput.value = JSON.stringify(payload.outputs || payload, null, 2)
+    await loadRuns()
+    await loadApprovals()
   } catch { } finally { running.value = false }
+}
+
+function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'info' {
+  if (['SUCCESS', 'completed'].includes(status)) return 'success'
+  if (['FAILED', 'CANCELED', 'failed'].includes(status)) return 'danger'
+  if (['APPROVAL_REQUIRED', 'WAITING', 'PENDING'].includes(status)) return 'warning'
+  return 'info'
+}
+
+function canCancel(status: string) {
+  return !['SUCCESS', 'FAILED', 'CANCELED'].includes(status)
+}
+
+async function openSteps(runId: number) {
+  try {
+    runSteps.value = await listWorkflowRunSteps(runId)
+    stepsVisible.value = true
+  } catch { }
+}
+
+async function retryRun(runId: number) {
+  try {
+    await retryWorkflowRun(runId)
+    toast.success('已重新运行')
+    await loadRuns()
+  } catch { }
+}
+
+async function cancelRun(runId: number) {
+  try {
+    await cancelWorkflowRun(runId)
+    toast.success('已取消')
+    await loadRuns()
+  } catch { }
+}
+
+async function handleApproval(id: number, approve: boolean) {
+  try {
+    if (approve) await approveWorkflowApproval(id)
+    else await rejectWorkflowApproval(id)
+    toast.success('审批已处理')
+    await loadApprovals()
+    await loadRuns()
+  } catch { }
 }
 </script>

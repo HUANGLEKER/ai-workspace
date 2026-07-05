@@ -20,6 +20,8 @@ make swag                    # 重新生成 Swagger 文档（需 swag CLI）
 go vet ./...                 # 静态检查
 gofmt -l -w .                # 格式化
 go test ./...                # 单元测试（service 层已有覆盖）
+make migrate-up              # 执行 ai-workspace-backend/migrations 中未应用的 SQL migration
+make migrate-version         # 查看当前 schema migration 版本
 ```
 
 配置：`config.yaml`（端口、DSN、Redis、JWT、FastAPI、MinIO、MeiliSearch、日志、CORS、ratelimit、tracing、security、upload）。容器内用 `config.docker.yaml`。默认凭证：MySQL `root/123456`，管理员 `admin/123456`（首登强制改密）。
@@ -63,6 +65,8 @@ Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/a
 
 Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/template/import`、`GET /api/agent/team/page`、`GET /api/agent/team/:id`、`POST /api/agent/team/add`、`PUT /api/agent/team/:id`、`DELETE /api/agent/team/:id`、`POST /api/agent/team/:id/run`、`GET /api/agent/run/:id/steps`。Team 按 `create_by` 私有隔离，run 按 `user_id` 隔离；Go 侧调用 FastAPI `/agent/team/run` 后持久化 `agent_run_step`。
 
+Workflow 2.0 Runtime：`POST /api/workflow/:id/run` 会创建 `workflow_run`，调用 FastAPI `/workflow/run` 后持久化 `workflow_run_step`；新增 `GET /api/workflow/run/page`、`GET /api/workflow/run/:id`、`GET /api/workflow/run/:id/steps`、`POST /api/workflow/run/:id/cancel`、`POST /api/workflow/run/:id/retry`、`GET /api/workflow/approval/list`、`POST /api/workflow/approval/:id/approve`、`POST /api/workflow/approval/:id/reject`。Run 按 `user_id` 私有隔离，Workflow 定义仍按 `create_by` 归属。
+
 ## 嵌入管道（Go 侧职责）
 
 文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。
@@ -73,4 +77,4 @@ Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/tem
 
 ## 数据库维护约定
 
-任何表结构变更**必须同步更新** `ai-workspace/sql/init.sql`（28 张表 DDL + 种子）。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。
+Schema 变更以 `migrations/` 为主线，使用独立 CLI `cmd/migrate`（Makefile：`migrate-up` / `migrate-down` / `migrate-steps` / `migrate-force` / `migrate-version`）显式执行；HTTP 服务启动时不自动迁移数据库。`ai-workspace/sql/init.sql` 仍作为 Docker MySQL 首次初始化快照保留，任何表结构变更必须同步更新：GORM model、repository、migration、init.sql 与必要测试数据。可用 `docker exec ai-workspace-mysql mysqldump -uroot -p123456 --no-data ai_workspace` 重导出快照。所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除、`utf8mb4`。时间戳由 GORM `AutoCreateTime`/`AutoUpdateTime` 填充（`sys_job_log` 例外，仅 `create_time`、物理删除）。
