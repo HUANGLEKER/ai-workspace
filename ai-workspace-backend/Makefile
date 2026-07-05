@@ -7,7 +7,7 @@ MIGRATIONS ?= migrations
 STEPS ?= 1
 VERSION ?= 1
 
-.PHONY: tidy run build swag migrate-up migrate-down migrate-steps migrate-force migrate-version
+.PHONY: tidy run build swag mu md migrate-up migrate-down migrate-steps migrate-force migrate-version
 
 tidy:
 	go mod tidy
@@ -20,6 +20,10 @@ build:
 
 swag:
 	swag init -g cmd/server/main.go -o docs
+
+mu: migrate-up
+
+md: migrate-down
 
 migrate-up:
 	go run $(MIGRATE) -config $(CONFIG) -path $(MIGRATIONS) -action up

@@ -19,13 +19,14 @@
 | **Memory Center** | 抽取长期偏好、项目事实、约束和决策，语义召回后注入 Chat/RAG/Agent/Workflow 上下文 |
 | **Agent Team + Marketplace** | 系统角色模板可导入为个人 Agent，Agent Team 可编排多角色运行并持久化 step trace |
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow（LangGraph 画布）、Cron Job 实现任务自动化 |
+| **调用观测与成本治理** | 记录 LLM 调用日志，按用户查询 token、延迟、状态与基于模型价格的成本估算 |
 | **可扩展工具生态** | 内置工具中心 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
 | **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB/MeiliSearch）本地持久化，密钥加密落库，多用户资源严格隔离 |
 | **多模型路由** | 任意 OpenAI 兼容提供商可即插即用；按会话/请求动态选择模型 |
 
 ### 核心模块
 
-`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控`
+`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控` · `调用观测`
 
 ---
 
@@ -135,7 +136,7 @@ sequenceDiagram
 | **向量库** | ChromaDB（HTTP 客户端模式）|
 | **关键词索引** | MeiliSearch（Hybrid Search 关键词召回，RRF 融合）|
 | **对象存储** | MinIO（S3 兼容）|
-| **可观测** | OpenTelemetry（Go `otelgin` + FastAPI 自动埋点，OTLP/HTTP 导出）· W3C traceparent 跨服务串联 · X-Request-ID 文本关联 |
+| **可观测** | OpenTelemetry（Go `otelgin` + FastAPI 自动埋点，OTLP/HTTP 导出）· W3C traceparent 跨服务串联 · X-Request-ID 文本关联 · LLM Call Log / Cost 基础统计 |
 | **DevOps** | Docker Compose（基础设施 + 应用双栈）· nginx（前端反代 + SSE 透传）· GitHub Actions CI |
 
 ---
@@ -356,6 +357,7 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
+| **Observability** | `/api/observability/calls/page` · `/api/observability/cost/summary` · `/api/observability/prices` | 当前用户 LLM 调用日志、token/latency/status、模型价格与成本估算 |
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除，避免继续新增 `/delete/:id`、`/update` 这类与 HTTP Method 重复表意的路径。
 
@@ -406,7 +408,7 @@ erDiagram
 | **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` · `workflow_run` · `workflow_run_step` · `workflow_approval` | Agent/Workflow 归属 `create_by`；Agent Team run 与 Workflow Run 归属 `user_id`；Team/Workflow Run 持久化 step trace |
 | **自动化** | `sys_job` · `sys_job_log` | cron 任务（`status` 0=运行/1=暂停）；日志**物理删除**、仅 `create_time`、无 `deleted` 列 |
 | **能力扩展** | `prompt` · `tool` · `mcp_server` | 提示词/工具/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答（插入输入框 / 设为会话系统提示词，支持 `{{变量}}` 填空）；`mcp_server.transport` sse/stdio |
-| **统计** | `usage_daily` | 按用户按日用量聚合 |
+| **统计与观测** | `usage_daily` · `llm_call_log` · `model_price` | `usage_daily` 按用户按日用量聚合；`llm_call_log` 记录每次 LLM 调用；`model_price` 维护按 1k token 计价的模型价格 |
 
 ### 资源归属（强约束）
 
@@ -461,7 +463,7 @@ flowchart TB
 | **限流** | 按需调整 `ratelimit.llm_per_minute(_admin)` |
 | **强制改密** | 默认 admin 首登强制改密（`must_change_pwd`），勿保留默认口令 |
 | **持久化** | MySQL/Redis(AOF)/MinIO/ChromaDB/MeiliSearch 均挂命名卷；定期备份 |
-| **可观测** | `GET /health`（后端/AI）做容器健康检查；`/api/monitor/*` 看服务器与 Redis/FastAPI/MinIO/MeiliSearch 依赖健康；配置 `tracing.endpoint`/`TRACING_ENDPOINT` 接入 OTLP 后端（Jaeger/Tempo/Collector）串联全链路 |
+| **可观测** | `GET /health`（后端/AI）做容器健康检查；`/api/monitor/*` 看服务器与 Redis/FastAPI/MinIO/MeiliSearch 依赖健康；`/api/observability/*` 看当前用户 LLM 调用、token、延迟与成本估算；配置 `tracing.endpoint`/`TRACING_ENDPOINT` 接入 OTLP 后端（Jaeger/Tempo/Collector）串联全链路 |
 | **SSE** | nginx `proxy_buffering off` 保证流式不被缓冲 |
 
 ---

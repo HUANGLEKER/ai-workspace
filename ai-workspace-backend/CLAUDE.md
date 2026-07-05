@@ -28,10 +28,10 @@ make migrate-version         # 查看当前 schema migration 版本
 
 ## 目录结构（`internal/`）
 
-- `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/memory/file/agent/agent_team/workflow/job/prompt/tool/mcp/user/monitor/dashboard）；`sse.go` 为 SSE 透传
+- `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/memory/file/agent/agent_team/workflow/job/prompt/tool/mcp/user/monitor/dashboard/observability）；`sse.go` 为 SSE 透传
 - `service/` —— 业务编排层：处理鉴权后的业务规则、FastAPI/MinIO/调度器调用，持有 repository 接口，不直接写 GORM 查询
 - `model/` —— GORM 模型（软删除走 `gorm.io/plugin/soft_delete` **milli 模式**）
-- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow 的查询、分页、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
+- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow/Observability 的查询、分页、聚合、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
 - `router/` —— `router.go` 分层 public → auth → admin；`register.go` 注册各模块
 - `middleware/` —— JWT、CORS、RequestLogger、Recovery、AdminRequired、RateLimit、RequestID
 - `config/` —— Viper 配置加载，全局 `config.Global`
@@ -64,6 +64,8 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/add`、`PUT /api/memory/:id`、`DELETE /api/memory/:id`、`POST /api/memory/extract`、`POST /api/memory/search`、`POST /api/memory/:id/disable`。Go 侧保存 `memory_item` 与 `memory_embedding_task`，并调用 FastAPI `/memory/*` 构建/删除/召回向量；Chat/RAG/Agent/Workflow 请求体支持 `useMemory`，召回失败 fail-open。
 
 Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/template/import`、`GET /api/agent/team/page`、`GET /api/agent/team/:id`、`POST /api/agent/team/add`、`PUT /api/agent/team/:id`、`DELETE /api/agent/team/:id`、`POST /api/agent/team/:id/run`、`GET /api/agent/run/:id/steps`。Team 按 `create_by` 私有隔离，run 按 `user_id` 隔离；Go 侧调用 FastAPI `/agent/team/run` 后持久化 `agent_run_step`。
+
+Observability / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET /api/observability/prices`。Go 侧管理 `llm_call_log` 与 `model_price`，按当前 `user_id` 查询调用日志与聚合 token/latency/cost；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL，真实 LLM 调用点后续通过 Go service 记录。
 
 ## 嵌入管道（Go 侧职责）
 

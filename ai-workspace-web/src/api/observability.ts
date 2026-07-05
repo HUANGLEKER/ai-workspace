@@ -1,0 +1,82 @@
+import request from './request'
+
+export interface LLMCallLog {
+  id: number
+  userId: number
+  requestId?: string
+  traceId?: string
+  module: string
+  modelName: string
+  provider?: string
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  latencyMs: number
+  cost: number
+  currency: string
+  status: 'SUCCESS' | 'FAILED' | string
+  errorMsg?: string
+  createTime: string
+}
+
+export interface ModelPrice {
+  id: number
+  provider: string
+  modelName: string
+  inputPricePer1k: number
+  outputPricePer1k: number
+  currency: string
+}
+
+export interface PageResult<T> {
+  total: number
+  pageNum: number
+  pageSize: number
+  records: T[]
+}
+
+export interface LLMCallLogQuery {
+  page?: number
+  size?: number
+  module?: string
+  modelName?: string
+  status?: string
+  from?: string
+  to?: string
+}
+
+export interface CostSummaryQuery {
+  from?: string
+  to?: string
+}
+
+export interface CostSummaryBucket {
+  date?: string
+  modelName?: string
+  module?: string
+  totalCalls: number
+  errorCalls: number
+  totalTokens: number
+  totalCost: number
+  avgLatency: number
+}
+
+export interface CostSummary {
+  totalCalls: number
+  errorCalls: number
+  totalTokens: number
+  totalCost: number
+  avgLatency: number
+  byDate: CostSummaryBucket[]
+  byModel: CostSummaryBucket[]
+  byModule: CostSummaryBucket[]
+}
+
+export const pageLLMCallLogs = (params: LLMCallLogQuery) =>
+  request.get<unknown, PageResult<LLMCallLog>>('/observability/calls/page', { params })
+
+export const getCostSummary = (params: CostSummaryQuery) =>
+  request.get<unknown, CostSummary>('/observability/cost/summary', { params })
+
+export const listModelPrices = () =>
+  request.get<unknown, ModelPrice[]>('/observability/prices')

@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   Activity,
+  BarChart3,
   BookOpen,
   Bot,
   Boxes,
@@ -60,6 +61,12 @@ export const navGroups: NavGroup[] = [
       { path: '/file', title: '文件中心', icon: Folder },
       { path: '/tool', title: '工具中心', icon: Wrench },
       { path: '/mcp', title: 'MCP 服务', icon: Plug }
+    ]
+  },
+  {
+    label: '治理',
+    items: [
+      { path: '/observability', title: '调用观测', icon: BarChart3 }
     ]
   },
   {

@@ -178,6 +178,13 @@ func registerMonitorRoutes(rg *gin.RouterGroup) {
 	g.GET("/health", handler.MonitorHealth)
 }
 
+func registerObservabilityRoutes(rg *gin.RouterGroup) {
+	g := rg.Group("/observability")
+	g.GET("/calls/page", handler.PageLLMCallLogs)
+	g.GET("/cost/summary", handler.CostSummary)
+	g.GET("/prices", handler.ListModelPrices)
+}
+
 func registerJobRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/job")
 	g.GET("/page", handler.ListJobs)

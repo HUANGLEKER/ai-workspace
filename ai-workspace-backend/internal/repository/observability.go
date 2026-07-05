@@ -1,0 +1,170 @@
+package repository
+
+import (
+	"context"
+
+	"github.com/aiworkspace/backend/internal/common"
+	"github.com/aiworkspace/backend/internal/model"
+	"gorm.io/gorm"
+)
+
+type ObservabilityCallQuery struct {
+	PageNum   int
+	PageSize  int
+	Module    string
+	ModelName string
+	Status    string
+	From      string
+	To        string
+}
+
+type ObservabilitySummaryQuery struct {
+	From string
+	To   string
+}
+
+type CostSummaryBucket struct {
+	Date        string
+	ModelName   string
+	Module      string
+	TotalCalls  int64
+	ErrorCalls  int64
+	TotalTokens int64
+	TotalCost   float64
+	AvgLatency  float64
+}
+
+type ObservabilityRepository interface {
+	FindModelPrice(ctx context.Context, provider, modelName string) (model.ModelPrice, bool, error)
+	UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error
+	CreateCallLog(ctx context.Context, log *model.LLMCallLog) error
+	PageCalls(userID int64, q ObservabilityCallQuery) (common.PageResult[model.LLMCallLog], error)
+	SummaryTotal(userID int64, q ObservabilitySummaryQuery) (CostSummaryBucket, error)
+	SummaryBuckets(userID int64, q ObservabilitySummaryQuery, groupExpr, kind string) ([]CostSummaryBucket, error)
+	ListModelPrices(ctx context.Context) ([]model.ModelPrice, error)
+}
+
+type gormObservabilityRepo struct {
+	db *gorm.DB
+}
+
+func NewObservabilityRepository(db *gorm.DB) ObservabilityRepository {
+	return &gormObservabilityRepo{db: db}
+}
+
+func (r *gormObservabilityRepo) FindModelPrice(ctx context.Context, provider, modelName string) (model.ModelPrice, bool, error) {
+	var price model.ModelPrice
+	db := r.db.WithContext(ctx).Where("model_name = ?", modelName)
+	if provider != "" {
+		db = db.Where("provider = ?", provider)
+	}
+	if err := db.First(&price).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return model.ModelPrice{}, false, nil
+		}
+		return model.ModelPrice{}, false, err
+	}
+	return price, true, nil
+}
+
+func (r *gormObservabilityRepo) UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error {
+	var existing model.ModelPrice
+	err := r.db.WithContext(ctx).
+		Where("provider = ? AND model_name = ?", price.Provider, price.ModelName).
+		First(&existing).Error
+	if err == nil {
+		price.ID = existing.ID
+		return r.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
+			"input_price_per_1k":  price.InputPricePer1K,
+			"output_price_per_1k": price.OutputPricePer1K,
+			"currency":            price.Currency,
+		}).Error
+	}
+	if err != gorm.ErrRecordNotFound {
+		return err
+	}
+	return r.db.WithContext(ctx).Create(price).Error
+}
+
+func (r *gormObservabilityRepo) CreateCallLog(ctx context.Context, log *model.LLMCallLog) error {
+	return r.db.WithContext(ctx).Create(log).Error
+}
+
+func (r *gormObservabilityRepo) PageCalls(userID int64, q ObservabilityCallQuery) (common.PageResult[model.LLMCallLog], error) {
+	pg := common.PageQuery{PageNum: q.PageNum, PageSize: q.PageSize}
+	pg.Normalize()
+	db := r.applyCallFilters(r.db.Model(&model.LLMCallLog{}).Where("user_id = ?", userID), q)
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return common.PageResult[model.LLMCallLog]{}, err
+	}
+	var rows []model.LLMCallLog
+	if err := db.Order("create_time DESC, id DESC").Offset(pg.Offset()).Limit(pg.PageSize).Find(&rows).Error; err != nil {
+		return common.PageResult[model.LLMCallLog]{}, err
+	}
+	return common.PageResult[model.LLMCallLog]{
+		Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: rows,
+	}, nil
+}
+
+func (r *gormObservabilityRepo) SummaryTotal(userID int64, q ObservabilitySummaryQuery) (CostSummaryBucket, error) {
+	base := r.applySummaryDateFilters(r.db.Model(&model.LLMCallLog{}).Where("user_id = ?", userID), q)
+	var total CostSummaryBucket
+	err := base.Select(`
+		COUNT(*) AS total_calls,
+		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
+		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(cost), 0) AS total_cost,
+		COALESCE(AVG(latency_ms), 0) AS avg_latency`,
+	).Scan(&total).Error
+	return total, err
+}
+
+func (r *gormObservabilityRepo) SummaryBuckets(userID int64, q ObservabilitySummaryQuery, groupExpr, kind string) ([]CostSummaryBucket, error) {
+	base := r.applySummaryDateFilters(r.db.Model(&model.LLMCallLog{}).Where("user_id = ?", userID), q)
+	var rows []CostSummaryBucket
+	groupColumn := "date"
+	if kind == "model" {
+		groupColumn = "model_name"
+	}
+	if kind == "module" {
+		groupColumn = "module"
+	}
+	selects := groupExpr + ` AS ` + groupColumn + `,
+		COUNT(*) AS total_calls,
+		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
+		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(cost), 0) AS total_cost,
+		COALESCE(AVG(latency_ms), 0) AS avg_latency`
+	err := base.Select(selects).Group(groupExpr).Order(groupExpr).Scan(&rows).Error
+	return rows, err
+}
+
+func (r *gormObservabilityRepo) ListModelPrices(ctx context.Context) ([]model.ModelPrice, error) {
+	var prices []model.ModelPrice
+	err := r.db.WithContext(ctx).Order("provider, model_name").Find(&prices).Error
+	return prices, err
+}
+
+func (r *gormObservabilityRepo) applyCallFilters(db *gorm.DB, q ObservabilityCallQuery) *gorm.DB {
+	if q.Module != "" {
+		db = db.Where("module = ?", q.Module)
+	}
+	if q.ModelName != "" {
+		db = db.Where("model_name = ?", q.ModelName)
+	}
+	if q.Status != "" {
+		db = db.Where("status = ?", q.Status)
+	}
+	return r.applySummaryDateFilters(db, ObservabilitySummaryQuery{From: q.From, To: q.To})
+}
+
+func (r *gormObservabilityRepo) applySummaryDateFilters(db *gorm.DB, q ObservabilitySummaryQuery) *gorm.DB {
+	if q.From != "" {
+		db = db.Where("date(create_time) >= ?", q.From)
+	}
+	if q.To != "" {
+		db = db.Where("date(create_time) <= ?", q.To)
+	}
+	return db
+}

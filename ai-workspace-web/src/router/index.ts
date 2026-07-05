@@ -95,6 +95,12 @@ const router = createRouter({
           meta: { title: 'MCP 服务' }
         },
         {
+          path: 'observability',
+          name: 'Observability',
+          component: () => import('@/views/observability/index.vue'),
+          meta: { title: '调用观测' }
+        },
+        {
           path: 'monitor',
           name: 'Monitor',
           component: () => import('@/views/monitor/index.vue'),
