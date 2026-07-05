@@ -31,3 +31,5 @@ Thumbs.db
 # Logs
 *.log
 logs/
+#Codex项目配置
+.codex/config.toml
