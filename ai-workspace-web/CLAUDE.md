@@ -53,6 +53,7 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 - Observability 页面位于 `views/observability/index.vue`，API 封装在 `api/observability.ts`，导航入口为“治理 / 调用观测”。展示当前用户 LLM 调用次数、token、延迟、错误率、模型排名、成本估算、模型价格维护、调用日志与审计日志表格。
 - Evaluation Center 页面位于 `views/evaluation/*`，API 封装在 `api/eval.ts`，导航入口为“评测”。包含评测数据集创建、用例管理、实验启动、实验列表、报告详情与实验对比（LLM-as-a-judge、精确匹配和目标指标详情展示）。
 - Plugin 页面位于 `views/plugin/index.vue`，API 封装在 `api/plugin.ts`。Sprint 16A 支持导入 Plugin Manifest，后端会生成 Tool Center HTTP 工具；页面只负责 manifest JSON 导入、插件列表和删除。
+- Webhook 页面位于 `views/webhook/index.vue`，API 封装在 `api/webhook.ts`。Sprint 16B 支持创建 Workflow 触发端点、查看事件记录，外部系统用 `POST /api/webhook/trigger/:path` + HMAC 签名触发。
 
 ## 打包
 

@@ -21,13 +21,13 @@
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow 2.0 Runtime（Vue Flow 画布、Run/Step/Approval 持久化、条件/循环/并行/重试/等待/审批等节点）、Cron Job 实现任务自动化 |
 | **调用观测与成本治理** | Chat、RAG、Agent、Agent Team、Workflow 记录 LLM 调用日志，按用户查询 token、延迟、错误率、模型排名与基于模型价格的成本估算；管理员可维护 provider+model 单价并产生审计日志 |
 | **评测中心** | 提供评测数据集、评测用例、实验运行、报告与实验对比能力，支持 Prompt/RAG/Agent/Workflow 目标评测、LLM-as-a-judge 评分与精确匹配 |
-| **可扩展工具生态** | 内置工具中心 + Plugin Manifest 导入 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
+| **可扩展工具生态** | 内置工具中心 + Plugin Manifest 导入 + Webhook 外部触发 + MCP（Model Context Protocol）服务器注册表，按需为 Agent/Workflow 装配能力 |
 | **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB/MeiliSearch）本地持久化，密钥加密落库，多用户资源严格隔离 |
 | **多模型路由** | 任意 OpenAI 兼容提供商可即插即用；按会话/请求动态选择模型 |
 
 ### 核心模块
 
-`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `Plugin` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控` · `调用观测` · `评测中心`
+`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `Plugin` · `Webhook` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控` · `调用观测` · `评测中心`
 
 ---
 
@@ -347,6 +347,14 @@ cd ai-workspace-backend
 make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 OpenAPI spec）
 ```
 
+Sprint 16C 额外维护面向外部集成的稳定 OpenAPI 源文件 `openapi/ai-workspace.v1.yaml`，并提供 SDK 生成脚本：
+
+```bash
+bash scripts/generate-sdk.sh
+# 或 Windows PowerShell
+pwsh scripts/generate-sdk.ps1
+```
+
 ### 主要端点一览
 
 | 模块 | 端点 | 备注 |
@@ -360,7 +368,7 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` + `/template/*` + `/team/*` + `/run/:id/steps` | 用户私有 · HTTP/MCP 工具循环 · Marketplace 模板导入 · Agent Team 运行轨迹 |
 | **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` + `/run/page` + `/run/:id` + `/run/:id/steps` + cancel/retry + approval list/approve/reject | Sprint 13 Workflow 2.0 Runtime；definition 为 Vue Flow 画布 JSON；FastAPI engine 支持 start/llm/http/search/end + condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 Run/Step/Approval |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
-| **Prompt / Tool / Plugin / MCP** | `/api/prompt/` · `/api/tool/` · `/api/plugin/` · `/api/mcp/`（list/get/add/update/delete，Plugin 使用 `/import` 导入 manifest，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答；Plugin Manifest 导入后自动生成 Tool Center HTTP 工具 |
+| **Prompt / Tool / Plugin / Webhook / MCP** | `/api/prompt/` · `/api/tool/` · `/api/plugin/` · `/api/webhook/` · `/api/mcp/`（list/get/add/update/delete，Plugin 使用 `/import` 导入 manifest，Webhook 公开触发 `/trigger/:path`，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答；Plugin Manifest 导入后自动生成 Tool Center HTTP 工具；Webhook 以 HMAC 签名触发 Workflow |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
 | **Observability** | `/api/observability/calls/page` · `/api/observability/cost/summary` · `/api/observability/models/ranking` · `/api/observability/audit/page` · `GET/PUT /api/observability/prices` | 当前用户 LLM 调用日志、token、错误率、成本估算；管理员可维护模型价格 |
 | **Evaluation Center** | `/api/eval/dataset/*` · `/api/eval/case/*` · `/api/eval/experiment/*` | 评测数据集、评测用例和实验；归属 `create_by`；支持 `/api/eval/experiment/run` 执行 Prompt/RAG/Agent/Workflow 评测，`/api/eval/experiment/:id/compare` 对比实验报告 |
@@ -413,7 +421,7 @@ erDiagram
 | **文件** | `file_info` | 文件中心，归属列 `upload_by` |
 | **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` · `workflow_run` · `workflow_run_step` · `workflow_approval` | Agent/Workflow 归属 `create_by`；Agent Team run 与 Workflow Run 归属 `user_id`；Team/Workflow Run 持久化 step trace |
 | **自动化** | `sys_job` · `sys_job_log` | cron 任务（`status` 0=运行/1=暂停）；日志**物理删除**、仅 `create_time`、无 `deleted` 列 |
-| **能力扩展** | `prompt` · `tool` · `plugin` · `mcp_server` | 提示词/工具/Plugin/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答（插入输入框 / 设为会话系统提示词，支持 `{{变量}}` 填空）；`plugin.manifest` 保存原始清单并生成 Tool Center HTTP 工具；`mcp_server.transport` sse/stdio |
+| **能力扩展** | `prompt` · `tool` · `plugin` · `webhook_endpoint` · `webhook_event` · `mcp_server` | 提示词/工具/Plugin/Webhook/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答；`plugin.manifest` 保存原始清单并生成 Tool Center HTTP 工具；Webhook 事件记录触发状态与 run_id；`mcp_server.transport` sse/stdio |
 | **统计与观测** | `usage_daily` · `llm_call_log` · `model_price` · `audit_log` | `usage_daily` 按用户按日用量聚合；`llm_call_log` 记录各模块调用；`model_price` 维护单价；`audit_log` 记录敏感治理操作 |
 | **评测中心** | `eval_dataset` · `eval_case` · `eval_experiment` · `eval_result` | 归属 `create_by`；管理评测集、用例、实验与打分详情（`metrics`, `score`, `latency_ms` 等）|
 

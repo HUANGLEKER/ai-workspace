@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
+	"github.com/aiworkspace/backend/internal/handler"
 	"github.com/aiworkspace/backend/internal/middleware"
 )
 
@@ -26,6 +27,7 @@ func Setup(r *gin.Engine) {
 	})
 
 	api := r.Group("/api")
+	api.POST("/webhook/trigger/:path", handler.TriggerWebhook)
 
 	// ── 公开接口（无需 JWT）──────────────────────────────────────────
 	// 仅 login/logout；/auth/info 内部已挂 JWTAuth（在 registerAuthRoutes 中单独处理）
@@ -42,6 +44,7 @@ func Setup(r *gin.Engine) {
 	registerPromptRoutes(auth)
 	registerToolRoutes(auth)
 	registerPluginRoutes(auth)
+	registerWebhookRoutes(auth)
 	registerMCPRoutes(auth)
 	registerDashboardRoutes(auth)
 	registerObservabilityRoutes(auth)

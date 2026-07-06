@@ -75,6 +75,8 @@ Evaluation Center 评测中心：`/api/eval/dataset/*`、`/api/eval/case/*`、`/
 
 Plugin Manifest（Sprint 16A）：`/api/plugin/list`、`GET /api/plugin/:id`、`POST /api/plugin/import`、`DELETE /api/plugin/:id`。Go 侧保存私有 `plugin` 记录，导入 manifest 时事务性生成同属用户的 `tool` HTTP 工具，工具名格式 `<plugin>.<tool>`，Agent 仍通过现有 Tool Center 解析工具。
 
+Webhook / SDK（Sprint 16B/16C）：`/api/webhook/endpoint/list`、`POST /api/webhook/endpoint/add`、`DELETE /api/webhook/endpoint/:id`、`GET /api/webhook/event/page` 需登录；公开 `POST /api/webhook/trigger/:path` 用 `X-AI-Workspace-Signature: sha256=<hmac>` 校验请求体后触发 Workflow。事件落 `webhook_event`，成功时保存 `run_id`。OpenAPI 源文件在根目录 `openapi/ai-workspace.v1.yaml`，SDK 生成脚本在 `scripts/generate-sdk.*`。
+
 ## 嵌入管道（Go 侧职责）
 
 文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。

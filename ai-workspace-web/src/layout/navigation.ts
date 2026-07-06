@@ -17,7 +17,8 @@ import {
   Timer,
   Users,
   Workflow,
-  Wrench
+  Wrench,
+  Radio
 } from 'lucide-vue-next'
 
 export interface NavItem {
@@ -62,6 +63,7 @@ export const navGroups: NavGroup[] = [
       { path: '/file', title: '文件中心', icon: Folder },
       { path: '/tool', title: '工具中心', icon: Wrench },
       { path: '/plugin', title: '插件平台', icon: Puzzle },
+      { path: '/webhook', title: 'Webhook', icon: Radio },
       { path: '/mcp', title: 'MCP 服务', icon: Plug }
     ]
   },

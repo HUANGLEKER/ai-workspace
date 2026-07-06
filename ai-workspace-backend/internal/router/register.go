@@ -166,6 +166,14 @@ func registerPluginRoutes(rg *gin.RouterGroup) {
 	g.DELETE("/:id", handler.DeletePlugin)
 }
 
+func registerWebhookRoutes(rg *gin.RouterGroup) {
+	g := rg.Group("/webhook")
+	g.GET("/endpoint/list", handler.ListWebhookEndpoints)
+	g.POST("/endpoint/add", handler.AddWebhookEndpoint)
+	g.DELETE("/endpoint/:id", handler.DeleteWebhookEndpoint)
+	g.GET("/event/page", handler.PageWebhookEvents)
+}
+
 func registerMCPRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/mcp")
 	g.GET("/list", handler.ListMCPs)

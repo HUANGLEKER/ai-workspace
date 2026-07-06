@@ -75,6 +75,7 @@ func Init() {
 	PromptSvc = NewPromptService(db)
 	ToolSvc = NewToolService(db)
 	PluginSvc = NewPluginService(db)
+	WebhookSvc = NewWebhookService(db, WorkflowSvc)
 	MCPSvc = NewMCPService(db)
 	UserSvc = NewUserService(db, minioStore{})
 	JobSvc = NewJobService(db)

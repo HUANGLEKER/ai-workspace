@@ -95,6 +95,12 @@ const router = createRouter({
           meta: { title: '插件平台' }
         },
         {
+          path: 'webhook',
+          name: 'Webhook',
+          component: () => import('@/views/webhook/index.vue'),
+          meta: { title: 'Webhook' }
+        },
+        {
           path: 'mcp',
           name: 'Mcp',
           component: () => import('@/views/mcp/index.vue'),

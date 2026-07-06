@@ -1,0 +1,157 @@
+openapi: 3.0.3
+info:
+  title: AI Workspace API
+  version: 1.0.0
+  description: Public OpenAPI surface for AI Workspace SDK generation.
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/plugin/list:
+    get:
+      summary: List plugin manifests
+      tags: [Plugin]
+      responses:
+        '200':
+          description: Plugin list
+  /api/plugin/{id}:
+    get:
+      summary: Get plugin manifest
+      tags: [Plugin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Plugin detail
+    delete:
+      summary: Delete plugin manifest
+      tags: [Plugin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Deleted
+  /api/plugin/import:
+    post:
+      summary: Import plugin manifest and generate tools
+      tags: [Plugin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PluginManifest'
+      responses:
+        '200':
+          description: Imported plugin
+  /api/webhook/endpoint/list:
+    get:
+      summary: List webhook endpoints
+      tags: [Webhook]
+      responses:
+        '200':
+          description: Endpoint list
+  /api/webhook/endpoint/add:
+    post:
+      summary: Create webhook endpoint
+      tags: [Webhook]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEndpoint'
+      responses:
+        '200':
+          description: Created endpoint
+  /api/webhook/endpoint/{id}:
+    delete:
+      summary: Delete webhook endpoint
+      tags: [Webhook]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Deleted
+  /api/webhook/event/page:
+    get:
+      summary: Page webhook events
+      tags: [Webhook]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 10 }
+      responses:
+        '200':
+          description: Event page
+  /api/webhook/trigger/{path}:
+    post:
+      summary: Trigger webhook endpoint
+      tags: [Webhook]
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-AI-Workspace-Signature
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Event-Type
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Trigger result
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+  schemas:
+    PluginManifest:
+      type: object
+      required: [name, version, tools]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        description: { type: string }
+        auth:
+          type: object
+          properties:
+            type: { type: string }
+            fields:
+              type: array
+              items: { type: string }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, url]
+            properties:
+              name: { type: string }
+              description: { type: string }
+              method: { type: string }
+              url: { type: string }
+    WebhookEndpoint:
+      type: object
+      required: [name, path, eventType, secret, targetType, targetId]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        path: { type: string }
+        eventType: { type: string }
+        secret: { type: string }
+        targetType: { type: string, enum: [workflow] }
+        targetId: { type: integer, format: int64 }
+        status: { type: integer }

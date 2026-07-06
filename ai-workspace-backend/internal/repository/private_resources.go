@@ -46,6 +46,19 @@ type PluginRepository interface {
 	CreateWithTools(plugin *model.Plugin, tools []model.Tool) error
 }
 
+type WebhookRepository interface {
+	DB() *gorm.DB
+	ListEndpoints(userID int64) ([]model.WebhookEndpoint, error)
+	FindEndpointOwned(id, userID int64) (*model.WebhookEndpoint, error)
+	FindEndpointByPath(path string) (*model.WebhookEndpoint, error)
+	CreateEndpoint(endpoint *model.WebhookEndpoint) error
+	SaveEndpoint(endpoint *model.WebhookEndpoint) error
+	DeleteEndpoint(id int64) error
+	CreateEvent(event *model.WebhookEvent) error
+	SaveEvent(event *model.WebhookEvent) error
+	PageEvents(userID int64, page common.PageQuery) (*common.PageResult[model.WebhookEvent], error)
+}
+
 type MCPRepository interface {
 	ListByUser(userID int64) ([]model.McpServer, error)
 	FindOwned(id, userID int64) (*model.McpServer, error)
@@ -81,6 +94,10 @@ type pluginRepo struct {
 	repo OwnedRepository[model.Plugin]
 	db   *gorm.DB
 }
+type webhookRepo struct {
+	repo OwnedRepository[model.WebhookEndpoint]
+	db   *gorm.DB
+}
 type mcpRepo struct {
 	repo OwnedRepository[model.McpServer]
 }
@@ -103,6 +120,10 @@ func NewToolRepository(db *gorm.DB) ToolRepository {
 
 func NewPluginRepository(db *gorm.DB) PluginRepository {
 	return &pluginRepo{repo: NewOwnedRepository[model.Plugin](db), db: db}
+}
+
+func NewWebhookRepository(db *gorm.DB) WebhookRepository {
+	return &webhookRepo{repo: NewOwnedRepository[model.WebhookEndpoint](db), db: db}
 }
 
 func NewMCPRepository(db *gorm.DB) MCPRepository {
@@ -186,6 +207,51 @@ func (r *pluginRepo) CreateWithTools(plugin *model.Plugin, tools []model.Tool) e
 		}
 		return tx.Create(&tools).Error
 	})
+}
+
+func (r *webhookRepo) DB() *gorm.DB { return r.db }
+func (r *webhookRepo) ListEndpoints(userID int64) ([]model.WebhookEndpoint, error) {
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+}
+func (r *webhookRepo) FindEndpointOwned(id, userID int64) (*model.WebhookEndpoint, error) {
+	return r.repo.FindOwned(id, userID, "webhook endpoint")
+}
+func (r *webhookRepo) FindEndpointByPath(path string) (*model.WebhookEndpoint, error) {
+	var endpoint model.WebhookEndpoint
+	err := r.db.Where("path = ? AND status = ?", path, model.WebhookEndpointStatusEnabled).First(&endpoint).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("webhook endpoint")
+	}
+	return &endpoint, err
+}
+func (r *webhookRepo) CreateEndpoint(endpoint *model.WebhookEndpoint) error {
+	return r.repo.Create(endpoint)
+}
+func (r *webhookRepo) SaveEndpoint(endpoint *model.WebhookEndpoint) error {
+	return r.repo.Save(endpoint)
+}
+func (r *webhookRepo) DeleteEndpoint(id int64) error { return r.repo.DeleteByID(id) }
+func (r *webhookRepo) CreateEvent(event *model.WebhookEvent) error {
+	return r.db.Create(event).Error
+}
+func (r *webhookRepo) SaveEvent(event *model.WebhookEvent) error {
+	return r.db.Save(event).Error
+}
+func (r *webhookRepo) PageEvents(userID int64, page common.PageQuery) (*common.PageResult[model.WebhookEvent], error) {
+	page.Normalize()
+	q := r.db.Model(&model.WebhookEvent{}).
+		Joins("JOIN webhook_endpoint ON webhook_endpoint.id = webhook_event.endpoint_id").
+		Where("webhook_endpoint.create_by = ?", userID)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, err
+	}
+	var list []model.WebhookEvent
+	err := q.Order("webhook_event.create_time DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return &common.PageResult[model.WebhookEvent]{Total: total, PageNum: page.PageNum, PageSize: page.PageSize, List: list}, nil
 }
 
 func (r *mcpRepo) ListByUser(userID int64) ([]model.McpServer, error) {

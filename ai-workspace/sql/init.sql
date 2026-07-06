@@ -548,6 +548,45 @@ CREATE TABLE `plugin` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='插件清单表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `tool`;
+DROP TABLE IF EXISTS `webhook_endpoint`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `webhook_endpoint` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL COMMENT 'Webhook名称',
+  `path` varchar(128) NOT NULL COMMENT '公开触发路径',
+  `event_type` varchar(128) NOT NULL COMMENT '事件类型',
+  `secret` varchar(255) NOT NULL COMMENT '签名密钥',
+  `target_type` varchar(32) NOT NULL COMMENT '目标类型',
+  `target_id` bigint NOT NULL COMMENT '目标ID',
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '1=启用，0=禁用',
+  `create_by` bigint NOT NULL COMMENT '创建人ID',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_webhook_endpoint_create_by` (`create_by`),
+  KEY `idx_webhook_endpoint_path` (`path`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Webhook端点表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `webhook_event`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `webhook_event` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `endpoint_id` bigint NOT NULL COMMENT 'Webhook端点ID',
+  `event_type` varchar(128) NOT NULL COMMENT '事件类型',
+  `payload` json NOT NULL COMMENT '事件载荷',
+  `status` varchar(32) NOT NULL COMMENT 'RECEIVED/SUCCESS/FAILED',
+  `error_msg` text COMMENT '错误信息',
+  `run_id` bigint NOT NULL DEFAULT '0' COMMENT '触发的运行ID',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_webhook_event_endpoint_id` (`endpoint_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Webhook事件表';
+/*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `tool` (
