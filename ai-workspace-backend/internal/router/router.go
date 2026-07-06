@@ -44,6 +44,7 @@ func Setup(r *gin.Engine) {
 	registerMCPRoutes(auth)
 	registerDashboardRoutes(auth)
 	registerObservabilityRoutes(auth)
+	registerEvalRoutes(auth)
 	// User 路由：已在 registerUserRoutes 内部附加 AdminRequired
 	registerUserRoutes(auth)
 

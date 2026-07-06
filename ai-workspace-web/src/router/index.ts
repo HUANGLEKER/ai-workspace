@@ -101,6 +101,24 @@ const router = createRouter({
           meta: { title: '调用观测' }
         },
         {
+          path: 'evaluation/dataset',
+          name: 'EvalDataset',
+          component: () => import('@/views/evaluation/DatasetList.vue'),
+          meta: { title: '评测数据集' }
+        },
+        {
+          path: 'evaluation/experiment',
+          name: 'EvalExperiment',
+          component: () => import('@/views/evaluation/ExperimentList.vue'),
+          meta: { title: '评测实验' }
+        },
+        {
+          path: 'evaluation/experiment/:id',
+          name: 'EvalExperimentReport',
+          component: () => import('@/views/evaluation/ExperimentReport.vue'),
+          meta: { title: '评测报告' }
+        },
+        {
           path: 'monitor',
           name: 'Monitor',
           component: () => import('@/views/monitor/index.vue'),

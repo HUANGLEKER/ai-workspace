@@ -36,6 +36,7 @@ FastAPI 用 **Redis DB 1**（Go 后端用 DB 0）。**切换嵌入模型后必�
 - `memory/` —— Memory Center 内部能力（`POST /memory/extract`、`/memory/search`、`/memory/build`，`DELETE /memory/delete`）：抽取候选记忆、写入/删除 ChromaDB `memory_center` collection、按 `user_id`/scope/status 语义召回，并通过 `context_builder.py` 注入 Chat/RAG/Agent/Workflow。FastAPI 不读 MySQL，只处理 Go 传入的内容和 metadata。
 - `agent/` —— 工具调用 agent（`POST /agent/run`）：绑定 `HttpToolSpec` 构建的 HTTP 工具（`httpx` 执行）+ 经 `langchain-mcp-adapters`（`MultiServerMCPClient`）从 SSE MCP 加载的工具，跑有界 think→act 循环，返回答案与 `steps` 轨迹。Sprint 12 另提供 `POST /agent/team/run`，按 Go 传入的 team config 产出多 Agent step trace。MCP 导入做保护，缺库时服务仍可运行。
 - `workflow/` —— Workflow 2.0 Runtime（`POST /workflow/run`）。`engine.py` 从入口沿出边执行画布图 JSON，支持 start/llm/http/search/end 以及 Sprint 13 节点 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；节点输出以 id 存变量表供下游 `{{nodeId}}` 引用，definition 为空回退默认单节点 LLM。
+- `evaluation/` —— 评测引擎（`POST /eval/run`，统一 `Result` 包装）。执行数据集用例对 Prompt/RAG/Agent/Workflow 目标的评测：Prompt 调 LLM，RAG/Agent/Workflow 复用现有运行时；`runner.py` 调度，`judge.py` 做 LLM-as-a-judge，`metrics.py` 做 JSON-aware 精确匹配与目标指标，向 Go 端返回 summary 与带 `caseId` 的单条结果。
 - `llm/provider.py` —— LLM 提供方抽象（LangChain 接 OpenAI）。多模型路由：Go 把 `llm_config {api_base, api_key}` 随请求透传，按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。
 - `vectorstore/chroma_client.py` —— ChromaDB HTTP 客户端
 - `vectorstore/meili_client.py` —— MeiliSearch 关键词索引客户端，负责切片 upsert、按文档/知识库删除和关键词搜索
@@ -58,9 +59,16 @@ token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'
 - `tests.test_memory`：Memory 抽取 JSON 解析、ChromaDB build/search/delete、Context Builder 注入顺序
 - `tests.test_agent_team`：Agent Team 基础编排、max_steps 与 step trace 契约
 - `tests.test_workflow_runtime`：Workflow 2.0 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点运行时契约
+- `tests.test_evaluation`：Prompt/RAG/Agent/Workflow 评测目标调用、summary/result 契约与指标
 
 改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后请跑：
 
 ```bash
 uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client
+```
+
+改动 Evaluation Center 后请跑：
+
+```bash
+uv run python -m unittest tests.test_evaluation
 ```

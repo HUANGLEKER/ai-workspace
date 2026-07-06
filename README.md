@@ -20,13 +20,14 @@
 | **Agent Team + Marketplace** | 系统角色模板可导入为个人 Agent，Agent Team 可编排多角色运行并持久化 step trace |
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow（LangGraph 画布）、Cron Job 实现任务自动化 |
 | **调用观测与成本治理** | Chat、RAG、Agent、Agent Team、Workflow 记录 LLM 调用日志，按用户查询 token、延迟、错误率、模型排名与基于模型价格的成本估算；管理员可维护 provider+model 单价并产生审计日志 |
+| **评测中心** | 提供评测数据集、评测用例、实验运行、报告与实验对比能力，支持 Prompt/RAG/Agent/Workflow 目标评测、LLM-as-a-judge 评分与精确匹配 |
 | **可扩展工具生态** | 内置工具中心 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
 | **数据自主可控** | 全部数据（MySQL/Redis/MinIO/ChromaDB/MeiliSearch）本地持久化，密钥加密落库，多用户资源严格隔离 |
 | **多模型路由** | 任意 OpenAI 兼容提供商可即插即用；按会话/请求动态选择模型 |
 
 ### 核心模块
 
-`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控` · `调用观测`
+`Chat（SSE 流式）` · `知识库 & RAG` · `Memory Center` · `Agent Team` · `Agent Marketplace` · `提示词中心` · `Agent` · `Workflow` · `MCP` · `工具中心` · `文件中心` · `定时任务` · `仪表盘 & 系统监控` · `调用观测` · `评测中心`
 
 ---
 
@@ -59,6 +60,7 @@ graph TB
         MEM[memory 抽取+语义召回]
         AG[agent 工具调用循环<br/>agent team 基础编排]
         WF[workflow 引擎]
+        EVAL[evaluation 评测引擎<br/>Prompt/RAG/Agent/Workflow]
     end
 
     subgraph Infra["基础设施 (Docker)"]
@@ -79,6 +81,7 @@ graph TB
     SVC -->|HTTP 内网| MEM
     SVC -->|HTTP 内网| AG
     SVC -->|HTTP 内网| WF
+    SVC -->|HTTP 内网| EVAL
     SVC --> MYSQL
     SVC --> REDIS
     SVC --> MINIO
@@ -94,6 +97,7 @@ graph TB
     MEM --> LLM
     AG --> LLM
     WF --> LLM
+    EVAL --> LLM
     CHAT --> REDIS
 ```
 
@@ -161,7 +165,7 @@ AI Workspace/
 │   ├── cmd/server/                # 程序入口（main.go）
 │   ├── cmd/migrate/               # 独立 schema migration CLI（golang-migrate）
 │   ├── internal/
-│   │   ├── handler/               # Gin handler（各业务模块，含 memory）
+│   │   ├── handler/               # Gin handler（各业务模块，含 memory、eval 等）
 │   │   ├── service/               # 业务编排层（鉴权后调用 repository / FastAPI / MinIO）
 │   │   ├── repository/            # 数据访问层（DAO）：专用 repository + OwnedRepository[T] 统一查询/分页/归属
 │   │   ├── model/                 # GORM 模型（软删除 / Owned 接口）
@@ -184,6 +188,7 @@ AI Workspace/
 │       ├── memory/                # 记忆抽取、语义召回、Context Builder
 │       ├── agent/                 # 工具调用 agent（HTTP 工具 + MCP 工具）
 │       ├── workflow/              # Workflow 2.0 Runtime（路径执行 + Sprint 13 节点）
+│       ├── evaluation/            # 评测引擎（目标执行、LLM-as-a-judge、精确匹配、指标统计）
 │       ├── llm/provider.py        # LLM 提供方抽象（LRU 缓存多模型客户端）
 │       ├── vectorstore/           # ChromaDB 与 MeiliSearch 客户端
 │       ├── tracing.py             # OpenTelemetry 初始化（续接 Go 网关 traceparent）
@@ -357,13 +362,14 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |
-| **Observability** | `/api/observability/calls/page` · `/api/observability/cost/summary` · `/api/observability/models/ranking` · `/api/observability/audit/page` · `GET/PUT /api/observability/prices` | 当前用户 LLM 调用日志、token/latency/status、错误率、模型排名、审计日志、模型价格与成本估算；Chat/RAG 从 SSE usage 帧记录 completion tokens，Agent Team 汇总 step trace 中的 token_usage；模型价格写入仅管理员并记录审计 |
+| **Observability** | `/api/observability/calls/page` · `/api/observability/cost/summary` · `/api/observability/models/ranking` · `/api/observability/audit/page` · `GET/PUT /api/observability/prices` | 当前用户 LLM 调用日志、token、错误率、成本估算；管理员可维护模型价格 |
+| **Evaluation Center** | `/api/eval/dataset/*` · `/api/eval/case/*` · `/api/eval/experiment/*` | 评测数据集、评测用例和实验；归属 `create_by`；支持 `/api/eval/experiment/run` 执行 Prompt/RAG/Agent/Workflow 评测，`/api/eval/experiment/:id/compare` 对比实验报告 |
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除，避免继续新增 `/delete/:id`、`/update` 这类与 HTTP Method 重复表意的路径。
 
 ### FastAPI 内部接口（仅后端调用，不对外暴露）
 
-`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /agent/team/run` · `POST /workflow/run` · `POST /memory/extract` · `POST /memory/search` · `POST /memory/build` · `DELETE /memory/delete` · `GET /health`（`http://localhost:8001`）
+`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /agent/team/run` · `POST /workflow/run` · `POST /memory/extract` · `POST /memory/search` · `POST /memory/build` · `DELETE /memory/delete` · `POST /eval/run` · `GET /health`（`http://localhost:8001`）
 
 ### SSE 流式约定
 
@@ -408,7 +414,8 @@ erDiagram
 | **Agent/Workflow** | `agent` · `agent_template` · `agent_team` · `agent_run` · `agent_run_step` · `workflow` · `workflow_run` · `workflow_run_step` · `workflow_approval` | Agent/Workflow 归属 `create_by`；Agent Team run 与 Workflow Run 归属 `user_id`；Team/Workflow Run 持久化 step trace |
 | **自动化** | `sys_job` · `sys_job_log` | cron 任务（`status` 0=运行/1=暂停）；日志**物理删除**、仅 `create_time`、无 `deleted` 列 |
 | **能力扩展** | `prompt` · `tool` · `mcp_server` | 提示词/工具/MCP 注册表（`create_by`）；`prompt` 经 `/` 唤起的 PromptPicker 打通 chat 与知识库问答（插入输入框 / 设为会话系统提示词，支持 `{{变量}}` 填空）；`mcp_server.transport` sse/stdio |
-| **统计与观测** | `usage_daily` · `llm_call_log` · `model_price` · `audit_log` | `usage_daily` 按用户按日用量聚合；`llm_call_log` 记录 Chat/RAG/Agent/Agent Team/Workflow 调用；`model_price` 维护按 provider+model、每 1k token 计价的模型价格；`audit_log` 记录模型价格等敏感治理操作 |
+| **统计与观测** | `usage_daily` · `llm_call_log` · `model_price` · `audit_log` | `usage_daily` 按用户按日用量聚合；`llm_call_log` 记录各模块调用；`model_price` 维护单价；`audit_log` 记录敏感治理操作 |
+| **评测中心** | `eval_dataset` · `eval_case` · `eval_experiment` · `eval_result` | 归属 `create_by`；管理评测集、用例、实验与打分详情（`metrics`, `score`, `latency_ms` 等）|
 
 ### 资源归属（强约束）
 
@@ -451,7 +458,7 @@ flowchart TB
   - **Go**：`gofmt` 检查 → `go vet` → `go test` → `go build`
   - **前端**：`pnpm install --frozen-lockfile` → `vue-tsc --noEmit` → `vitest run` → `vite build`
   - **AI 服务**：`uv sync --frozen` → 导入冒烟（路由装配 + 配置加载）
-- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory`。
+- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory、Evaluation 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory tests.test_evaluation`。
 
 ### 9.3 生产环境（加固清单）
 

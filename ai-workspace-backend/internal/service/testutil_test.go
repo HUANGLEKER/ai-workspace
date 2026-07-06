@@ -34,6 +34,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
 		&model.Agent{}, &model.McpServer{},
 		&model.AgentTemplate{}, &model.AgentTeam{}, &model.AgentRun{}, &model.AgentRunStep{},
+		&model.EvalDataset{}, &model.EvalCase{}, &model.EvalExperiment{}, &model.EvalResult{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}

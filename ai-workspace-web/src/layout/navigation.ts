@@ -70,6 +70,13 @@ export const navGroups: NavGroup[] = [
     ]
   },
   {
+    label: '评测',
+    items: [
+      { path: '/evaluation/dataset', title: '评测数据集', icon: BookOpen },
+      { path: '/evaluation/experiment', title: '评测实验', icon: Activity }
+    ]
+  },
+  {
     label: '系统',
     admin: true,
     items: [

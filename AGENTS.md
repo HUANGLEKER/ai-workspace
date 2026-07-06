@@ -119,6 +119,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
 - **Tool**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON
 - **MCP**：`/api/mcp/`（list/get/add/update/delete + `POST /test/{id}`）—— 私有；`transport` sse/stdio
+- **Evaluation Center**：`/api/eval/`（dataset/page, dataset/add, case/page, case/add, experiment/page, experiment/:id/report, experiment/:id/compare, experiment/run）—— 评测数据集、用例和实验；私有归属 `create_by`；Go 异步调用 FastAPI `/eval/run` 执行 Prompt/RAG/Agent/Workflow 目标评测，支持 LLM-as-a-judge、精确匹配、目标指标、报告与实验对比。
 
 ## 数据库关键表
 
@@ -134,6 +135,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - `workflow`（`definition` JSON）
 - `sys_job`/`sys_job_log` —— cron + 日志（`sys_job.status` 0=运行/1=暂停；`sys_job_log` 无 `deleted`、物理删除、仅 `create_time`）
 - `prompt`、`tool`、`mcp_server`（`transport` sse/stdio）
+- `eval_dataset`/`eval_case`/`eval_experiment`/`eval_result` —— 评测中心数据（归属 `create_by`，`eval_experiment.status` RUNNING/SUCCESS/FAILED，`eval_result` 存储 metrics 评分）
 
 所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete **milli 模式**：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`。`sys_user`/`sys_role` 唯一键为复合 `(username, deleted)`/`(role_code, deleted)`，软删后可重建同名。时间戳由 GORM 自动填充（`sys_job_log` 例外）。
 
@@ -152,6 +154,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 11. Sprint 11 ✓ —— Memory Center：长期记忆、语义召回、Context Builder、Chat/RAG/Agent/Workflow `useMemory`
 12. Sprint 12 ✓ —— Multi-Agent 与 Agent Marketplace：系统角色模板、模板导入、Agent Team CRUD、基础 Team Run 与 step trace
 13. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
+14. Sprint 15 ✓ —— Evaluation Center：评测数据集、评测用例、评测实验、Prompt/RAG/Agent/Workflow 目标执行、LLM-as-a-judge、精确匹配、实验报告与对比
 
 # Superpowers-ZH 中文增强版
 
