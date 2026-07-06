@@ -38,6 +38,35 @@ func CostSummary(c *gin.Context) {
 	common.OK(c, result)
 }
 
+func ModelRanking(c *gin.Context) {
+	result, err := service.ObservabilitySvc.ModelRanking(middleware.CurrentUserID(c), service.ObservabilitySummaryQuery{
+		From: c.Query("from"),
+		To:   c.Query("to"),
+	})
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, result)
+}
+
+func PageAuditLogs(c *gin.Context) {
+	pg := common.ParsePage(c)
+	result, err := service.ObservabilitySvc.PageAuditLogs(middleware.CurrentUserID(c), service.AuditLogQuery{
+		PageNum:      pg.PageNum,
+		PageSize:     pg.PageSize,
+		Action:       c.Query("action"),
+		ResourceType: c.Query("resourceType"),
+		From:         c.Query("from"),
+		To:           c.Query("to"),
+	})
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, result)
+}
+
 func ListModelPrices(c *gin.Context) {
 	prices, err := service.ObservabilitySvc.ListModelPrices(c.Request.Context())
 	if err != nil {
@@ -58,5 +87,18 @@ func SaveModelPrice(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	_, _ = service.ObservabilitySvc.RecordAuditFromContext(c.Request.Context(), service.AuditLogInput{
+		UserID:       middleware.CurrentUserID(c),
+		Action:       "model_price.upsert",
+		ResourceType: "model_price",
+		ResourceID:   price.ID,
+		IP:           c.ClientIP(),
+		UserAgent:    c.Request.UserAgent(),
+		Detail: gin.H{
+			"provider":  price.Provider,
+			"modelName": price.ModelName,
+			"currency":  price.Currency,
+		},
+	})
 	common.OK(c, price)
 }

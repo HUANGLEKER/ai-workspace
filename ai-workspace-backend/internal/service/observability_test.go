@@ -13,7 +13,7 @@ import (
 func newObservabilityEnv(t *testing.T) (*ObservabilityService, *gorm.DB) {
 	t.Helper()
 	db := newTestDB(t)
-	if err := db.AutoMigrate(&model.LLMCallLog{}, &model.ModelPrice{}); err != nil {
+	if err := db.AutoMigrate(&model.LLMCallLog{}, &model.ModelPrice{}, &model.AuditLog{}); err != nil {
 		t.Fatalf("迁移 observability 表失败: %v", err)
 	}
 	return NewObservabilityService(db), db
@@ -151,6 +151,9 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	if summary.TotalCalls != 3 || summary.TotalTokens != 55 || summary.TotalCost != 0.35 {
 		t.Fatalf("总体聚合不符: %+v", summary)
 	}
+	if summary.SuccessRate != 0.666667 || summary.ErrorRate != 0.333333 {
+		t.Fatalf("成功率/错误率不符: %+v", summary)
+	}
 	if len(summary.ByModel) != 2 || summary.ByModel[0].ModelName != "m1" || summary.ByModel[0].TotalCalls != 2 {
 		t.Fatalf("模型聚合不符: %+v", summary.ByModel)
 	}
@@ -159,6 +162,59 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	}
 	if len(summary.ByDate) != 1 || summary.ByDate[0].Date != "2026-07-05" || summary.ByDate[0].ErrorCalls != 1 {
 		t.Fatalf("日期聚合不符: %+v", summary.ByDate)
+	}
+}
+
+func TestObservabilityModelRankingOrdersByCost(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 5, 10, 30, 0, 0, time.Local)
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "cheap", Cost: 0.01, Status: "SUCCESS", CreatedAt: now})
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "rag", ModelName: "expensive", Cost: 0.30, Status: "SUCCESS", CreatedAt: now})
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "agent", ModelName: "expensive", Cost: 0.20, Status: "FAILED", CreatedAt: now})
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userB, Module: "chat", ModelName: "other-user", Cost: 9.99, Status: "SUCCESS", CreatedAt: now})
+
+	rows, err := svc.ModelRanking(userA, ObservabilitySummaryQuery{From: "2026-07-05", To: "2026-07-05"})
+	if err != nil {
+		t.Fatalf("模型排名失败: %v", err)
+	}
+	if len(rows) != 2 || rows[0].ModelName != "expensive" || rows[0].TotalCost != 0.5 || rows[0].ErrorRate != 0.5 {
+		t.Fatalf("模型排名不符: %+v", rows)
+	}
+}
+
+func TestObservabilityAuditLogIsUserScoped(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := reqid.With(context.Background(), "req-audit")
+
+	log, err := svc.RecordAuditFromContext(ctx, AuditLogInput{
+		UserID:       userA,
+		Action:       "model.update",
+		ResourceType: "chat_model",
+		ResourceID:   42,
+		IP:           "127.0.0.1",
+		UserAgent:    "test-agent",
+		Detail:       map[string]any{"modelName": "gpt-test"},
+	})
+	if err != nil {
+		t.Fatalf("记录审计日志失败: %v", err)
+	}
+	if log.RequestID != "req-audit" || log.Detail == "" {
+		t.Fatalf("审计日志字段不符: %+v", log)
+	}
+	_, _ = svc.RecordAuditFromContext(context.Background(), AuditLogInput{
+		UserID:       userB,
+		Action:       "kb.delete",
+		ResourceType: "kb",
+		ResourceID:   7,
+	})
+
+	page, err := svc.PageAuditLogs(userA, AuditLogQuery{PageNum: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("分页查询审计日志失败: %v", err)
+	}
+	if page.Total != 1 || len(page.List) != 1 || page.List[0].UserID == nil || *page.List[0].UserID != userA {
+		t.Fatalf("审计日志未按用户隔离: %+v", page)
 	}
 }
 

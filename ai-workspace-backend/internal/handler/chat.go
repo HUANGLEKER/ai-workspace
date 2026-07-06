@@ -358,6 +358,16 @@ func AddChatModel(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	recordAuditLog(c, service.AuditLogInput{
+		UserID:       middleware.CurrentUserID(c),
+		Action:       "chat_model.add",
+		ResourceType: "chat_model",
+		ResourceID:   m.ID,
+		Detail: gin.H{
+			"modelName": m.ModelName,
+			"provider":  m.Provider,
+		},
+	})
 	common.OK(c, m)
 }
 
@@ -372,6 +382,16 @@ func UpdateChatModel(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	recordAuditLog(c, service.AuditLogInput{
+		UserID:       middleware.CurrentUserID(c),
+		Action:       "chat_model.update",
+		ResourceType: "chat_model",
+		ResourceID:   req.ID,
+		Detail: gin.H{
+			"modelName": req.ModelName,
+			"provider":  req.Provider,
+		},
+	})
 	common.OKMsg(c, "更新成功")
 }
 
@@ -389,6 +409,15 @@ func UpdateChatModelStatus(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	recordAuditLog(c, service.AuditLogInput{
+		UserID:       middleware.CurrentUserID(c),
+		Action:       "chat_model.status",
+		ResourceType: "chat_model",
+		ResourceID:   req.ID,
+		Detail: gin.H{
+			"enabled": req.Enabled,
+		},
+	})
 	common.OKMsg(c, "状态更新成功")
 }
 
@@ -402,5 +431,11 @@ func DeleteChatModel(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	recordAuditLog(c, service.AuditLogInput{
+		UserID:       middleware.CurrentUserID(c),
+		Action:       "chat_model.delete",
+		ResourceType: "chat_model",
+		ResourceID:   id,
+	})
 	common.OKMsg(c, "删除成功")
 }

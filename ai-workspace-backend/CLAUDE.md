@@ -65,7 +65,7 @@ Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/a
 
 Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/template/import`、`GET /api/agent/team/page`、`GET /api/agent/team/:id`、`POST /api/agent/team/add`、`PUT /api/agent/team/:id`、`DELETE /api/agent/team/:id`、`POST /api/agent/team/:id/run`、`GET /api/agent/run/:id/steps`。Team 按 `create_by` 私有隔离，run 按 `user_id` 隔离；Go 侧调用 FastAPI `/agent/team/run` 后持久化 `agent_run_step`。
 
-Observability / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET/PUT /api/observability/prices`。Go 侧管理 `llm_call_log` 与 `model_price`，按当前 `user_id` 查询调用日志与聚合 token/latency/cost；模型价格按 provider+model upsert，写入仅管理员；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志；日志写入失败只告警，不影响原业务响应。
+Observability / Audit / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET /api/observability/models/ranking`、`GET /api/observability/audit/page`、`GET/PUT /api/observability/prices`。Go 侧管理 `llm_call_log`、`model_price` 与 `audit_log`，按当前 `user_id` 查询调用日志、审计日志与聚合 token/latency/cost/error_rate；模型价格按 provider+model upsert，写入仅管理员并记录审计；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志；日志写入失败只告警，不影响原业务响应。
 
 ## 嵌入管道（Go 侧职责）
 

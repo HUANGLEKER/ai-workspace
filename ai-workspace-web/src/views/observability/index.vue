@@ -20,17 +20,17 @@
       <MetricCard label="Token" :value="formatNumber(summary.totalTokens)" :icon="Hash" />
       <MetricCard label="估算成本" :value="formatCost(summary.totalCost)" :icon="CircleDollarSign" />
       <MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`" :icon="Timer" />
-      <MetricCard label="错误次数" :value="summary.errorCalls" :icon="TriangleAlert" />
+      <MetricCard label="错误率" :value="formatPercent(summary.errorRate)" :icon="TriangleAlert" />
     </div>
 
     <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <AppCard title="按模型">
+      <AppCard title="模型排名">
         <div class="space-y-3">
-          <div v-for="row in summary.byModel" :key="row.modelName" class="flex items-center justify-between gap-4 text-sm">
+          <div v-for="row in modelRanking" :key="row.modelName" class="flex items-center justify-between gap-4 text-sm">
             <span class="truncate text-zinc-800 dark:text-zinc-100">{{ row.modelName }}</span>
-            <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ formatNumber(row.totalTokens) }} tokens · {{ formatCost(row.totalCost) }}</span>
+            <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ formatCost(row.totalCost) }} · {{ formatPercent(row.errorRate) }}</span>
           </div>
-          <AppEmpty v-if="!summary.byModel.length" description="暂无模型数据" />
+          <AppEmpty v-if="!modelRanking.length" description="暂无模型数据" />
         </div>
       </AppCard>
       <AppCard title="按模块">
@@ -90,6 +90,27 @@
       />
     </AppCard>
 
+    <AppCard title="审计日志" class="mt-4">
+      <AppTable :columns="auditColumns" :data="auditLogs" :loading="auditLoading">
+        <template #cell-resource="{ row }">
+          {{ row.resourceType }}{{ row.resourceId ? ` #${row.resourceId}` : '' }}
+        </template>
+        <template #cell-detail="{ row }">
+          <span class="line-clamp-1 break-all text-xs text-zinc-500 dark:text-zinc-400">{{ row.detail || '-' }}</span>
+        </template>
+        <template #cell-createTime="{ row }">
+          {{ formatTime(row.createTime) }}
+        </template>
+      </AppTable>
+      <AppPagination
+        v-model:page="auditPage"
+        v-model:size="auditSize"
+        :total="auditTotal"
+        class="mt-4"
+        @change="loadAuditLogs"
+      />
+    </AppCard>
+
     <AppDialog v-model="priceDialogVisible" :title="editingPrice ? '编辑模型价格' : '新增模型价格'" width="520px" @close="resetPriceForm">
       <div class="space-y-4">
         <AppFormItem label="供应商">
@@ -124,10 +145,14 @@ import { Activity, CircleDollarSign, Hash, Pencil, Plus, RefreshCw, Save, Timer,
 import { storeToRefs } from 'pinia'
 import {
   getCostSummary,
+  getModelRanking,
   listModelPrices,
+  pageAuditLogs,
   pageLLMCallLogs,
   saveModelPrice,
+  type AuditLog,
   type CostSummary,
+  type CostSummaryBucket,
   type LLMCallLog,
   type ModelPrice
 } from '@/api/observability'
@@ -155,10 +180,16 @@ const loading = ref(false)
 const priceLoading = ref(false)
 const savingPrice = ref(false)
 const calls = ref<LLMCallLog[]>([])
+const auditLogs = ref<AuditLog[]>([])
+const modelRanking = ref<CostSummaryBucket[]>([])
 const prices = ref<ModelPrice[]>([])
 const total = ref(0)
 const page = ref(1)
 const size = ref(10)
+const auditTotal = ref(0)
+const auditPage = ref(1)
+const auditSize = ref(10)
+const auditLoading = ref(false)
 const priceDialogVisible = ref(false)
 const editingPrice = ref<ModelPrice | null>(null)
 const priceForm = reactive({
@@ -174,6 +205,8 @@ const summary = ref<CostSummary>({
   totalTokens: 0,
   totalCost: 0,
   avgLatency: 0,
+  errorRate: 0,
+  successRate: 0,
   byDate: [],
   byModel: [],
   byModule: []
@@ -214,11 +247,21 @@ const priceColumns: TableColumn[] = [
   { key: 'actions', label: '操作', width: '100px', align: 'center' }
 ]
 
+const auditColumns: TableColumn[] = [
+  { key: 'action', label: '操作', width: '150px' },
+  { key: 'resource', label: '资源', width: '150px' },
+  { key: 'ip', label: 'IP', width: '130px' },
+  { key: 'requestId', label: 'Request', width: '160px' },
+  { key: 'detail', label: '详情', width: '260px' },
+  { key: 'createTime', label: '时间', width: '180px' }
+]
+
 const refresh = async () => {
   loading.value = true
   try {
     page.value = 1
-    await Promise.all([loadSummary(), loadCalls(), loadPrices()])
+    auditPage.value = 1
+    await Promise.all([loadSummary(), loadModelRanking(), loadCalls(), loadAuditLogs(), loadPrices()])
   } finally {
     loading.value = false
   }
@@ -226,6 +269,10 @@ const refresh = async () => {
 
 const loadSummary = async () => {
   summary.value = await getCostSummary({ from: filters.from, to: filters.to })
+}
+
+const loadModelRanking = async () => {
+  modelRanking.value = await getModelRanking({ from: filters.from, to: filters.to })
 }
 
 const loadCalls = async () => {
@@ -239,6 +286,22 @@ const loadCalls = async () => {
   })
   calls.value = data.records
   total.value = data.total
+}
+
+const loadAuditLogs = async () => {
+  auditLoading.value = true
+  try {
+    const data = await pageAuditLogs({
+      page: auditPage.value,
+      size: auditSize.value,
+      from: filters.from,
+      to: filters.to
+    })
+    auditLogs.value = data.records
+    auditTotal.value = data.total
+  } finally {
+    auditLoading.value = false
+  }
 }
 
 const loadPrices = async () => {
@@ -293,6 +356,7 @@ const submitPrice = async () => {
 const formatNumber = (value: number) => new Intl.NumberFormat('zh-CN').format(value || 0)
 const formatCost = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(6)}`
 const formatPrice = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(8)}`
+const formatPercent = (value: number) => `${((value || 0) * 100).toFixed(2)}%`
 const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN') : '-'
 
 onMounted(refresh)

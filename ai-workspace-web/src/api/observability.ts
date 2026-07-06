@@ -28,6 +28,19 @@ export interface ModelPrice {
   currency: string
 }
 
+export interface AuditLog {
+  id: number
+  userId?: number
+  action: string
+  resourceType: string
+  resourceId?: number
+  ip?: string
+  userAgent?: string
+  requestId?: string
+  detail?: string
+  createTime: string
+}
+
 export interface ModelPriceInput {
   provider: string
   modelName: string
@@ -53,6 +66,15 @@ export interface LLMCallLogQuery {
   to?: string
 }
 
+export interface AuditLogQuery {
+  page?: number
+  size?: number
+  action?: string
+  resourceType?: string
+  from?: string
+  to?: string
+}
+
 export interface CostSummaryQuery {
   from?: string
   to?: string
@@ -67,6 +89,8 @@ export interface CostSummaryBucket {
   totalTokens: number
   totalCost: number
   avgLatency: number
+  errorRate: number
+  successRate: number
 }
 
 export interface CostSummary {
@@ -75,6 +99,8 @@ export interface CostSummary {
   totalTokens: number
   totalCost: number
   avgLatency: number
+  errorRate: number
+  successRate: number
   byDate: CostSummaryBucket[]
   byModel: CostSummaryBucket[]
   byModule: CostSummaryBucket[]
@@ -85,6 +111,12 @@ export const pageLLMCallLogs = (params: LLMCallLogQuery) =>
 
 export const getCostSummary = (params: CostSummaryQuery) =>
   request.get<unknown, CostSummary>('/observability/cost/summary', { params })
+
+export const getModelRanking = (params: CostSummaryQuery) =>
+  request.get<unknown, CostSummaryBucket[]>('/observability/models/ranking', { params })
+
+export const pageAuditLogs = (params: AuditLogQuery) =>
+  request.get<unknown, PageResult<AuditLog>>('/observability/audit/page', { params })
 
 export const listModelPrices = () =>
   request.get<unknown, ModelPrice[]>('/observability/prices')

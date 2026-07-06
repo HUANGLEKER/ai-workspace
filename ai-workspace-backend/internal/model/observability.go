@@ -32,3 +32,18 @@ type ModelPrice struct {
 }
 
 func (ModelPrice) TableName() string { return "model_price" }
+
+// AuditLog 记录敏感操作审计信息，用于 Sprint 17 的治理与追踪。
+type AuditLog struct {
+	BaseModel
+	UserID       *int64 `gorm:"column:user_id;index:idx_audit_user_time"             json:"userId"`
+	Action       string `gorm:"column:action;size:128;not null"                      json:"action"`
+	ResourceType string `gorm:"column:resource_type;size:64;not null;index:idx_audit_resource" json:"resourceType"`
+	ResourceID   *int64 `gorm:"column:resource_id;index:idx_audit_resource"          json:"resourceId"`
+	IP           string `gorm:"column:ip;size:64"                                    json:"ip"`
+	UserAgent    string `gorm:"column:user_agent;size:512"                           json:"userAgent"`
+	RequestID    string `gorm:"column:request_id;size:128"                           json:"requestId"`
+	Detail       string `gorm:"column:detail;type:json"                              json:"detail"`
+}
+
+func (AuditLog) TableName() string { return "audit_log" }

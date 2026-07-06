@@ -67,7 +67,7 @@ Agent Team / Marketplace：`GET /api/agent/template/list`、`POST /api/agent/tem
 
 Workflow 2.0 Runtime：`POST /api/workflow/:id/run` 会创建 `workflow_run`，调用 FastAPI `/workflow/run` 后持久化 `workflow_run_step`；新增 `GET /api/workflow/run/page`、`GET /api/workflow/run/:id`、`GET /api/workflow/run/:id/steps`、`POST /api/workflow/run/:id/cancel`、`POST /api/workflow/run/:id/retry`、`GET /api/workflow/approval/list`、`POST /api/workflow/approval/:id/approve`、`POST /api/workflow/approval/:id/reject`。Run 按 `user_id` 私有隔离，Workflow 定义仍按 `create_by` 归属。
 
-Observability / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET/PUT /api/observability/prices`。Go 侧管理 `llm_call_log` 与 `model_price`，按当前 `user_id` 查询调用日志与聚合 token/latency/cost；模型价格按 provider+model upsert，写入仅管理员；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志；日志写入失败只告警，不影响原业务响应。
+Observability / Audit / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET /api/observability/models/ranking`、`GET /api/observability/audit/page`、`GET/PUT /api/observability/prices`。Go 侧管理 `llm_call_log`、`model_price` 与 `audit_log`，按当前 `user_id` 查询调用日志、审计日志与聚合 token/latency/cost/error_rate；模型价格按 provider+model upsert，写入仅管理员并记录审计；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志；日志写入失败只告警，不影响原业务响应。
 
 ## 嵌入管道（Go 侧职责）
 

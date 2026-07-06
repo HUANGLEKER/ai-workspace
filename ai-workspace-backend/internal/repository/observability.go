@@ -23,6 +23,15 @@ type ObservabilitySummaryQuery struct {
 	To   string
 }
 
+type AuditLogQuery struct {
+	PageNum      int
+	PageSize     int
+	Action       string
+	ResourceType string
+	From         string
+	To           string
+}
+
 type CostSummaryBucket struct {
 	Date        string
 	ModelName   string
@@ -41,7 +50,10 @@ type ObservabilityRepository interface {
 	PageCalls(userID int64, q ObservabilityCallQuery) (common.PageResult[model.LLMCallLog], error)
 	SummaryTotal(userID int64, q ObservabilitySummaryQuery) (CostSummaryBucket, error)
 	SummaryBuckets(userID int64, q ObservabilitySummaryQuery, groupExpr, kind string) ([]CostSummaryBucket, error)
+	ModelRanking(userID int64, q ObservabilitySummaryQuery) ([]CostSummaryBucket, error)
 	ListModelPrices(ctx context.Context) ([]model.ModelPrice, error)
+	CreateAuditLog(ctx context.Context, log *model.AuditLog) error
+	PageAuditLogs(userID int64, q AuditLogQuery) (common.PageResult[model.AuditLog], error)
 }
 
 type gormObservabilityRepo struct {
@@ -140,10 +152,45 @@ func (r *gormObservabilityRepo) SummaryBuckets(userID int64, q ObservabilitySumm
 	return rows, err
 }
 
+func (r *gormObservabilityRepo) ModelRanking(userID int64, q ObservabilitySummaryQuery) ([]CostSummaryBucket, error) {
+	base := r.applySummaryDateFilters(r.db.Model(&model.LLMCallLog{}).Where("user_id = ?", userID), q)
+	var rows []CostSummaryBucket
+	err := base.Select(`
+		model_name,
+		COUNT(*) AS total_calls,
+		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
+		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(cost), 0) AS total_cost,
+		COALESCE(AVG(latency_ms), 0) AS avg_latency`,
+	).Group("model_name").Order("total_cost DESC, total_tokens DESC, model_name").Scan(&rows).Error
+	return rows, err
+}
+
 func (r *gormObservabilityRepo) ListModelPrices(ctx context.Context) ([]model.ModelPrice, error) {
 	var prices []model.ModelPrice
 	err := r.db.WithContext(ctx).Order("provider, model_name").Find(&prices).Error
 	return prices, err
+}
+
+func (r *gormObservabilityRepo) CreateAuditLog(ctx context.Context, log *model.AuditLog) error {
+	return r.db.WithContext(ctx).Create(log).Error
+}
+
+func (r *gormObservabilityRepo) PageAuditLogs(userID int64, q AuditLogQuery) (common.PageResult[model.AuditLog], error) {
+	pg := common.PageQuery{PageNum: q.PageNum, PageSize: q.PageSize}
+	pg.Normalize()
+	db := r.applyAuditFilters(r.db.Model(&model.AuditLog{}).Where("user_id = ?", userID), q)
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return common.PageResult[model.AuditLog]{}, err
+	}
+	var rows []model.AuditLog
+	if err := db.Order("create_time DESC, id DESC").Offset(pg.Offset()).Limit(pg.PageSize).Find(&rows).Error; err != nil {
+		return common.PageResult[model.AuditLog]{}, err
+	}
+	return common.PageResult[model.AuditLog]{
+		Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: rows,
+	}, nil
 }
 
 func (r *gormObservabilityRepo) applyCallFilters(db *gorm.DB, q ObservabilityCallQuery) *gorm.DB {
@@ -167,4 +214,14 @@ func (r *gormObservabilityRepo) applySummaryDateFilters(db *gorm.DB, q Observabi
 		db = db.Where("date(create_time) <= ?", q.To)
 	}
 	return db
+}
+
+func (r *gormObservabilityRepo) applyAuditFilters(db *gorm.DB, q AuditLogQuery) *gorm.DB {
+	if q.Action != "" {
+		db = db.Where("action = ?", q.Action)
+	}
+	if q.ResourceType != "" {
+		db = db.Where("resource_type = ?", q.ResourceType)
+	}
+	return r.applySummaryDateFilters(db, ObservabilitySummaryQuery{From: q.From, To: q.To})
 }

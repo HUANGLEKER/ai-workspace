@@ -57,6 +57,15 @@ type ObservabilitySummaryQuery struct {
 	To   string
 }
 
+type AuditLogQuery struct {
+	PageNum      int
+	PageSize     int
+	Action       string
+	ResourceType string
+	From         string
+	To           string
+}
+
 type CostSummaryBucket struct {
 	Date        string  `json:"date,omitempty"`
 	ModelName   string  `json:"modelName,omitempty"`
@@ -66,6 +75,8 @@ type CostSummaryBucket struct {
 	TotalTokens int64   `json:"totalTokens"`
 	TotalCost   float64 `json:"totalCost"`
 	AvgLatency  float64 `json:"avgLatency"`
+	ErrorRate   float64 `json:"errorRate"`
+	SuccessRate float64 `json:"successRate"`
 }
 
 type CostSummary struct {
@@ -74,6 +85,8 @@ type CostSummary struct {
 	TotalTokens int64               `json:"totalTokens"`
 	TotalCost   float64             `json:"totalCost"`
 	AvgLatency  float64             `json:"avgLatency"`
+	ErrorRate   float64             `json:"errorRate"`
+	SuccessRate float64             `json:"successRate"`
 	ByDate      []CostSummaryBucket `json:"byDate"`
 	ByModel     []CostSummaryBucket `json:"byModel"`
 	ByModule    []CostSummaryBucket `json:"byModule"`
@@ -91,6 +104,17 @@ type ModelPriceInput struct {
 	InputPricePer1K  float64 `json:"inputPricePer1k"`
 	OutputPricePer1K float64 `json:"outputPricePer1k"`
 	Currency         string  `json:"currency"`
+}
+
+type AuditLogInput struct {
+	UserID       int64
+	Action       string
+	ResourceType string
+	ResourceID   int64
+	IP           string
+	UserAgent    string
+	RequestID    string
+	Detail       any
 }
 
 func (s *ObservabilityService) UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error {
@@ -184,6 +208,54 @@ func (s *ObservabilityService) PageCalls(userID int64, q ObservabilityCallQuery)
 	return s.repo.PageCalls(userID, repository.ObservabilityCallQuery(q))
 }
 
+func (s *ObservabilityService) RecordAuditFromContext(ctx context.Context, input AuditLogInput) (*model.AuditLog, error) {
+	action := strings.TrimSpace(input.Action)
+	resourceType := strings.TrimSpace(input.ResourceType)
+	if action == "" || resourceType == "" {
+		return nil, common.NewBizError(common.CodeBadRequest, "审计操作和资源类型不能为空")
+	}
+	requestID := input.RequestID
+	if requestID == "" {
+		requestID = reqid.From(ctx)
+	}
+	var userID *int64
+	if input.UserID > 0 {
+		v := input.UserID
+		userID = &v
+	}
+	var resourceID *int64
+	if input.ResourceID > 0 {
+		v := input.ResourceID
+		resourceID = &v
+	}
+	detail := "{}"
+	if input.Detail != nil {
+		data, err := json.Marshal(input.Detail)
+		if err != nil {
+			return nil, common.NewBizError(common.CodeBadRequest, "审计详情必须可序列化为 JSON")
+		}
+		detail = string(data)
+	}
+	log := &model.AuditLog{
+		UserID:       userID,
+		Action:       action,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		IP:           strings.TrimSpace(input.IP),
+		UserAgent:    strings.TrimSpace(input.UserAgent),
+		RequestID:    requestID,
+		Detail:       detail,
+	}
+	if err := s.repo.CreateAuditLog(ctx, log); err != nil {
+		return nil, err
+	}
+	return log, nil
+}
+
+func (s *ObservabilityService) PageAuditLogs(userID int64, q AuditLogQuery) (common.PageResult[model.AuditLog], error) {
+	return s.repo.PageAuditLogs(userID, repository.AuditLogQuery(q))
+}
+
 func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQuery) (CostSummary, error) {
 	total, err := s.repo.SummaryTotal(userID, repository.ObservabilitySummaryQuery(q))
 	if err != nil {
@@ -196,6 +268,7 @@ func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQ
 		TotalCost:   round6(total.TotalCost),
 		AvgLatency:  round6(total.AvgLatency),
 	}
+	summary.ErrorRate, summary.SuccessRate = rates(summary.TotalCalls, summary.ErrorCalls)
 	if summary.ByDate, err = s.summaryBuckets(userID, q, "date(create_time)", "date"); err != nil {
 		return CostSummary{}, err
 	}
@@ -206,6 +279,18 @@ func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQ
 		return CostSummary{}, err
 	}
 	return summary, nil
+}
+
+func (s *ObservabilityService) ModelRanking(userID int64, q ObservabilitySummaryQuery) ([]CostSummaryBucket, error) {
+	repoRows, err := s.repo.ModelRanking(userID, repository.ObservabilitySummaryQuery(q))
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]CostSummaryBucket, len(repoRows))
+	for i, row := range repoRows {
+		rows[i] = costSummaryBucketFromRepo(row)
+	}
+	return normalizeSummaryBuckets(rows), nil
 }
 
 func (s *ObservabilityService) ListModelPrices(ctx context.Context) ([]model.ModelPrice, error) {
@@ -227,13 +312,46 @@ func (s *ObservabilityService) summaryBuckets(userID int64, q ObservabilitySumma
 	}
 	rows := make([]CostSummaryBucket, len(repoRows))
 	for i, row := range repoRows {
-		rows[i] = CostSummaryBucket(row)
+		rows[i] = costSummaryBucketFromRepo(row)
 	}
 	for i := range rows {
-		rows[i].TotalCost = round6(rows[i].TotalCost)
-		rows[i].AvgLatency = round6(rows[i].AvgLatency)
+		normalizeSummaryBucket(&rows[i])
 	}
 	return rows, nil
+}
+
+func costSummaryBucketFromRepo(row repository.CostSummaryBucket) CostSummaryBucket {
+	return CostSummaryBucket{
+		Date:        row.Date,
+		ModelName:   row.ModelName,
+		Module:      row.Module,
+		TotalCalls:  row.TotalCalls,
+		ErrorCalls:  row.ErrorCalls,
+		TotalTokens: row.TotalTokens,
+		TotalCost:   row.TotalCost,
+		AvgLatency:  row.AvgLatency,
+	}
+}
+
+func normalizeSummaryBuckets(rows []CostSummaryBucket) []CostSummaryBucket {
+	for i := range rows {
+		normalizeSummaryBucket(&rows[i])
+	}
+	return rows
+}
+
+func normalizeSummaryBucket(row *CostSummaryBucket) {
+	row.TotalCost = round6(row.TotalCost)
+	row.AvgLatency = round6(row.AvgLatency)
+	row.ErrorRate, row.SuccessRate = rates(row.TotalCalls, row.ErrorCalls)
+}
+
+func rates(totalCalls, errorCalls int64) (float64, float64) {
+	if totalCalls == 0 {
+		return 0, 0
+	}
+	errorRate := round6(float64(errorCalls) / float64(totalCalls))
+	return errorRate, round6(1 - errorRate)
 }
 
 func round6(v float64) float64 {

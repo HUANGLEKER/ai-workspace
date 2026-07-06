@@ -182,6 +182,8 @@ func registerObservabilityRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/observability")
 	g.GET("/calls/page", handler.PageLLMCallLogs)
 	g.GET("/cost/summary", handler.CostSummary)
+	g.GET("/models/ranking", handler.ModelRanking)
+	g.GET("/audit/page", handler.PageAuditLogs)
 	g.GET("/prices", handler.ListModelPrices)
 	g.PUT("/prices", middleware.AdminRequired(), handler.SaveModelPrice)
 }
