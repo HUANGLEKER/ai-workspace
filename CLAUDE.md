@@ -82,7 +82,7 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 - 前端：vitest（`pnpm test`），覆盖 utils/api/composables。
 - Go 后端：`go test ./...`，service 层已有覆盖。
 - AI 服务：unittest 覆盖 rerank、Hybrid Search/RRF、MeiliSearch 客户端、Memory extract/search/context builder；CI 暂为 uv 冻结安装 + 导入冒烟。
-- CI（`.github/workflows/ci.yml`）：Go gofmt/vet/test/build、前端 vue-tsc/vitest/build、AI 服务 uv 冻结安装 + 导入冒烟。
+- CI（`.github/workflows/ci.yml`）：Go gofmt/vet/test/build、前端 OpenAPI 契约校验 + vue-tsc/vitest/build、AI 服务 uv 冻结安装 + 导入冒烟。
 
 ## 跨服务契约（关键，改任一端都要核对）
 
@@ -158,6 +158,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 15. Sprint 15 ✓ —— Evaluation Center：数据集、用例、实验运行、Prompt/RAG/Agent/Workflow 目标评测、报告与对比
 16. Sprint 16 ✓ —— Plugin / Webhook / SDK：Plugin Manifest 导入、Webhook HMAC 签名触发 Workflow、OpenAPI spec 与 TS/Python SDK 生成脚本
 17. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
+18. Sprint 18A ✓ —— Contract Gates：`pnpm run openapi:check` 校验 OpenAPI、Plugin/Webhook 外部路径与 SDK 生成脚本，并接入 CI
 
 # Superpowers-ZH 中文增强版
 

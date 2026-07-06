@@ -8,7 +8,8 @@
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "openapi:check": "node ../scripts/check-openapi-contract.mjs"
   },
   "dependencies": {
     "@vue-flow/background": "^1.3.2",

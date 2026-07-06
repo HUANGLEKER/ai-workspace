@@ -464,7 +464,7 @@ flowchart TB
 - 容器化整栈：先 `infra` 后 `app --build`，统一从 nginx 入口 `:3000` 访问。
 - **CI 门禁**（`.github/workflows/ci.yml`，push/PR 到 master/main 触发）：
   - **Go**：`gofmt` 检查 → `go vet` → `go test` → `go build`
-  - **前端**：`pnpm install --frozen-lockfile` → `vue-tsc --noEmit` → `vitest run` → `vite build`
+  - **前端**：`pnpm install --frozen-lockfile` → `pnpm run openapi:check` → `vue-tsc --noEmit` → `vitest run` → `vite build`
   - **AI 服务**：`uv sync --frozen` → 导入冒烟（路由装配 + 配置加载）
 - **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory、Evaluation 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory tests.test_evaluation tests.test_enterprise_rag`。
 

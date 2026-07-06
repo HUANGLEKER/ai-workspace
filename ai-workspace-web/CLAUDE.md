@@ -15,6 +15,7 @@ pnpm build                    # 生产构建（先 vue-tsc 再 vite build）
 pnpm exec vue-tsc --noEmit    # 仅类型检查
 pnpm test                     # vitest run（单元测试）
 pnpm test:watch               # vitest watch
+pnpm run openapi:check        # Sprint 18A：校验 OpenAPI / SDK 外部契约
 ```
 
 ## UI 规范（强约束）
@@ -54,6 +55,7 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 - Evaluation Center 页面位于 `views/evaluation/*`，API 封装在 `api/eval.ts`，导航入口为“评测”。包含评测数据集创建、用例管理、实验启动、实验列表、报告详情与实验对比（LLM-as-a-judge、精确匹配和目标指标详情展示）。
 - Plugin 页面位于 `views/plugin/index.vue`，API 封装在 `api/plugin.ts`。Sprint 16A 支持导入 Plugin Manifest，后端会生成 Tool Center HTTP 工具；页面只负责 manifest JSON 导入、插件列表和删除。
 - Webhook 页面位于 `views/webhook/index.vue`，API 封装在 `api/webhook.ts`。Sprint 16B 支持创建 Workflow 触发端点、查看事件记录，外部系统用 `POST /api/webhook/trigger/:path` + HMAC 签名触发。
+- Sprint 18A 新增 `pnpm run openapi:check`，用于校验根目录 `openapi/ai-workspace.v1.yaml` 与 SDK 生成脚本覆盖 Plugin/Webhook 外部契约；CI 会在类型检查和 vitest 前运行。
 
 ## 打包
 
@@ -63,4 +65,4 @@ Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消�
 
 ## 测试
 
-vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）或前后端接口封装后请跑对应 spec；新增/调整 API 路径时优先补 `api/__tests__` 中的路径契约测试，例如 `api/__tests__/memory.spec.ts`、`api/__tests__/agent-team.spec.ts`、`api/__tests__/observability.spec.ts`、`api/__tests__/eval.spec.ts`。
+vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）或前后端接口封装后请跑对应 spec；新增/调整 API 路径时优先补 `api/__tests__` 中的路径契约测试，例如 `api/__tests__/memory.spec.ts`、`api/__tests__/agent-team.spec.ts`、`api/__tests__/observability.spec.ts`、`api/__tests__/eval.spec.ts`。外部 OpenAPI / SDK 契约变更同时运行 `pnpm run openapi:check`。

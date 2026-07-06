@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const root = resolve(__dirname, '../../..')
@@ -17,5 +18,16 @@ describe('SDK/OpenAPI assets', () => {
     const sh = readFileSync(resolve(root, '../scripts/generate-sdk.sh'), 'utf-8')
     expect(ps).toContain('openapi-generator-cli')
     expect(sh).toContain('openapi-generator-cli')
+  })
+
+  it('提供 OpenAPI 契约校验入口', () => {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf-8'))
+    expect(pkg.scripts['openapi:check']).toBe('node ../scripts/check-openapi-contract.mjs')
+
+    const output = execFileSync(process.execPath, [resolve(root, '../scripts/check-openapi-contract.mjs')], {
+      cwd: root,
+      encoding: 'utf-8',
+    })
+    expect(output).toContain('OpenAPI contract check passed')
   })
 })
