@@ -18,7 +18,7 @@
 | **私有知识库 + RAG** | 上传文档自动向量化，问答时检索增强，答案可溯源（来源引用） |
 | **Memory Center** | 抽取长期偏好、项目事实、约束和决策，语义召回后注入 Chat/RAG/Agent/Workflow 上下文 |
 | **Agent Team + Marketplace** | 系统角色模板可导入为个人 Agent，Agent Team 可编排多角色运行并持久化 step trace |
-| **可编排自动化** | 通过 Agent（工具调用循环）、Workflow（LangGraph 画布）、Cron Job 实现任务自动化 |
+| **可编排自动化** | 通过 Agent（工具调用循环）、Workflow 2.0 Runtime（Vue Flow 画布、Run/Step/Approval 持久化、条件/循环/并行/重试/等待/审批等节点）、Cron Job 实现任务自动化 |
 | **调用观测与成本治理** | Chat、RAG、Agent、Agent Team、Workflow 记录 LLM 调用日志，按用户查询 token、延迟、错误率、模型排名与基于模型价格的成本估算；管理员可维护 provider+model 单价并产生审计日志 |
 | **评测中心** | 提供评测数据集、评测用例、实验运行、报告与实验对比能力，支持 Prompt/RAG/Agent/Workflow 目标评测、LLM-as-a-judge 评分与精确匹配 |
 | **可扩展工具生态** | 内置工具中心 + MCP（Model Context Protocol）服务器注册表，按需为 Agent 装配能力 |
@@ -358,7 +358,7 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Memory** | `/api/memory/page` · `GET /api/memory/:id` · `POST /api/memory/add` · `PUT /api/memory/:id` · `DELETE /api/memory/:id` · `/extract` · `/search` · `/:id/disable` | 用户私有 `user_id` · 长期记忆/会话记忆/语义记忆 · ChromaDB `memory_center` collection · Chat/RAG/Agent/Workflow `useMemory` |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
 | **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` + `/template/*` + `/team/*` + `/run/:id/steps` | 用户私有 · HTTP/MCP 工具循环 · Marketplace 模板导入 · Agent Team 运行轨迹 |
-| **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` + `/run/page` + `/run/:id/steps` + cancel/retry + approval approve/reject | Workflow 2.0 Runtime；start/llm/http/search/end + condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Run/Step/Approval 持久化 |
+| **Workflow** | `/api/workflow/`（list/get/add/update/delete）+ `POST /api/workflow/{id}/run` + `/run/page` + `/run/:id` + `/run/:id/steps` + cancel/retry + approval list/approve/reject | Sprint 13 Workflow 2.0 Runtime；definition 为 Vue Flow 画布 JSON；FastAPI engine 支持 start/llm/http/search/end + condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 Run/Step/Approval |
 | **Job** | `/api/job/`（+ run/log/clean）| 仅管理员，cron 调度 |
 | **Prompt / Tool / MCP** | `/api/prompt/` · `/api/tool/` · `/api/mcp/`（list/get/add/update/delete，MCP 另有 `test/{id}`）| 用户私有；prompt 经 `/` PromptPicker 打通 chat / 知识库问答 |
 | **Monitor/Dashboard** | `GET /api/dashboard/stats` · `/api/monitor/server` · `/api/monitor/health` · `/health` | server/health 仅管理员，依赖探测覆盖 Redis/FastAPI/MinIO/MeiliSearch |

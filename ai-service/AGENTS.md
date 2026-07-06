@@ -61,6 +61,12 @@ token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'
 - `tests.test_workflow_runtime`：Workflow 2.0 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点运行时契约
 - `tests.test_evaluation`：Prompt/RAG/Agent/Workflow 评测目标调用、summary/result 契约与指标
 
+改动 Workflow 2.0 Runtime 后请跑：
+
+```bash
+uv run python -m unittest tests.test_workflow_runtime
+```
+
 改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后请跑：
 
 ```bash

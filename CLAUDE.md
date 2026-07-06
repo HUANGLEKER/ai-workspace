@@ -114,7 +114,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
 - **Monitor / Observability**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— server/health 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch；`/api/observability/calls/page`、`/api/observability/cost/summary`、`/api/observability/models/ranking`、`/api/observability/audit/page`、`GET/PUT /api/observability/prices` 返回当前用户 LLM 调用日志、token/latency/status/error_rate、模型排名、审计日志与模型价格成本估算，模型价格写入仅管理员并记录审计。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志，记录失败不影响原请求。
 - **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`。Sprint 12 新增 Marketplace 与 Team：`GET /template/list`、`POST /template/import`、`GET /team/page`、`GET /team/:id`、`POST /team/add`、`PUT /team/:id`、`DELETE /team/:id`、`POST /team/:id/run`、`GET /run/:id/steps`。
-- **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。Sprint 13 Workflow 2.0 Runtime：`definition` 为 Vue Flow 画布 JSON，FastAPI `engine.py` 支持 start/llm/http/search/end 与 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 `workflow_run`、`workflow_run_step`、`workflow_approval`，并提供 `/run/page`、`/run/:id/steps`、cancel/retry、approval approve/reject
+- **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。Sprint 13 Workflow 2.0 Runtime：`definition` 为 Vue Flow 画布 JSON，FastAPI `engine.py` 支持 start/llm/http/search/end 与 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 `workflow_run`、`workflow_run_step`、`workflow_approval`，并提供 `/run/page`、`/run/:id`、`/run/:id/steps`、cancel/retry、approval list/approve/reject。Run 按 `user_id` 私有隔离，Workflow 定义按 `create_by` 归属。
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
 - **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
 - **Tool**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON
@@ -153,8 +153,9 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 10. Sprint 10 ✓ —— 后端迁移至 Go（Gin + GORM），替换 Spring Boot
 11. Sprint 11 ✓ —— Memory Center：长期记忆、语义召回、Context Builder、Chat/RAG/Agent/Workflow `useMemory`
 12. Sprint 12 ✓ —— Multi-Agent 与 Agent Marketplace：系统角色模板、模板导入、Agent Team CRUD、基础 Team Run 与 step trace
-13. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
-14. Sprint 15 ✓ —— Evaluation Center：数据集、用例、实验运行、Prompt/RAG/Agent/Workflow 目标评测、报告与对比
+13. Sprint 13 ✓ —— Workflow 2.0 Runtime：Run/Step/Approval 持久化、条件/分支/循环/并行/重试/等待/审批/Webhook/Memory/RAG/Agent/Transform/Code 节点、取消/重试/审批流
+14. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
+15. Sprint 15 ✓ —— Evaluation Center：数据集、用例、实验运行、Prompt/RAG/Agent/Workflow 目标评测、报告与对比
 
 # Superpowers-ZH 中文增强版
 
