@@ -89,6 +89,12 @@ const router = createRouter({
           meta: { title: '工具中心' }
         },
         {
+          path: 'plugin',
+          name: 'Plugin',
+          component: () => import('@/views/plugin/index.vue'),
+          meta: { title: '插件平台' }
+        },
+        {
           path: 'mcp',
           name: 'Mcp',
           component: () => import('@/views/mcp/index.vue'),

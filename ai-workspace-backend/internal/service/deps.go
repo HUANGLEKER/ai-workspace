@@ -74,6 +74,7 @@ func Init() {
 	MemorySvc = NewMemoryService(db, fastapi.Client)
 	PromptSvc = NewPromptService(db)
 	ToolSvc = NewToolService(db)
+	PluginSvc = NewPluginService(db)
 	MCPSvc = NewMCPService(db)
 	UserSvc = NewUserService(db, minioStore{})
 	JobSvc = NewJobService(db)

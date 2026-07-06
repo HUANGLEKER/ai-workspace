@@ -31,7 +31,7 @@ make migrate-version         # 查看当前 schema migration 版本
 - `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/memory/file/agent/agent_team/workflow/job/prompt/tool/mcp/user/monitor/dashboard/observability/eval）；`sse.go` 为 SSE 透传
 - `service/` —— 业务编排层：处理鉴权后的业务规则、FastAPI/MinIO/调度器调用，持有 repository 接口，不直接写 GORM 查询
 - `model/` —— GORM 模型（软删除走 `gorm.io/plugin/soft_delete` **milli 模式**）
-- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow/Observability/Eval 的查询、分页、聚合、状态更新与事务删除；KB repository 还负责替换写入 Sprint 14 `kb_chunk_metadata`、`kb_entity`、`kb_relation`；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
+- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/Plugin/MCP/Workflow/Observability/Eval 的查询、分页、聚合、状态更新与事务删除；KB repository 还负责替换写入 Sprint 14 `kb_chunk_metadata`、`kb_entity`、`kb_relation`；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
 - `router/` —— `router.go` 分层 public → auth → admin；`register.go` 注册各模块
 - `middleware/` —— JWT、CORS、RequestLogger、Recovery、AdminRequired、RateLimit、RequestID
 - `config/` —— Viper 配置加载，全局 `config.Global`
@@ -72,6 +72,8 @@ Workflow 2.0 Runtime（Sprint 13）：`POST /api/workflow/:id/run` 会创建 `wo
 Observability / Audit / Cost 基础版：`GET /api/observability/calls/page`、`GET /api/observability/cost/summary`、`GET /api/observability/models/ranking`、`GET /api/observability/audit/page`、`GET/PUT /api/observability/prices`。Go 侧管理 `llm_call_log`、`model_price` 与 `audit_log`，按当前 `user_id` 查询调用日志、审计日志与聚合 token/latency/cost/error_rate；模型价格按 provider+model upsert，写入仅管理员并记录审计；`model_price` 缺失时成本回退 0。FastAPI 不读 MySQL。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志；日志写入失败只告警，不影响原业务响应。
 
 Evaluation Center 评测中心：`/api/eval/dataset/*`、`/api/eval/case/*`、`/api/eval/experiment/*`。Go 侧提供资源增删查改并绑定归属 `create_by`。`POST /api/eval/experiment/run` 先校验数据集归属，再创建 RUNNING 实验并异步调用 FastAPI `POST /eval/run`；FastAPI 返回 `summary` 与带 `caseId` 的 results 后，Go 按 `caseId` 回写 `eval_result` 并更新实验状态为 SUCCESS/FAILED。`POST /api/eval/experiment/:id/compare` 可对比两个当前用户实验的平均分、延迟与 token 差值。
+
+Plugin Manifest（Sprint 16A）：`/api/plugin/list`、`GET /api/plugin/:id`、`POST /api/plugin/import`、`DELETE /api/plugin/:id`。Go 侧保存私有 `plugin` 记录，导入 manifest 时事务性生成同属用户的 `tool` HTTP 工具，工具名格式 `<plugin>.<tool>`，Agent 仍通过现有 Tool Center 解析工具。
 
 ## 嵌入管道（Go 侧职责）
 

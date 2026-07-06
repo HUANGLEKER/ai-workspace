@@ -27,12 +27,23 @@ type PromptRepository interface {
 }
 
 type ToolRepository interface {
+	DB() *gorm.DB
 	ListByUser(userID int64) ([]model.Tool, error)
 	FindOwned(id, userID int64) (*model.Tool, error)
 	Create(t *model.Tool) error
+	CreateBatch(items []model.Tool) error
 	Save(t *model.Tool) error
 	DeleteByID(id int64) error
 	ListEnabledByNames(userID int64, names []string) ([]model.Tool, error)
+}
+
+type PluginRepository interface {
+	DB() *gorm.DB
+	ListByUser(userID int64) ([]model.Plugin, error)
+	FindOwned(id, userID int64) (*model.Plugin, error)
+	Create(p *model.Plugin) error
+	DeleteByID(id int64) error
+	CreateWithTools(plugin *model.Plugin, tools []model.Tool) error
 }
 
 type MCPRepository interface {
@@ -66,6 +77,10 @@ type WorkflowRepository interface {
 type agentRepo struct{ repo OwnedRepository[model.Agent] }
 type promptRepo struct{ repo OwnedRepository[model.Prompt] }
 type toolRepo struct{ repo OwnedRepository[model.Tool] }
+type pluginRepo struct {
+	repo OwnedRepository[model.Plugin]
+	db   *gorm.DB
+}
 type mcpRepo struct {
 	repo OwnedRepository[model.McpServer]
 }
@@ -84,6 +99,10 @@ func NewPromptRepository(db *gorm.DB) PromptRepository {
 
 func NewToolRepository(db *gorm.DB) ToolRepository {
 	return &toolRepo{repo: NewOwnedRepository[model.Tool](db)}
+}
+
+func NewPluginRepository(db *gorm.DB) PluginRepository {
+	return &pluginRepo{repo: NewOwnedRepository[model.Plugin](db), db: db}
 }
 
 func NewMCPRepository(db *gorm.DB) MCPRepository {
@@ -126,15 +145,46 @@ func (r *promptRepo) DeleteByID(id int64) error    { return r.repo.DeleteByID(id
 func (r *toolRepo) ListByUser(userID int64) ([]model.Tool, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
 }
+func (r *toolRepo) DB() *gorm.DB { return r.repo.DB() }
 func (r *toolRepo) FindOwned(id, userID int64) (*model.Tool, error) {
 	return r.repo.FindOwned(id, userID, "tool")
 }
 func (r *toolRepo) Create(t *model.Tool) error { return r.repo.Create(t) }
-func (r *toolRepo) Save(t *model.Tool) error   { return r.repo.Save(t) }
-func (r *toolRepo) DeleteByID(id int64) error  { return r.repo.DeleteByID(id) }
+func (r *toolRepo) CreateBatch(items []model.Tool) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return r.repo.DB().Create(&items).Error
+}
+func (r *toolRepo) Save(t *model.Tool) error  { return r.repo.Save(t) }
+func (r *toolRepo) DeleteByID(id int64) error { return r.repo.DeleteByID(id) }
 func (r *toolRepo) ListEnabledByNames(userID int64, names []string) ([]model.Tool, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB {
 		return q.Where("name IN ? AND enabled = 1", names)
+	})
+}
+
+func (r *pluginRepo) DB() *gorm.DB { return r.db }
+func (r *pluginRepo) ListByUser(userID int64) ([]model.Plugin, error) {
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+}
+func (r *pluginRepo) FindOwned(id, userID int64) (*model.Plugin, error) {
+	return r.repo.FindOwned(id, userID, "plugin")
+}
+func (r *pluginRepo) Create(p *model.Plugin) error { return r.repo.Create(p) }
+func (r *pluginRepo) DeleteByID(id int64) error    { return r.repo.DeleteByID(id) }
+func (r *pluginRepo) CreateWithTools(plugin *model.Plugin, tools []model.Tool) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(plugin).Error; err != nil {
+			return err
+		}
+		if len(tools) == 0 {
+			return nil
+		}
+		for index := range tools {
+			tools[index].CreateBy = plugin.CreateBy
+		}
+		return tx.Create(&tools).Error
 	})
 }
 

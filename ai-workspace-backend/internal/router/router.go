@@ -41,6 +41,7 @@ func Setup(r *gin.Engine) {
 	registerMemoryRoutes(auth)
 	registerPromptRoutes(auth)
 	registerToolRoutes(auth)
+	registerPluginRoutes(auth)
 	registerMCPRoutes(auth)
 	registerDashboardRoutes(auth)
 	registerObservabilityRoutes(auth)

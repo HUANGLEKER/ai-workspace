@@ -33,7 +33,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{},
 		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
-		&model.Agent{}, &model.McpServer{},
+		&model.Agent{}, &model.Tool{}, &model.McpServer{}, &model.Plugin{},
 		&model.AgentTemplate{}, &model.AgentTeam{}, &model.AgentRun{}, &model.AgentRunStep{},
 		&model.EvalDataset{}, &model.EvalCase{}, &model.EvalExperiment{}, &model.EvalResult{},
 	); err != nil {

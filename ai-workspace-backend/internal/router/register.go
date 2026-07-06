@@ -158,6 +158,14 @@ func registerToolRoutes(rg *gin.RouterGroup) {
 	g.DELETE("/delete/:id", handler.DeleteTool)
 }
 
+func registerPluginRoutes(rg *gin.RouterGroup) {
+	g := rg.Group("/plugin")
+	g.GET("/list", handler.ListPlugins)
+	g.GET("/:id", handler.GetPlugin)
+	g.POST("/import", handler.ImportPlugin)
+	g.DELETE("/:id", handler.DeletePlugin)
+}
+
 func registerMCPRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/mcp")
 	g.GET("/list", handler.ListMCPs)

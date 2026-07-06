@@ -117,7 +117,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。Sprint 13 Workflow 2.0 Runtime：`definition` 为 Vue Flow 画布 JSON，FastAPI `engine.py` 支持 start/llm/http/search/end 与 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 `workflow_run`、`workflow_run_step`、`workflow_approval`，并提供 `/run/page`、`/run/:id`、`/run/:id/steps`、cancel/retry、approval list/approve/reject。Run 按 `user_id` 私有隔离，Workflow 定义按 `create_by` 归属。
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
 - **Prompt**：`/api/prompt/`（list/get/add/update/delete）—— 私有。与 chat/RAG 打通：输入框 `/` 唤起 `PromptPicker`，可插入或「设为会话系统提示词」（写 `chat_session`/`rag_session` 的 `system_prompt`）
-- **Tool**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON
+- **Tool / Plugin**：`/api/tool/`（list/get/add/update/delete）—— 私有；`tool_type` http/builtin，`config` 为 JSON。Sprint 16A 新增 `/api/plugin/list`、`GET /api/plugin/:id`、`POST /api/plugin/import`、`DELETE /api/plugin/:id`，导入 Plugin Manifest 后自动生成 Tool Center HTTP 工具（名称 `<plugin>.<tool>`）。
 - **MCP**：`/api/mcp/`（list/get/add/update/delete + `POST /test/{id}`）—— 私有；`transport` sse/stdio
 - **Evaluation Center**：`/api/eval/`（dataset/page, dataset/add, case/page, case/add, experiment/page, experiment/:id/report, experiment/:id/compare, experiment/run）—— 评测数据集、用例和实验；私有归属 `create_by`；Go 异步调用 FastAPI `/eval/run` 执行 Prompt/RAG/Agent/Workflow 目标评测，支持 LLM-as-a-judge、精确匹配、目标指标、报告与实验对比。
 
@@ -134,7 +134,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - `agent`（`tools` JSON 数组）、`agent_template`、`agent_team`、`agent_run`、`agent_run_step` —— Agent / Agent Team / Marketplace（Team 归属 `create_by`，Run 归属 `user_id`，step trace 可查询）
 - `workflow`（`definition` JSON）
 - `sys_job`/`sys_job_log` —— cron + 日志（`sys_job.status` 0=运行/1=暂停；`sys_job_log` 无 `deleted`、物理删除、仅 `create_time`）
-- `prompt`、`tool`、`mcp_server`（`transport` sse/stdio）
+- `prompt`、`tool`、`plugin`、`mcp_server`（`transport` sse/stdio）
 - `eval_dataset`/`eval_case`/`eval_experiment`/`eval_result` —— 评测中心数据（归属 `create_by`，`eval_experiment.status` RUNNING/SUCCESS/FAILED，`eval_result` 存储 metrics 评分）
 
 所有表用 `BIGINT AUTO_INCREMENT` 主键、`deleted BIGINT` 软删除（GORM soft_delete **milli 模式**：0=未删，非 0=删除毫秒时间戳）、`utf8mb4`。`sys_user`/`sys_role` 唯一键为复合 `(username, deleted)`/`(role_code, deleted)`，软删后可重建同名。时间戳由 GORM 自动填充（`sys_job_log` 例外）。
@@ -156,6 +156,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 13. Sprint 13 ✓ —— Workflow 2.0 Runtime：Run/Step/Approval 持久化、条件/分支/循环/并行/重试/等待/审批/Webhook/Memory/RAG/Agent/Transform/Code 节点、取消/重试/审批流
 14. Sprint 14 ✓ —— Enterprise RAG：精确引用（页码/Sheet/offset/quote）、表格 QA 元数据、轻量 Graph RAG entity/relation 持久化与 sources 展示
 15. Sprint 15 ✓ —— Evaluation Center：评测数据集、评测用例、评测实验、Prompt/RAG/Agent/Workflow 目标执行、LLM-as-a-judge、精确匹配、实验报告与对比
+16. Sprint 16A ✓ —— Plugin Manifest：插件清单导入、私有 plugin 资源、manifest tools 自动生成 Tool Center HTTP 工具
 17. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
 
 # Superpowers-ZH 中文增强版

@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Plug,
+  Puzzle,
   Sparkles,
   Timer,
   Users,
@@ -60,6 +61,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { path: '/file', title: '文件中心', icon: Folder },
       { path: '/tool', title: '工具中心', icon: Wrench },
+      { path: '/plugin', title: '插件平台', icon: Puzzle },
       { path: '/mcp', title: 'MCP 服务', icon: Plug }
     ]
   },
