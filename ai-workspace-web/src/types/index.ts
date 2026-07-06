@@ -163,6 +163,17 @@ export interface RagSource {
   file_name: string
   content: string
   score: number
+  chunk_id?: string
+  page_no?: number
+  sheet_name?: string
+  section_title?: string
+  start_offset?: number
+  end_offset?: number
+  token_count?: number
+  quote?: string
+  source_kind?: 'text' | 'table' | string
+  entities?: string[]
+  relations?: Array<Record<string, unknown>>
   /** rerank 精排分数（启用 rerank 时存在） */
   rerank_score?: number
   /** 是否被答案实际引用（命中来源高亮） */

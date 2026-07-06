@@ -13,6 +13,8 @@
       >
         <span class="shrink-0 text-xs text-zinc-400">[{{ sIdx + 1 }}]</span>
         <span class="flex-1 truncate">{{ src.file_name || '未知文档' }}</span>
+        <AppTag v-if="citationLabel(src)" variant="info">{{ citationLabel(src) }}</AppTag>
+        <AppTag v-if="src.source_kind === 'table'" variant="warning">表格</AppTag>
         <AppTag v-if="src.cited" variant="success">已引用</AppTag>
         <AppTag v-if="src.rerank_score != null" variant="warning">精排 {{ (src.rerank_score * 100).toFixed(0) }}</AppTag>
         <AppTag variant="info">相关度 {{ (src.score * 100).toFixed(0) }}%</AppTag>
@@ -21,6 +23,12 @@
       <CollapsibleContent
         class="mt-1 max-h-[200px] overflow-y-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-3 py-2 text-sm leading-relaxed text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400"
       >
+        <div v-if="src.quote" class="mb-2 border-l-2 border-emerald-300 pl-2 text-zinc-700 dark:border-emerald-700 dark:text-zinc-200">
+          {{ src.quote }}
+        </div>
+        <div v-if="src.entities?.length" class="mb-2 flex flex-wrap gap-1">
+          <AppTag v-for="entity in src.entities.slice(0, 6)" :key="entity" variant="info">{{ entity }}</AppTag>
+        </div>
         {{ src.content }}
       </CollapsibleContent>
     </CollapsibleRoot>
@@ -38,4 +46,13 @@ import { AppTag } from '@/components/ui'
 import type { RagSource } from '@/types'
 
 defineProps<{ sources: RagSource[] }>()
+
+function citationLabel(src: RagSource) {
+  const parts: string[] = []
+  if (src.page_no != null) parts.push(`p.${src.page_no}`)
+  if (src.sheet_name) parts.push(src.sheet_name)
+  if (src.section_title && src.section_title !== src.sheet_name) parts.push(src.section_title)
+  if (src.start_offset != null && src.end_offset != null) parts.push(`${src.start_offset}-${src.end_offset}`)
+  return parts.slice(0, 3).join(' · ')
+}
 </script>

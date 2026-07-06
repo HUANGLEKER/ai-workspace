@@ -15,7 +15,7 @@
 | 目标 | 说明 |
 |---|---|
 | **统一 AI 入口** | 一个账号体系（RBAC）下完成对话、检索、内容生成、自动化等全部 AI 任务 |
-| **私有知识库 + RAG** | 上传文档自动向量化，问答时检索增强，答案可溯源（来源引用） |
+| **私有知识库 + Enterprise RAG** | 上传文档自动向量化，问答时检索增强，答案可溯源；支持页码/Sheet/偏移精确引用、表格 QA 元数据与轻量 Graph RAG 实体关系 |
 | **Memory Center** | 抽取长期偏好、项目事实、约束和决策，语义召回后注入 Chat/RAG/Agent/Workflow 上下文 |
 | **Agent Team + Marketplace** | 系统角色模板可导入为个人 Agent，Agent Team 可编排多角色运行并持久化 step trace |
 | **可编排自动化** | 通过 Agent（工具调用循环）、Workflow 2.0 Runtime（Vue Flow 画布、Run/Step/Approval 持久化、条件/循环/并行/重试/等待/审批等节点）、Cron Job 实现任务自动化 |
@@ -33,7 +33,7 @@
 
 ## 2. 技术架构
 
-三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过 Context Builder 注入各类 AI 调用。
+三层架构：**Vue3 前端 → Go/Gin 后端（REST + RBAC + 业务逻辑）→ FastAPI AI 服务（全部 LLM 交互）**。Go 层永不直接调用 LLM；FastAPI 永不直接读 MySQL。两者通过内网 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank；Sprint 14 起索引阶段会生成 chunk 精确引用元数据、表格 Sheet/列信息与轻量实体关系，FastAPI 将结果回传 Go 后持久化到 MySQL。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过 Context Builder 注入各类 AI 调用。
 
 ### 架构图
 
@@ -354,7 +354,7 @@ make swag        # = swag init -g cmd/server/main.go -o docs（生成 docs/ 下 
 | **Auth** | `POST /api/auth/login` · `/logout` · `GET /api/auth/info` | 返回 roles / mustChangePwd |
 | **用户管理** | `/api/user/`（page/add/update/delete/status）| 仅管理员，bcrypt 密码 |
 | **Chat** | `POST /api/chat/send`（SSE）· `/api/chat/session/`（CRUD）| 滚动摘要降 token |
-| **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· ChromaDB + MeiliSearch Hybrid Search · RRF 融合 + 可选 rerank · 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库 |
+| **KB/RAG** | `/api/kb/` · `/api/document/` · `POST /api/rag/chat`（SSE）· `/api/rag/rebuild` · `/api/rag/session/`（CRUD + 历史/清空 + `:id/prompt` 会话提示词）| 问答会话持久化（`rag_session`/`rag_message`）· ChromaDB + MeiliSearch Hybrid Search · RRF 融合 + 可选 rerank · 多轮上下文 · 提示词中心打通 · 答案带来源引用帧并落库；sources 可携带 `page_no`/`sheet_name`/offset/quote/entities/relations |
 | **Memory** | `/api/memory/page` · `GET /api/memory/:id` · `POST /api/memory/add` · `PUT /api/memory/:id` · `DELETE /api/memory/:id` · `/extract` · `/search` · `/:id/disable` | 用户私有 `user_id` · 长期记忆/会话记忆/语义记忆 · ChromaDB `memory_center` collection · Chat/RAG/Agent/Workflow `useMemory` |
 | **Files** | `/api/file/`（MinIO，presign 1h）| 大小/扩展名/真实 MIME 校验 |
 | **Agent** | `/api/agent/`（list/get/add/update/delete）+ `POST /api/agent/{id}/run` + `POST /api/agent/{id}/run/stream` + `/template/*` + `/team/*` + `/run/:id/steps` | 用户私有 · HTTP/MCP 工具循环 · Marketplace 模板导入 · Agent Team 运行轨迹 |
@@ -407,7 +407,7 @@ erDiagram
 |---|---|---|
 | **RBAC** | `sys_user` · `sys_role` · `sys_user_role` · `sys_menu` · `sys_role_menu` | 用户/角色/菜单权限；`role_code` 带 `ROLE_` 前缀；`must_change_pwd` 强制改密；`api_key` 加密存储 |
 | **Chat** | `chat_session` · `chat_message` · `chat_model` | 会话/消息（`user_id`）；`summary`+`summary_upto_id` 滚动摘要；`chat_model` 多模型路由（Go 管理）|
-| **知识库** | `kb_knowledge_base` · `kb_document` · `kb_chunk_task` | RAG 管道（`create_by`）；`status` PENDING→PROCESSING→DONE/FAILED；`task_status` PENDING/RUNNING/SUCCESS/FAILED；嵌入分批防 OOM；同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；`embeddingReconcileJob` 对账自愈卡死文档 |
+| **知识库** | `kb_knowledge_base` · `kb_document` · `kb_chunk_task` · `kb_chunk_metadata` · `kb_entity` · `kb_relation` | RAG 管道（`create_by`）；`status` PENDING→PROCESSING→DONE/FAILED；`task_status` PENDING/RUNNING/SUCCESS/FAILED；嵌入分批防 OOM；同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；保存精确引用、表格元数据与轻量图谱；`embeddingReconcileJob` 对账自愈卡死文档 |
 | **知识库问答** | `rag_session` · `rag_message` | 问答会话/消息（`user_id`，每会话绑定 `kb_id`）；与 chat 同构、独立成表；`rag_session.system_prompt` 会话级提示词（来自提示词中心）；`rag_message.sources` 存来源引用 JSON；多轮取最近 N 条历史 |
 | **Memory** | `memory_item` · `memory_embedding_task` | 记忆元数据与向量构建状态（`user_id`）；`status` 1=启用、0=禁用；FastAPI 维护 ChromaDB `memory_center` 向量集合 |
 | **文件** | `file_info` | 文件中心，归属列 `upload_by` |
@@ -458,7 +458,7 @@ flowchart TB
   - **Go**：`gofmt` 检查 → `go vet` → `go test` → `go build`
   - **前端**：`pnpm install --frozen-lockfile` → `vue-tsc --noEmit` → `vitest run` → `vite build`
   - **AI 服务**：`uv sync --frozen` → 导入冒烟（路由装配 + 配置加载）
-- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory、Evaluation 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory tests.test_evaluation`。
+- **AI 服务本地回归**：改动 RAG 检索、MeiliSearch 客户端、Memory、Evaluation 或 rerank 逻辑后运行 `uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_memory tests.test_evaluation tests.test_enterprise_rag`。
 
 ### 9.3 生产环境（加固清单）
 
@@ -479,7 +479,7 @@ flowchart TB
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
 - **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 GORM model、repository、migration、`init.sql` 与必要测试数据；新增基础设施依赖要同步配置结构、监控探测和前端展示。
-- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
+- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在索引返回中携带 chunk 引用、表格与图谱元数据；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 
 ---

@@ -22,6 +22,8 @@ import (
 
 // EmbeddingCaller 是 KB 服务对 FastAPI 客户端的最小依赖面（嵌入构建/向量删除）。
 type EmbeddingCaller interface {
+	PostForData(ctx context.Context, path string, body any) (json.RawMessage, error)
+	PostForDataWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error)
 	Send(ctx context.Context, path string, body any, timeout time.Duration) error
 	SendMethod(ctx context.Context, method, path string, body any, timeout time.Duration) error
 }

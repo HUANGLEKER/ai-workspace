@@ -32,8 +32,8 @@ FastAPI 用 **Redis DB 1**（Go 后端用 DB 0）。**切换嵌入模型后必�
 ## 模块结构（`app/`）
 
 - `chat/` —— LLM 调用、SSE 流式（`POST /chat`）；流尾补 `{type:'usage'}` 帧
-- `rag/` —— Hybrid Search + 答案生成（`POST /rag/chat`）。检索由 `graph.py` 的 **LangGraph StateGraph** 编排：`recall`（本地召回：ChromaDB 向量召回 + MeiliSearch 关键词召回，RRF 融合）与 `web`（联网搜索，按 `enable_web_search` 短路）并行 fan-out → `merge`（合并 + `rerank.py` 精排）产出 `sources`。生成在图外做 token 流式，保住「先发 sources 帧再逐 token」契约。`service.py` 负责上下文拼接 / 流式生成 / 引用对齐。注入顺序：`system_prompt`（角色/风格）→ RAG 引用规则+上下文 → history → 当前问题（引用规则离问题最近）。检索仅用当前 `question`，history 仅注入生成阶段。
-- `embedding/` —— 切片、嵌入、写 ChromaDB 与 MeiliSearch（`POST /embedding/build`、`DELETE /embedding/delete`）。`service.py:_load_document` 按扩展名分发 loader：pdf→`PyPDFLoader`、doc/docx→`Docx2txtLoader`、xls/xlsx→自定义 `_load_excel`（xlsx 用 openpyxl 只读、xls 用 xlrd），其余按纯文本。**支持的扩展名须与后端 `config.yaml` 的 `doc_exts` 白名单及前端 `accept` 三处对齐**。按 `EMBED_BATCH_SIZE`(64) 分批嵌入 + 分批 upsert 防 OOM。
+- `rag/` —— Hybrid Search + 答案生成（`POST /rag/chat`）。检索由 `graph.py` 的 **LangGraph StateGraph** 编排：`recall`（本地召回：ChromaDB 向量召回 + MeiliSearch 关键词召回，RRF 融合）与 `web`（联网搜索，按 `enable_web_search` 短路）并行 fan-out → `merge`（合并 + `rerank.py` 精排）产出 `sources`。sources 兼容旧索引，并可带 `page_no`、`sheet_name`、`start_offset`、`end_offset`、`quote`、`source_kind`、`entities`、`relations`。生成在图外做 token 流式，保住「先发 sources 帧再逐 token」契约。`service.py` 负责上下文拼接 / 流式生成 / 引用对齐。注入顺序：`system_prompt`（角色/风格）→ RAG 引用规则+上下文 → history → 当前问题（引用规则离问题最近）。检索仅用当前 `question`，history 仅注入生成阶段。
+- `embedding/` —— 切片、嵌入、写 ChromaDB 与 MeiliSearch（`POST /embedding/build`、`DELETE /embedding/delete`）。`service.py:_load_document` 按扩展名分发 loader：pdf→`PyPDFLoader`、doc/docx→`Docx2txtLoader`、xls/xlsx→自定义 `_load_excel`（xlsx 用 openpyxl 只读、xls 用 xlrd，并输出 table-aware markdown、Sheet/列/行数元数据），其余按纯文本。Sprint 14 起响应回传 `chunks`/`entities`/`relations`，包含精确引用、表格 QA 与轻量 Graph RAG 元数据，供 Go 持久化。**支持的扩展名须与后端 `config.yaml` 的 `doc_exts` 白名单及前端 `accept` 三处对齐**。按 `EMBED_BATCH_SIZE`(64) 分批嵌入 + 分批 upsert 防 OOM。
 - `memory/` —— Memory Center 内部能力（`POST /memory/extract`、`/memory/search`、`/memory/build`，`DELETE /memory/delete`）：抽取候选记忆、写入/删除 ChromaDB `memory_center` collection、按 `user_id`/scope/status 语义召回，并通过 `context_builder.py` 注入 Chat/RAG/Agent/Workflow。FastAPI 不读 MySQL，只处理 Go 传入的内容和 metadata。
 - `agent/` —— 工具调用 agent（`POST /agent/run`）：绑定 `HttpToolSpec` 构建的 HTTP 工具（`httpx` 执行）+ 经 `langchain-mcp-adapters`（`MultiServerMCPClient`）从 SSE MCP 加载的工具，跑有界 think→act 循环，返回答案与 `steps` 轨迹。Sprint 12 另提供 `POST /agent/team/run`，按 Go 传入的 team config 产出多 Agent step trace。MCP 导入做保护，缺库时服务仍可运行。
 - `workflow/` —— Workflow 2.0 Runtime（`POST /workflow/run`）。`engine.py` 从入口沿出边执行画布图 JSON，支持 start/llm/http/search/end 以及 Sprint 13 节点 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；节点输出以 id 存变量表供下游 `{{nodeId}}` 引用，definition 为空回退默认单节点 LLM。
@@ -61,6 +61,7 @@ token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'
 - `tests.test_agent_team`：Agent Team 基础编排、max_steps 与 step trace 契约
 - `tests.test_workflow_runtime`：Workflow 2.0 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点运行时契约
 - `tests.test_evaluation`：Prompt/RAG/Agent/Workflow 评测目标调用、summary/result 契约与指标
+- `tests.test_enterprise_rag`：Sprint 14 精确引用、表格段解析与轻量 Graph RAG 元数据
 
 改动 Workflow 2.0 Runtime 后请跑：
 
@@ -71,7 +72,7 @@ uv run python -m unittest tests.test_workflow_runtime
 改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后请跑：
 
 ```bash
-uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client
+uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_enterprise_rag
 ```
 
 改动 Evaluation Center 后请跑：

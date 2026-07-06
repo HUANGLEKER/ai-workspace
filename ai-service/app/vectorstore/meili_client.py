@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+from typing import Any, Optional
 
 import httpx
 
@@ -21,6 +22,16 @@ class MeiliChunk:
     chunk_index: int
     file_name: str
     content: str
+    page_no: Optional[int] = None
+    sheet_name: Optional[str] = None
+    section_title: Optional[str] = None
+    start_offset: int = 0
+    end_offset: int = 0
+    token_count: int = 0
+    quote: str = ""
+    source_kind: str = "text"
+    entities: Optional[list[str]] = None
+    relations: Optional[list[dict[str, Any]]] = None
 
 
 def _headers() -> dict[str, str]:
@@ -74,7 +85,7 @@ async def _ensure_index(client: httpx.AsyncClient) -> None:
 
     response = await client.put(_index_url("/settings/filterable-attributes"), json=["kb_id", "document_id"])
     response.raise_for_status()
-    response = await client.put(_index_url("/settings/searchable-attributes"), json=["content", "file_name"])
+    response = await client.put(_index_url("/settings/searchable-attributes"), json=["content", "file_name", "sheet_name", "section_title"])
     response.raise_for_status()
 
 
@@ -113,7 +124,11 @@ async def search_chunks(kb_id: str, query: str, top_k: int) -> list[SourceDocume
         "q": query,
         "limit": top_k,
         "filter": _filter_eq("kb_id", kb_id),
-        "attributesToRetrieve": ["document_id", "file_name", "content", "chunk_id", "chunk_index"],
+        "attributesToRetrieve": [
+            "document_id", "file_name", "content", "chunk_id", "chunk_index",
+            "page_no", "sheet_name", "section_title", "start_offset", "end_offset",
+            "token_count", "quote", "source_kind", "entities", "relations",
+        ],
     }
     async with httpx.AsyncClient(headers=_headers(), timeout=settings.web_search_timeout) as client:
         await _ensure_index(client)
@@ -131,6 +146,16 @@ async def search_chunks(kb_id: str, query: str, top_k: int) -> list[SourceDocume
                 content=str(hit.get("content", "")),
                 score=round(1.0 / (rank + 1), 4),
                 chunk_id=chunk_id,
+                page_no=hit.get("page_no"),
+                sheet_name=hit.get("sheet_name"),
+                section_title=hit.get("section_title"),
+                start_offset=hit.get("start_offset"),
+                end_offset=hit.get("end_offset"),
+                token_count=hit.get("token_count"),
+                quote=hit.get("quote"),
+                source_kind=str(hit.get("source_kind") or "text"),
+                entities=hit.get("entities") or [],
+                relations=hit.get("relations") or [],
             )
         )
     return sources

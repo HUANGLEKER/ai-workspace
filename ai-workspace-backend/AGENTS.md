@@ -31,7 +31,7 @@ make migrate-version         # 查看当前 schema migration 版本
 - `handler/` —— Gin handler，对应各业务模块（auth/chat/kb/rag/memory/file/agent/agent_team/workflow/job/prompt/tool/mcp/user/monitor/dashboard/observability/eval）；`sse.go` 为 SSE 透传
 - `service/` —— 业务编排层：处理鉴权后的业务规则、FastAPI/MinIO/调度调器，持有 repository 接口，不直接写 GORM 查询
 - `model/` —— GORM 模型（软删除走 `gorm.io/plugin/soft_delete` **milli 模式**）
-- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow/Observability/Eval 的查询、分页、聚合、状态更新与事务删除；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
+- `repository/` —— DAO 层：专用 repository 封装 Chat/KB/File/User/Usage/Dashboard/Job/RAG/Memory/Agent/AgentTeam/Prompt/Tool/MCP/Workflow/Observability/Eval 的查询、分页、聚合、状态更新与事务删除；KB repository 还负责替换写入 Sprint 14 `kb_chunk_metadata`、`kb_entity`、`kb_relation`；泛型 `OwnedRepository[T]`（`owned.go`）统一用户私有资源 CRUD 与归属语义
 - `router/` —— `router.go` 分层 public → auth → admin；`register.go` 注册各模块
 - `middleware/` —— JWT、CORS、RequestLogger、Recovery、AdminRequired、RateLimit、RequestID
 - `config/` —— Viper 配置加载，全局 `config.Global`
@@ -60,6 +60,8 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`、`/api/agent/{id}/run/stream`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。完整端点清单见根 `AGENTS.md`。
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除。新增 list/get/update/delete 必须继续走 repository 归属校验，并同步前端 `src/api/*.ts` 封装与路径契约测试。
+
+KB/RAG：Go 侧保存 `kb_knowledge_base`、`kb_document`、`kb_chunk_task`，并在 Sprint 14 保存 `kb_chunk_metadata`、`kb_entity`、`kb_relation`。`buildEmbedding` 调 FastAPI `/embedding/build` 后解码 `chunks`/`entities`/`relations`，在同一 repository 事务中替换旧元数据；FastAPI 仍不读 MySQL。
 
 Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/add`、`PUT /api/memory/:id`、`DELETE /api/memory/:id`、`POST /api/memory/extract`、`POST /api/memory/search`、`POST /api/memory/:id/disable`。Go 侧保存 `memory_item` 与 `memory_embedding_task`，并调用 FastAPI `/memory/*` 构建/删除/召回向量；Chat/RAG/Agent/Workflow 请求体支持 `useMemory`，召回失败 fail-open。
 

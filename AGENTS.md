@@ -31,7 +31,7 @@ This file provides guidance to Codex when working with code in this repository.
 
 ## 架构
 
-三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过统一 Context Builder 注入 Chat/RAG/Agent/Workflow。
+三层架构：Vue3 前端 → Go/Gin 后端（REST API）→ FastAPI AI 服务。Go 层负责鉴权 / RBAC / 业务逻辑；FastAPI 负责所有 LLM 交互。**后端不读 LLM，FastAPI 不读 MySQL**，二者经 `pkg/fastapi/` 统一客户端 HTTP 通信。RAG 本地召回由 ChromaDB 向量检索 + MeiliSearch 关键词检索组成，经 RRF 融合后可再 rerank；Sprint 14 Enterprise RAG 索引阶段生成页码/Sheet/offset/quote 精确引用、表格元数据与轻量实体关系，FastAPI 回传后由 Go 持久化。Memory Center 元数据落 MySQL，语义向量由 FastAPI 写入 ChromaDB 独立 collection，并通过统一 Context Builder 注入 Chat/RAG/Agent/Workflow。
 
 ```
 Vue3 (3000) → Go/Gin (8080) → FastAPI (8001) → [Redis, ChromaDB, MeiliSearch, MinIO] → LLM
@@ -109,7 +109,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **Auth**：`POST /api/auth/login`、`/logout`、`GET /api/auth/info`
 - **用户管理**：`/api/user/`（page/add/update/delete/status）—— 仅管理员；bcrypt，更新时用户名不可变
 - **Chat**：`POST /api/chat/send`（SSE），会话 CRUD `/api/chat/session/`
-- **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序。
+- **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序；sources 可携带 `page_no`/`sheet_name`/offset/quote/source_kind/entities/relations，用于精确引用、表格 QA 与 Graph RAG 展示。
 - **Memory**：`/api/memory/page`、`GET /:id`、`POST /add`、`PUT /:id`、`DELETE /:id`、`POST /extract`、`POST /search`、`POST /:id/disable`。元数据私有归属 `user_id`；语义向量由 FastAPI 写入 ChromaDB `memory_center` collection；Chat/RAG/Agent/Workflow 请求可用 `useMemory` 召回并注入上下文。
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
 - **Monitor / Observability**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— server/health 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch；`/api/observability/calls/page`、`/api/observability/cost/summary`、`/api/observability/models/ranking`、`/api/observability/audit/page`、`GET/PUT /api/observability/prices` 返回当前用户 LLM 调用日志、token/latency/status/error_rate、模型排名、审计日志与模型价格成本估算，模型价格写入仅管理员并记录审计。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志，记录失败不影响原请求。
@@ -127,7 +127,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - `usage_daily` —— 按用户/日聚合的用量统计，仪表盘数据源
 - `llm_call_log`/`model_price`/`audit_log` —— v2 Observability / Audit / Cost 基础版；`llm_call_log.user_id` 隔离当前用户调用记录，记录 Chat/RAG/Agent/Agent Team/Workflow 的 module/model/token/latency/status/request_id/trace_id；`model_price` 按 provider+model 维护每 1k token 输入/输出价格，可由管理员在调用观测页维护，未配置价格时成本回退 0；`audit_log` 记录敏感治理操作（如模型价格维护）的 action/resource/ip/user_agent/request_id/detail
 - `chat_session`/`chat_message`/`chat_model` —— chat。`chat_session.summary`+`summary_upto_id` 为滚动摘要（超 `summarizeThreshold`(40) 时 Go 异步调 FastAPI `/chat/summarize` 压缩旧消息）；上下文 = system prompt + summary + id>summary_upto_id 的最近消息。`chat_model` 由 Go 完全管理，FastAPI 不读 MySQL。
-- `kb_knowledge_base`/`kb_document`/`kb_chunk_task` —— 知识库 + RAG 管道
+- `kb_knowledge_base`/`kb_document`/`kb_chunk_task`/`kb_chunk_metadata`/`kb_entity`/`kb_relation` —— 知识库 + Enterprise RAG 管道；chunk metadata 保存页码、Sheet、offset、quote、source_kind，entity/relation 保存轻量 Graph RAG 元数据
 - `rag_session`/`rag_message` —— 知识库问答（与 chat 同构独立成表，归属 `user_id`、绑 `kb_id`、`system_prompt`、`sources` JSON）；多轮取最近 N 条历史，不做滚动摘要
 - `memory_item`/`memory_embedding_task` —— Memory Center（归属 `user_id`）；长期偏好、画像、项目事实、约束、决策和会话记忆；`status` 1=启用、0=禁用；构建任务 `PENDING/RUNNING/SUCCESS/FAILED`
 - `file_info` —— 文件中心（`upload_by`）
@@ -154,8 +154,9 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 11. Sprint 11 ✓ —— Memory Center：长期记忆、语义召回、Context Builder、Chat/RAG/Agent/Workflow `useMemory`
 12. Sprint 12 ✓ —— Multi-Agent 与 Agent Marketplace：系统角色模板、模板导入、Agent Team CRUD、基础 Team Run 与 step trace
 13. Sprint 13 ✓ —— Workflow 2.0 Runtime：Run/Step/Approval 持久化、条件/分支/循环/并行/重试/等待/审批/Webhook/Memory/RAG/Agent/Transform/Code 节点、取消/重试/审批流
-14. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
+14. Sprint 14 ✓ —— Enterprise RAG：精确引用（页码/Sheet/offset/quote）、表格 QA 元数据、轻量 Graph RAG entity/relation 持久化与 sources 展示
 15. Sprint 15 ✓ —— Evaluation Center：评测数据集、评测用例、评测实验、Prompt/RAG/Agent/Workflow 目标执行、LLM-as-a-judge、精确匹配、实验报告与对比
+17. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
 
 # Superpowers-ZH 中文增强版
 

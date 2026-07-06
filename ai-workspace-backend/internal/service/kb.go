@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -31,6 +32,48 @@ type KBService struct {
 
 const maxEmbeddingConcurrency = 5
 
+type embeddingBuildResponse struct {
+	DocumentID string                   `json:"document_id"`
+	ChunkCount int                      `json:"chunk_count"`
+	Status     string                   `json:"status"`
+	Chunks     []embeddingChunkMetadata `json:"chunks"`
+	Entities   []embeddingGraphEntity   `json:"entities"`
+	Relations  []embeddingGraphRelation `json:"relations"`
+}
+
+type embeddingChunkMetadata struct {
+	DocumentID   string         `json:"document_id"`
+	ChunkID      string         `json:"chunk_id"`
+	ChunkIndex   int            `json:"chunk_index"`
+	FileName     string         `json:"file_name"`
+	PageNo       *int           `json:"page_no"`
+	SheetName    string         `json:"sheet_name"`
+	SectionTitle string         `json:"section_title"`
+	StartOffset  int            `json:"start_offset"`
+	EndOffset    int            `json:"end_offset"`
+	TokenCount   int            `json:"token_count"`
+	Quote        string         `json:"quote"`
+	SourceKind   string         `json:"source_kind"`
+	Metadata     map[string]any `json:"metadata"`
+}
+
+type embeddingGraphEntity struct {
+	Name       string         `json:"name"`
+	EntityType string         `json:"entity_type"`
+	DocumentID string         `json:"document_id"`
+	ChunkID    string         `json:"chunk_id"`
+	Metadata   map[string]any `json:"metadata"`
+}
+
+type embeddingGraphRelation struct {
+	Source       string         `json:"source"`
+	Target       string         `json:"target"`
+	RelationType string         `json:"relation_type"`
+	DocumentID   string         `json:"document_id"`
+	ChunkID      string         `json:"chunk_id"`
+	Metadata     map[string]any `json:"metadata"`
+}
+
 // NewKBService 构造知识库服务
 func NewKBService(db *gorm.DB, ai EmbeddingCaller, store ObjectStore) *KBService {
 	return &KBService{repo: repository.NewKBRepository(db), ai: ai, store: store, embeddingSem: make(chan struct{}, maxEmbeddingConcurrency)}
@@ -57,6 +100,75 @@ func (s *KBService) setEmbeddingTaskStatus(taskID int64, values map[string]any) 
 	if err := s.repo.UpdateEmbeddingTask(taskID, values); err != nil {
 		zap.L().Error("更新嵌入任务状态失败", zap.Int64("taskId", taskID), zap.Error(err))
 	}
+}
+
+func kbMetadataJSON(value map[string]any) string {
+	if len(value) == 0 {
+		return "{}"
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
+}
+
+func enterpriseMetadataFromEmbedding(kbID, documentID int64, response embeddingBuildResponse) ([]model.KbChunkMetadata, []model.KbEntity, []model.KbRelation) {
+	chunks := make([]model.KbChunkMetadata, 0, len(response.Chunks))
+	for _, chunk := range response.Chunks {
+		sourceKind := chunk.SourceKind
+		if sourceKind == "" {
+			sourceKind = "text"
+		}
+		chunks = append(chunks, model.KbChunkMetadata{
+			KbID:         kbID,
+			DocumentID:   documentID,
+			ChunkID:      chunk.ChunkID,
+			ChunkIndex:   chunk.ChunkIndex,
+			FileName:     chunk.FileName,
+			PageNo:       chunk.PageNo,
+			SheetName:    chunk.SheetName,
+			SectionTitle: chunk.SectionTitle,
+			StartOffset:  chunk.StartOffset,
+			EndOffset:    chunk.EndOffset,
+			TokenCount:   chunk.TokenCount,
+			Quote:        chunk.Quote,
+			SourceKind:   sourceKind,
+			Metadata:     kbMetadataJSON(chunk.Metadata),
+		})
+	}
+	entities := make([]model.KbEntity, 0, len(response.Entities))
+	for _, entity := range response.Entities {
+		entityType := entity.EntityType
+		if entityType == "" {
+			entityType = "term"
+		}
+		entities = append(entities, model.KbEntity{
+			KbID:       kbID,
+			DocumentID: documentID,
+			ChunkID:    entity.ChunkID,
+			Name:       entity.Name,
+			EntityType: entityType,
+			Metadata:   kbMetadataJSON(entity.Metadata),
+		})
+	}
+	relations := make([]model.KbRelation, 0, len(response.Relations))
+	for _, relation := range response.Relations {
+		relationType := relation.RelationType
+		if relationType == "" {
+			relationType = "co_occurs"
+		}
+		relations = append(relations, model.KbRelation{
+			KbID:         kbID,
+			DocumentID:   documentID,
+			ChunkID:      relation.ChunkID,
+			Source:       relation.Source,
+			Target:       relation.Target,
+			RelationType: relationType,
+			Metadata:     kbMetadataJSON(relation.Metadata),
+		})
+	}
+	return chunks, entities, relations
 }
 
 // ListByUser 查询当前用户拥有的所有知识库
@@ -272,13 +384,29 @@ func (s *KBService) buildEmbedding(doc *model.KbDocument) {
 		"file_name":   doc.FileName,
 	}
 
-	// 嵌入操作可能耗时较长，给 5 分钟超时
-	err := s.ai.Send(context.Background(), "/embedding/build", body, 5*time.Minute)
+	// 嵌入操作可能耗时较长；FastAPI 返回 chunk/entity/relation 元数据后由 Go 落 MySQL。
+	raw, err := s.ai.PostForDataWithTimeout(context.Background(), "/embedding/build", body, 5*time.Minute)
 	if err != nil {
 		zap.L().Error("嵌入失败", zap.Int64("docId", doc.ID), zap.Error(err))
 		s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
 		s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
 		return
+	}
+	var response embeddingBuildResponse
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &response); err != nil {
+			zap.L().Error("解析嵌入响应失败", zap.Int64("docId", doc.ID), zap.Error(err))
+			s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
+			s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
+			return
+		}
+		chunks, entities, relations := enterpriseMetadataFromEmbedding(doc.KbID, doc.ID, response)
+		if err := s.repo.ReplaceEnterpriseRAGMetadata(doc.KbID, doc.ID, chunks, entities, relations); err != nil {
+			zap.L().Error("保存 RAG 元数据失败", zap.Int64("docId", doc.ID), zap.Error(err))
+			s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
+			s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
+			return
+		}
 	}
 
 	s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusDone)

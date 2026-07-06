@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -65,6 +67,7 @@ func TestBuildEmbeddingSuccess(t *testing.T) {
 	s, ai, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
+	ai.postData = json.RawMessage(`{"document_id":"` + strconv.FormatInt(doc.ID, 10) + `","chunk_count":1,"status":"success"}`)
 
 	s.buildEmbedding(doc)
 
@@ -80,6 +83,68 @@ func TestBuildEmbeddingSuccess(t *testing.T) {
 	kbDB(s).Where("document_id = ?", doc.ID).First(&task)
 	if task.TaskStatus != model.TaskStatusSuccess {
 		t.Fatalf("任务状态应为 SUCCESS，实际 %s", task.TaskStatus)
+	}
+}
+
+func TestBuildEmbeddingPersistsEnterpriseRagMetadata(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
+	ai.postData = json.RawMessage(`{
+		"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
+		"chunk_count":1,
+		"status":"success",
+		"chunks":[{
+			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0",
+			"chunk_index":0,
+			"file_name":"a.txt",
+			"page_no":2,
+			"sheet_name":"Sheet1",
+			"section_title":"Intro",
+			"start_offset":4,
+			"end_offset":28,
+			"token_count":5,
+			"quote":"Alpha relates to Beta.",
+			"source_kind":"table"
+		}],
+		"entities":[{
+			"name":"Alpha",
+			"entity_type":"term",
+			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0"
+		}],
+		"relations":[{
+			"source":"Alpha",
+			"target":"Beta",
+			"relation_type":"co_occurs",
+			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0"
+		}]
+	}`)
+
+	s.buildEmbedding(doc)
+
+	var chunk model.KbChunkMetadata
+	if err := kbDB(s).Where("document_id = ?", doc.ID).First(&chunk).Error; err != nil {
+		t.Fatalf("应保存 chunk metadata: %v", err)
+	}
+	if chunk.PageNo == nil || *chunk.PageNo != 2 || chunk.SheetName != "Sheet1" || chunk.SourceKind != "table" {
+		t.Fatalf("chunk metadata 字段错误: %+v", chunk)
+	}
+	var entity model.KbEntity
+	if err := kbDB(s).Where("document_id = ?", doc.ID).First(&entity).Error; err != nil {
+		t.Fatalf("应保存 entity: %v", err)
+	}
+	if entity.Name != "Alpha" || entity.ChunkID != strconv.FormatInt(doc.ID, 10)+"_0" {
+		t.Fatalf("entity 字段错误: %+v", entity)
+	}
+	var relation model.KbRelation
+	if err := kbDB(s).Where("document_id = ?", doc.ID).First(&relation).Error; err != nil {
+		t.Fatalf("应保存 relation: %v", err)
+	}
+	if relation.Source != "Alpha" || relation.Target != "Beta" {
+		t.Fatalf("relation 字段错误: %+v", relation)
 	}
 }
 

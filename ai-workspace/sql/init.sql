@@ -238,6 +238,78 @@ CREATE TABLE `kb_chunk_task` (
   KEY `idx_document_id` (`document_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档切片任务表';
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `kb_chunk_metadata`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `kb_chunk_metadata` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `document_id` bigint NOT NULL COMMENT '文档ID',
+  `chunk_id` varchar(100) NOT NULL COMMENT '切片ID',
+  `chunk_index` int NOT NULL DEFAULT '0' COMMENT '切片序号',
+  `file_name` varchar(255) DEFAULT '' COMMENT '文件名',
+  `page_no` int DEFAULT NULL COMMENT '页码',
+  `sheet_name` varchar(255) DEFAULT '' COMMENT '工作表名',
+  `section_title` varchar(255) DEFAULT '' COMMENT '章节标题',
+  `start_offset` int NOT NULL DEFAULT '0' COMMENT '起始字符偏移',
+  `end_offset` int NOT NULL DEFAULT '0' COMMENT '结束字符偏移',
+  `token_count` int NOT NULL DEFAULT '0' COMMENT '估算 token 数',
+  `quote` text COMMENT '短引用片段',
+  `source_kind` varchar(50) NOT NULL DEFAULT 'text' COMMENT 'text/table',
+  `metadata` json DEFAULT NULL COMMENT '扩展元数据',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_kb_chunk_metadata_kb_id` (`kb_id`),
+  KEY `idx_kb_chunk_metadata_document_id` (`document_id`),
+  KEY `idx_kb_chunk_metadata_chunk_id` (`chunk_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG切片引用元数据表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `kb_entity`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `kb_entity` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `document_id` bigint NOT NULL COMMENT '文档ID',
+  `chunk_id` varchar(100) NOT NULL COMMENT '切片ID',
+  `name` varchar(255) NOT NULL COMMENT '实体名称',
+  `entity_type` varchar(50) NOT NULL DEFAULT 'term' COMMENT '实体类型',
+  `metadata` json DEFAULT NULL COMMENT '扩展元数据',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_kb_entity_kb_id` (`kb_id`),
+  KEY `idx_kb_entity_document_id` (`document_id`),
+  KEY `idx_kb_entity_chunk_id` (`chunk_id`),
+  KEY `idx_kb_entity_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG图谱实体表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `kb_relation`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `kb_relation` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `document_id` bigint NOT NULL COMMENT '文档ID',
+  `chunk_id` varchar(100) NOT NULL COMMENT '切片ID',
+  `source` varchar(255) NOT NULL COMMENT '源实体',
+  `target` varchar(255) NOT NULL COMMENT '目标实体',
+  `relation_type` varchar(50) NOT NULL DEFAULT 'co_occurs' COMMENT '关系类型',
+  `metadata` json DEFAULT NULL COMMENT '扩展元数据',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_kb_relation_kb_id` (`kb_id`),
+  KEY `idx_kb_relation_document_id` (`document_id`),
+  KEY `idx_kb_relation_chunk_id` (`chunk_id`),
+  KEY `idx_kb_relation_source` (`source`),
+  KEY `idx_kb_relation_target` (`target`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG图谱关系表';
+/*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_document`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;

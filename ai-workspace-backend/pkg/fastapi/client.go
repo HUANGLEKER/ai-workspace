@@ -74,6 +74,20 @@ func Init(cfg config.FastAPIConfig) {
 // 适用于 Agent/Workflow 运行等需要完整响应体的场景。
 func (c *fastapiClient) PostForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
 	resp, err := c.doPost(ctx, c.httpClient, path, body)
+	return c.decodeDataResponse(resp, err)
+}
+
+// PostForDataWithTimeout 与 PostForData 相同，但允许调用方为长耗时任务设置独立超时。
+func (c *fastapiClient) PostForDataWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error) {
+	client := &http.Client{
+		Transport: c.httpClient.Transport,
+		Timeout:   timeout,
+	}
+	resp, err := c.doPost(ctx, client, path, body)
+	return c.decodeDataResponse(resp, err)
+}
+
+func (c *fastapiClient) decodeDataResponse(resp *http.Response, err error) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}

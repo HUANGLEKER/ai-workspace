@@ -25,6 +25,7 @@ type KBRepository interface {
 	UpdateDocumentStatus(docID int64, status string) error
 	CreateEmbeddingTask(task *model.KbChunkTask) error
 	UpdateEmbeddingTask(taskID int64, values map[string]any) error
+	ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error
 	RecoverInterruptedTasks() (taskRows, docRows int64, err error)
 	ReconcileStuck(maxAge time.Duration) (int64, error)
 }
@@ -103,6 +104,36 @@ func (r *gormKBRepo) CreateEmbeddingTask(task *model.KbChunkTask) error {
 
 func (r *gormKBRepo) UpdateEmbeddingTask(taskID int64, values map[string]any) error {
 	return r.db.Model(&model.KbChunkTask{}).Where("id = ?", taskID).Updates(values).Error
+}
+
+func (r *gormKBRepo) ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(&model.KbChunkMetadata{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(&model.KbEntity{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(&model.KbRelation{}).Error; err != nil {
+			return err
+		}
+		if len(chunks) > 0 {
+			if err := tx.Create(&chunks).Error; err != nil {
+				return err
+			}
+		}
+		if len(entities) > 0 {
+			if err := tx.Create(&entities).Error; err != nil {
+				return err
+			}
+		}
+		if len(relations) > 0 {
+			if err := tx.Create(&relations).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *gormKBRepo) RecoverInterruptedTasks() (int64, int64, error) {

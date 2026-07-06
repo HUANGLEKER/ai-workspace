@@ -1,5 +1,5 @@
 """RAG 知识库问答相关的数据模型。"""
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel
 
@@ -34,6 +34,16 @@ class SourceDocument(BaseModel):
     content: str
     score: float  # 向量相似度、关键词排名分或 RRF 融合分。
     chunk_id: Optional[str] = None  # 跨 ChromaDB 与 MeiliSearch 对齐同一切片。
+    page_no: Optional[int] = None
+    sheet_name: Optional[str] = None
+    section_title: Optional[str] = None
+    start_offset: Optional[int] = None
+    end_offset: Optional[int] = None
+    token_count: Optional[int] = None
+    quote: Optional[str] = None
+    source_kind: str = "text"
+    entities: list[str] = []
+    relations: list[dict[str, Any]] = []
     rerank_score: Optional[float] = None  # rerank 精排后的展示分。
     cited: bool = False  # 是否被答案实际引用，用于前端高亮。
     source_type: str = "local"  # local/web，用于区分本地知识库与联网搜索来源。

@@ -5,8 +5,10 @@
 """
 import logging
 import os
+import re
 import tempfile
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from langchain_community.document_loaders import Docx2txtLoader, PyPDFLoader, TextLoader
@@ -16,13 +18,21 @@ from minio import Minio
 
 from app.config.settings import settings
 from app.llm.provider import get_embeddings
-from app.models.embedding import EmbeddingBuildRequest, EmbeddingBuildResponse
+from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation
 from app.vectorstore.chroma_client import get_or_create_collection, delete_by_document as delete_vectors_by_document
 from app.vectorstore.meili_client import MeiliChunk, delete_by_document as delete_keyword_by_document, upsert_chunks
 
 # 每批嵌入/写入的切片数，在内存占用与请求次数之间取平衡。
 EMBED_BATCH_SIZE = 64
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class LoadedSegment:
+    """解析后的文档段，保留页码、表格等可引用元数据。"""
+
+    content: str
+    metadata: dict[str, Any]
 
 
 def _get_minio_client() -> Minio:
@@ -35,22 +45,43 @@ def _get_minio_client() -> Minio:
     )
 
 
-def _load_excel(tmp_path: str, suffix: str) -> list[str]:
-    """将 Excel 工作簿解析为纯文本，每个工作表作为一个文本段。"""
-    texts: list[str] = []
+def _table_to_markdown(rows: list[list[str]]) -> str:
+    """把二维表格转为适合 LLM 与 embedding 的 markdown table。"""
+    if not rows:
+        return ""
+    header = rows[0]
+    body = rows[1:]
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join(["---"] * len(header)) + " |"]
+    lines.extend("| " + " | ".join(row) + " |" for row in body)
+    return "\n".join(lines)
+
+
+def _load_excel(tmp_path: str, suffix: str) -> list[LoadedSegment]:
+    """将 Excel 工作簿解析为表格感知段，每个工作表作为一个文本段。"""
+    segments: list[LoadedSegment] = []
     if suffix == "xlsx":
         import openpyxl
 
         wb = openpyxl.load_workbook(tmp_path, read_only=True, data_only=True)
         try:
             for ws in wb.worksheets:
-                lines: list[str] = []
+                rows: list[list[str]] = []
                 for row in ws.iter_rows(values_only=True):
                     cells = ["" if value is None else str(value) for value in row]
                     if any(cell.strip() for cell in cells):
-                        lines.append("\t".join(cells))
-                if lines:
-                    texts.append(f"# {ws.title}\n" + "\n".join(lines))
+                        rows.append(cells)
+                if rows:
+                    columns = rows[0]
+                    segments.append(LoadedSegment(
+                        content=f"# {ws.title}\n" + _table_to_markdown(rows),
+                        metadata={
+                            "source_kind": "table",
+                            "sheet_name": ws.title,
+                            "section_title": ws.title,
+                            "table_columns": columns,
+                            "row_count": max(len(rows) - 1, 0),
+                        },
+                    ))
         finally:
             wb.close()
     else:
@@ -58,17 +89,26 @@ def _load_excel(tmp_path: str, suffix: str) -> list[str]:
 
         wb = xlrd.open_workbook(tmp_path)
         for ws in wb.sheets():
-            lines = []
+            rows = []
             for row_index in range(ws.nrows):
                 cells = ["" if value is None else str(value) for value in ws.row_values(row_index)]
                 if any(cell.strip() for cell in cells):
-                    lines.append("\t".join(cells))
-            if lines:
-                texts.append(f"# {ws.name}\n" + "\n".join(lines))
-    return texts
+                    rows.append(cells)
+            if rows:
+                segments.append(LoadedSegment(
+                    content=f"# {ws.name}\n" + _table_to_markdown(rows),
+                    metadata={
+                        "source_kind": "table",
+                        "sheet_name": ws.name,
+                        "section_title": ws.name,
+                        "table_columns": rows[0],
+                        "row_count": max(len(rows) - 1, 0),
+                    },
+                ))
+    return segments
 
 
-def _load_document(file_path: str, file_name: str) -> list[str]:
+def _load_document(file_path: str, file_name: str) -> list[LoadedSegment]:
     """从 MinIO 下载文档，并按扩展名解析为纯文本段落列表。"""
     client = _get_minio_client()
     response = client.get_object(settings.minio_bucket, file_path)
@@ -99,10 +139,81 @@ def _load_document(file_path: str, file_name: str) -> list[str]:
             loader = TextLoader(tmp_path, encoding="utf-8")
 
         docs = loader.load()
-        return [doc.page_content for doc in docs]
+        segments: list[LoadedSegment] = []
+        for index, doc in enumerate(docs):
+            metadata = dict(doc.metadata or {})
+            if "page" in metadata and "page_no" not in metadata:
+                metadata["page_no"] = int(metadata["page"]) + 1
+            metadata.setdefault("source_kind", "text")
+            metadata.setdefault("section_title", metadata.get("title") or f"Page {index + 1}" if suffix == "pdf" else "")
+            segments.append(LoadedSegment(content=doc.page_content, metadata=metadata))
+        return segments
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
+
+
+def _quote(text: str, length: int = 180) -> str:
+    """生成短引用片段，避免 sources 帧携带过长展示字段。"""
+    return re.sub(r"\s+", " ", text).strip()[:length]
+
+
+def _extract_graph_metadata(text: str) -> tuple[list[str], list[dict[str, str]]]:
+    """轻量实体/关系抽取，不依赖 LLM，保障索引阶段稳定可测。"""
+    candidates = re.findall(r"\b[A-Z][A-Za-z0-9]*(?:\s+[A-Z][A-Za-z0-9]*){0,3}\b", text)
+    entities: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        normalized = candidate.strip()
+        if len(normalized) < 2 or normalized in seen:
+            continue
+        seen.add(normalized)
+        entities.append(normalized)
+        if len(entities) >= 8:
+            break
+    relations: list[dict[str, str]] = []
+    for index, source in enumerate(entities):
+        for target in entities[index + 1:index + 3]:
+            relations.append({"source": source, "target": target, "relation_type": "co_occurs"})
+    return entities, relations
+
+
+def _split_segments(document_id: str, file_name: str, segments: list[LoadedSegment], chunk_size: int, chunk_overlap: int) -> list[ChunkMetadata]:
+    """切分文档段并为每个 chunk 生成可持久化引用元数据。"""
+    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    chunk_metas: list[ChunkMetadata] = []
+    for segment in segments:
+        docs = splitter.create_documents([segment.content])
+        search_from = 0
+        for doc in docs:
+            chunk_index = len(chunk_metas)
+            content = doc.page_content
+            start_offset = segment.content.find(content, search_from)
+            if start_offset < 0:
+                start_offset = search_from
+            end_offset = start_offset + len(content)
+            search_from = max(end_offset - chunk_overlap, end_offset)
+            metadata = dict(segment.metadata)
+            entities, relations = _extract_graph_metadata(content)
+            metadata["entities"] = entities
+            metadata["relations"] = relations
+            metadata["chunk_content"] = content
+            chunk_metas.append(ChunkMetadata(
+                document_id=document_id,
+                chunk_id=f"{document_id}_{chunk_index}",
+                chunk_index=chunk_index,
+                file_name=file_name,
+                page_no=metadata.get("page_no"),
+                sheet_name=metadata.get("sheet_name"),
+                section_title=metadata.get("section_title") or None,
+                start_offset=start_offset,
+                end_offset=end_offset,
+                token_count=len(content.split()),
+                quote=_quote(content),
+                source_kind=str(metadata.get("source_kind") or "text"),
+                metadata=metadata,
+            ))
+    return chunk_metas
 
 
 async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
@@ -117,38 +228,82 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     except Exception as exc:  # noqa: BLE001 - 关键词索引失败不应阻断向量索引重建。
         logger.warning("meili delete failed for document %s: %r", req.document_id, str(exc)[:200])
 
-    texts = _load_document(req.file_path, req.file_name)
-    splitter = RecursiveCharacterTextSplitter(
-        chunk_size=req.chunk_size,
-        chunk_overlap=req.chunk_overlap,
-    )
-    chunks = splitter.create_documents(texts)
+    segments = _load_document(req.file_path, req.file_name)
+    chunk_metas = _split_segments(req.document_id, req.file_name, segments, req.chunk_size, req.chunk_overlap)
 
     collection = get_or_create_collection(req.kb_id)
 
     total = 0
-    for start in range(0, len(chunks), EMBED_BATCH_SIZE):
-        batch = chunks[start:start + EMBED_BATCH_SIZE]
-        texts_batch = [chunk.page_content for chunk in batch]
+    all_entities: dict[str, GraphEntity] = {}
+    all_relations: dict[str, GraphRelation] = {}
+    for start in range(0, len(chunk_metas), EMBED_BATCH_SIZE):
+        batch = chunk_metas[start:start + EMBED_BATCH_SIZE]
+        # content 不持久化在 ChunkMetadata，避免 Go 侧重复落库；这里从 quote 回退不够用于 embedding，
+        # 因此按 segment 重新切出的原文保存在 metadata["chunk_content"]。
+        texts_batch = [str(chunk.metadata.get("chunk_content") or chunk.quote) for chunk in batch]
         vectors = await embeddings.aembed_documents(texts_batch)
-        # ChromaDB 与 MeiliSearch 共用 chunk_id，便于 RRF 融合时去重。
-        ids = [f"{req.document_id}_{start + index}" for index in range(len(batch))]
-        metas: list[dict[str, Any]] = [
-            {"document_id": req.document_id, "file_name": req.file_name, "chunk_index": start + index, "chunk_id": ids[index]}
-            for index in range(len(batch))
-        ]
+        ids = [chunk.chunk_id for chunk in batch]
+        metas: list[dict[str, Any]] = []
+        for chunk in batch:
+            entities = [str(entity) for entity in chunk.metadata.get("entities") or []]
+            relations = [dict(relation) for relation in chunk.metadata.get("relations") or []]
+            for entity in entities:
+                all_entities.setdefault(
+                    f"{chunk.chunk_id}:{entity}",
+                    GraphEntity(name=entity, document_id=req.document_id, chunk_id=chunk.chunk_id, metadata={"file_name": req.file_name}),
+                )
+            for relation in relations:
+                key = f"{chunk.chunk_id}:{relation.get('source')}:{relation.get('target')}:{relation.get('relation_type')}"
+                all_relations.setdefault(
+                    key,
+                    GraphRelation(
+                        source=str(relation.get("source", "")),
+                        target=str(relation.get("target", "")),
+                        relation_type=str(relation.get("relation_type", "co_occurs")),
+                        document_id=req.document_id,
+                        chunk_id=chunk.chunk_id,
+                        metadata={"file_name": req.file_name},
+                    ),
+                )
+            raw_meta = {
+                "document_id": req.document_id,
+                "file_name": req.file_name,
+                "chunk_index": chunk.chunk_index,
+                "chunk_id": chunk.chunk_id,
+                "page_no": chunk.page_no,
+                "sheet_name": chunk.sheet_name,
+                "section_title": chunk.section_title,
+                "start_offset": chunk.start_offset,
+                "end_offset": chunk.end_offset,
+                "token_count": chunk.token_count,
+                "quote": chunk.quote,
+                "source_kind": chunk.source_kind,
+                "entities": ",".join(entities),
+                "relations": ";".join(f"{r.get('source')}->{r.get('target')}:{r.get('relation_type', 'co_occurs')}" for r in relations),
+            }
+            metas.append({key: value for key, value in raw_meta.items() if value is not None})
         collection.upsert(ids=ids, documents=texts_batch, embeddings=vectors, metadatas=metas)  # type: ignore
 
         # 同步写入关键词索引；失败时降级为纯向量检索。
         keyword_chunks = [
             MeiliChunk(
-                id=ids[index],
+                id=batch[index].chunk_id,
                 kb_id=req.kb_id,
                 document_id=req.document_id,
-                chunk_id=ids[index],
-                chunk_index=start + index,
+                chunk_id=batch[index].chunk_id,
+                chunk_index=batch[index].chunk_index,
                 file_name=req.file_name,
                 content=texts_batch[index],
+                page_no=batch[index].page_no,
+                sheet_name=batch[index].sheet_name,
+                section_title=batch[index].section_title,
+                start_offset=batch[index].start_offset,
+                end_offset=batch[index].end_offset,
+                token_count=batch[index].token_count,
+                quote=batch[index].quote,
+                source_kind=batch[index].source_kind,
+                entities=[str(entity) for entity in batch[index].metadata.get("entities") or []],
+                relations=[dict(relation) for relation in batch[index].metadata.get("relations") or []],
             )
             for index in range(len(batch))
         ]
@@ -158,8 +313,15 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
             logger.warning("meili upsert failed for document %s batch %s: %r", req.document_id, start, str(exc)[:200])
         total += len(batch)
 
+    public_chunks = [
+        chunk.model_copy(update={"metadata": {key: value for key, value in chunk.metadata.items() if key not in {"chunk_content", "entities", "relations"}}})
+        for chunk in chunk_metas
+    ]
     return EmbeddingBuildResponse(
         document_id=req.document_id,
         chunk_count=total,
         status="success",
+        chunks=public_chunks,
+        entities=list(all_entities.values()),
+        relations=list(all_relations.values()),
     )

@@ -30,6 +30,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
+		&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{},
 		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
 		&model.Agent{}, &model.McpServer{},
@@ -81,10 +82,29 @@ func (f *fakeAI) SendMethod(_ context.Context, _, path string, _ any, _ time.Dur
 }
 
 func (f *fakeAI) PostForData(_ context.Context, path string, _ any) (json.RawMessage, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, path)
-	return f.postData, f.postErr
+	return f.postForData(path)
+}
+
+func (f *fakeAI) PostForDataWithTimeout(_ context.Context, path string, _ any, _ time.Duration) (json.RawMessage, error) {
+	return f.postForData(path)
+}
+
+func (f *fakeAI) postForData(path string) (json.RawMessage, error) {
+	f.beginSend(path)
+	defer f.endSend()
+	if f.sendBlock != nil {
+		<-f.sendBlock
+	}
+	if f.sendPanic {
+		panic("fake panic")
+	}
+	if f.postErr != nil {
+		return nil, f.postErr
+	}
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return f.postData, nil
 }
 
 func (f *fakeAI) beginSend(path string) {

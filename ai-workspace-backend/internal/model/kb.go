@@ -39,6 +39,54 @@ type KbChunkTask struct {
 
 func (KbChunkTask) TableName() string { return "kb_chunk_task" }
 
+// KbChunkMetadata 保存每个 RAG chunk 的精确引用信息，由 FastAPI 索引完成后回传。
+type KbChunkMetadata struct {
+	BaseModel
+	KbID         int64  `gorm:"column:kb_id;index"                 json:"kbId"`
+	DocumentID   int64  `gorm:"column:document_id;index"           json:"documentId"`
+	ChunkID      string `gorm:"column:chunk_id;size:100;index"     json:"chunkId"`
+	ChunkIndex   int    `gorm:"column:chunk_index"                 json:"chunkIndex"`
+	FileName     string `gorm:"column:file_name;size:255"          json:"fileName"`
+	PageNo       *int   `gorm:"column:page_no"                     json:"pageNo"`
+	SheetName    string `gorm:"column:sheet_name;size:255"         json:"sheetName"`
+	SectionTitle string `gorm:"column:section_title;size:255"      json:"sectionTitle"`
+	StartOffset  int    `gorm:"column:start_offset"                json:"startOffset"`
+	EndOffset    int    `gorm:"column:end_offset"                  json:"endOffset"`
+	TokenCount   int    `gorm:"column:token_count"                 json:"tokenCount"`
+	Quote        string `gorm:"column:quote;type:text"             json:"quote"`
+	SourceKind   string `gorm:"column:source_kind;size:50"         json:"sourceKind"`
+	Metadata     string `gorm:"column:metadata;type:json"          json:"metadata"`
+}
+
+func (KbChunkMetadata) TableName() string { return "kb_chunk_metadata" }
+
+// KbEntity 保存索引期抽取的轻量实体，用于 Graph RAG 的后续扩展与审计。
+type KbEntity struct {
+	BaseModel
+	KbID       int64  `gorm:"column:kb_id;index"             json:"kbId"`
+	DocumentID int64  `gorm:"column:document_id;index"       json:"documentId"`
+	ChunkID    string `gorm:"column:chunk_id;size:100;index" json:"chunkId"`
+	Name       string `gorm:"column:name;size:255;index"     json:"name"`
+	EntityType string `gorm:"column:entity_type;size:50"     json:"entityType"`
+	Metadata   string `gorm:"column:metadata;type:json"      json:"metadata"`
+}
+
+func (KbEntity) TableName() string { return "kb_entity" }
+
+// KbRelation 保存索引期抽取的轻量实体关系。
+type KbRelation struct {
+	BaseModel
+	KbID         int64  `gorm:"column:kb_id;index"             json:"kbId"`
+	DocumentID   int64  `gorm:"column:document_id;index"       json:"documentId"`
+	ChunkID      string `gorm:"column:chunk_id;size:100;index" json:"chunkId"`
+	Source       string `gorm:"column:source;size:255;index"   json:"source"`
+	Target       string `gorm:"column:target;size:255;index"   json:"target"`
+	RelationType string `gorm:"column:relation_type;size:50"   json:"relationType"`
+	Metadata     string `gorm:"column:metadata;type:json"      json:"metadata"`
+}
+
+func (KbRelation) TableName() string { return "kb_relation" }
+
 // 文档状态常量
 const (
 	DocStatusPending    = "PENDING"

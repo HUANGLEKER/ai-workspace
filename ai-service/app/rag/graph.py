@@ -5,6 +5,7 @@
 """
 import asyncio
 import logging
+import re
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -18,6 +19,29 @@ from app.vectorstore.chroma_client import get_or_create_collection
 from app.vectorstore.meili_client import search_chunks
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_entities(value) -> list[str]:
+    """解析 ChromaDB metadata 中压缩保存的实体列表。"""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return [item.strip() for item in str(value).split(",") if item.strip()]
+
+
+def _parse_relations(value) -> list[dict[str, str]]:
+    """解析 ChromaDB metadata 中压缩保存的关系列表。"""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [dict(item) for item in value if isinstance(item, dict)]
+    relations: list[dict[str, str]] = []
+    for item in str(value).split(";"):
+        match = re.match(r"(.+?)->(.+?):(.+)", item.strip())
+        if match:
+            relations.append({"source": match.group(1), "target": match.group(2), "relation_type": match.group(3)})
+    return relations
 
 
 class RetrievalState(TypedDict, total=False):
@@ -100,6 +124,16 @@ async def _vector_recall(kb_id: str, question: str, recall_k: int) -> list[Sourc
                 content=doc,
                 score=round(1 - dist, 4),
                 chunk_id=chunk_id,
+                page_no=meta.get("page_no"),
+                sheet_name=meta.get("sheet_name"),
+                section_title=meta.get("section_title"),
+                start_offset=meta.get("start_offset"),
+                end_offset=meta.get("end_offset"),
+                token_count=meta.get("token_count"),
+                quote=meta.get("quote"),
+                source_kind=str(meta.get("source_kind") or "text"),
+                entities=_parse_entities(meta.get("entities")),
+                relations=_parse_relations(meta.get("relations")),
             )
         )
     return sources
