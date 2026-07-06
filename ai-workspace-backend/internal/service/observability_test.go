@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/pkg/reqid"
 	"gorm.io/gorm"
 )
 
@@ -58,6 +59,61 @@ func TestObservabilityRecordCallCalculatesCostFromModelPrice(t *testing.T) {
 	}
 }
 
+func TestObservabilitySaveModelPriceValidatesAndUpserts(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := context.Background()
+
+	if _, err := svc.SaveModelPrice(ctx, ModelPriceInput{
+		Provider:         "OpenAI",
+		ModelName:        "gpt-test",
+		InputPricePer1K:  0.01,
+		OutputPricePer1K: 0.03,
+	}); err != nil {
+		t.Fatalf("保存模型价格失败: %v", err)
+	}
+	updated, err := svc.SaveModelPrice(ctx, ModelPriceInput{
+		Provider:         "OpenAI",
+		ModelName:        "gpt-test",
+		InputPricePer1K:  0.02,
+		OutputPricePer1K: 0.04,
+		Currency:         "CNY",
+	})
+	if err != nil {
+		t.Fatalf("更新模型价格失败: %v", err)
+	}
+	if updated.Currency != "CNY" || updated.InputPricePer1K != 0.02 || updated.OutputPricePer1K != 0.04 {
+		t.Fatalf("模型价格未按最新请求覆盖: %+v", updated)
+	}
+
+	prices, err := svc.ListModelPrices(ctx)
+	if err != nil {
+		t.Fatalf("查询模型价格失败: %v", err)
+	}
+	if len(prices) != 1 {
+		t.Fatalf("期望 upsert 后只有 1 条价格，实际 %+v", prices)
+	}
+	if prices[0].Currency != "CNY" {
+		t.Fatalf("期望 currency=CNY，实际 %+v", prices[0])
+	}
+}
+
+func TestObservabilitySaveModelPriceRejectsInvalidInput(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := context.Background()
+
+	cases := []ModelPriceInput{
+		{ModelName: "gpt-test", InputPricePer1K: 0.01, OutputPricePer1K: 0.03},
+		{Provider: "OpenAI", InputPricePer1K: 0.01, OutputPricePer1K: 0.03},
+		{Provider: "OpenAI", ModelName: "gpt-test", InputPricePer1K: -0.01, OutputPricePer1K: 0.03},
+		{Provider: "OpenAI", ModelName: "gpt-test", InputPricePer1K: 0.01, OutputPricePer1K: -0.03},
+	}
+	for _, tc := range cases {
+		if _, err := svc.SaveModelPrice(ctx, tc); err == nil {
+			t.Fatalf("期望非法价格输入被拒绝: %+v", tc)
+		}
+	}
+}
+
 func TestObservabilityPageCallsIsUserScoped(t *testing.T) {
 	svc, _ := newObservabilityEnv(t)
 	ctx := context.Background()
@@ -103,5 +159,39 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	}
 	if len(summary.ByDate) != 1 || summary.ByDate[0].Date != "2026-07-05" || summary.ByDate[0].ErrorCalls != 1 {
 		t.Fatalf("日期聚合不符: %+v", summary.ByDate)
+	}
+}
+
+func TestObservabilityRecordCallFromContextFillsRequestID(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := reqid.With(context.Background(), "req-observe")
+
+	log, err := svc.RecordCallFromContext(ctx, LLMCallInput{
+		UserID:           userA,
+		Module:           "chat",
+		ModelName:        "m1",
+		CompletionTokens: 12,
+		Status:           "SUCCESS",
+	})
+	if err != nil {
+		t.Fatalf("记录调用失败: %v", err)
+	}
+	if log.RequestID != "req-observe" {
+		t.Fatalf("期望 request_id=req-observe，实际 %q", log.RequestID)
+	}
+	if log.TotalTokens != 12 {
+		t.Fatalf("total_tokens 不符: %+v", log)
+	}
+}
+
+func TestObservabilityTokenUsageFromAgentSteps(t *testing.T) {
+	usage := TokenUsageFromAgentSteps([]model.AgentRunStep{
+		{TokenUsage: `{"prompt_tokens":10,"completion_tokens":5}`},
+		{TokenUsage: `{"promptTokens":7,"completionTokens":3,"totalTokens":12}`},
+		{TokenUsage: `{bad json}`},
+	})
+
+	if usage.PromptTokens != 17 || usage.CompletionTokens != 8 || usage.TotalTokens != 27 {
+		t.Fatalf("token usage 汇总不符: %+v", usage)
 	}
 }

@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -122,7 +123,22 @@ func RunAgentTeam(c *gin.Context) {
 		common.BadRequest(c, err.Error())
 		return
 	}
+	start := time.Now()
 	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, middleware.CurrentUserID(c), req.Input)
+	userID := middleware.CurrentUserID(c)
+	var usage service.TokenUsage
+	if result != nil {
+		usage = service.TokenUsageFromAgentSteps(result.Steps)
+	}
+	recordLLMCall(c.Request.Context(), service.LLMCallInput{
+		UserID:           userID,
+		Module:           "agent_team",
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:         observabilityError(err, c.Request.Context()),
+	})
 	if err != nil {
 		handleBizError(c, err)
 		return

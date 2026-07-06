@@ -28,6 +28,14 @@ export interface ModelPrice {
   currency: string
 }
 
+export interface ModelPriceInput {
+  provider: string
+  modelName: string
+  inputPricePer1k: number
+  outputPricePer1k: number
+  currency?: string
+}
+
 export interface PageResult<T> {
   total: number
   pageNum: number
@@ -80,3 +88,6 @@ export const getCostSummary = (params: CostSummaryQuery) =>
 
 export const listModelPrices = () =>
   request.get<unknown, ModelPrice[]>('/observability/prices')
+
+export const saveModelPrice = (data: ModelPriceInput) =>
+  request.put<unknown, ModelPrice>('/observability/prices', data)

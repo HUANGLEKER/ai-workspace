@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -193,8 +194,13 @@ func ChatSend(c *gin.Context) {
 	}
 	// 多模型路由：模型在 chat_model 表配了 api_url/api_key 则随请求透传，
 	// 让 FastAPI 按请求构建客户端；未配置则 FastAPI 回退 .env 默认提供方
-	if cfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model)); cfg != nil {
+	modelCfg := service.ChatSvc.GetModelConfigByName(req.Model)
+	if cfg := service.LlmConfigBody(modelCfg); cfg != nil {
 		body["llm_config"] = cfg
+	}
+	provider := ""
+	if modelCfg != nil {
+		provider = modelCfg.Provider
 	}
 
 	// 设置 SSE 响应头并清除写超时（长流不被 server WriteTimeout 截断）
@@ -225,6 +231,7 @@ func ChatSend(c *gin.Context) {
 	var assistantReply strings.Builder
 	var completionTokens int
 	ctx := c.Request.Context()
+	start := time.Now()
 
 	streamErr := fastapi.Client.Stream(ctx, "/chat", body, func(line string) error {
 		if !strings.HasPrefix(line, "data: ") {
@@ -271,6 +278,16 @@ func ChatSend(c *gin.Context) {
 			}
 		}
 	}
+	recordLLMCall(ctx, service.LLMCallInput{
+		UserID:           userID,
+		Module:           "chat",
+		ModelName:        req.Model,
+		Provider:         provider,
+		CompletionTokens: int64(completionTokens),
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(streamErr, ctx),
+		ErrorMsg:         observabilityError(streamErr, ctx),
+	})
 
 	// 断连保存：不论客户端是否中途断开，只要有已生成内容就持久化
 	if assistantReply.Len() > 0 {

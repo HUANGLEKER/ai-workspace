@@ -183,6 +183,7 @@ func registerObservabilityRoutes(rg *gin.RouterGroup) {
 	g.GET("/calls/page", handler.PageLLMCallLogs)
 	g.GET("/cost/summary", handler.CostSummary)
 	g.GET("/prices", handler.ListModelPrices)
+	g.PUT("/prices", middleware.AdminRequired(), handler.SaveModelPrice)
 }
 
 func registerJobRoutes(rg *gin.RouterGroup) {

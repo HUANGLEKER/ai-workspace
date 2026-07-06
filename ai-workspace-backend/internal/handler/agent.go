@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -98,7 +99,21 @@ func RunAgent(c *gin.Context) {
 	}
 	userID := middleware.CurrentUserID(c)
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "agent", id, req.UseMemory)
+	agent, _ := service.AgentSvc.GetOwned(id, userID)
+	start := time.Now()
 	result, err := service.AgentSvc.Run(c.Request.Context(), id, userID, req.Input, req.SessionID, middleware.IsAdmin(c), memoryContext)
+	modelName := ""
+	if agent != nil {
+		modelName = agent.Model
+	}
+	recordLLMCall(c.Request.Context(), service.LLMCallInput{
+		UserID:    userID,
+		Module:    "agent",
+		ModelName: modelName,
+		LatencyMS: time.Since(start).Milliseconds(),
+		Status:    observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:  observabilityError(err, c.Request.Context()),
+	})
 	if err != nil {
 		handleBizError(c, err)
 		return
@@ -131,6 +146,7 @@ func RunAgentStream(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
+	modelName, _ := body["model"].(string)
 
 	prepareSSE(c)
 
@@ -146,6 +162,7 @@ func RunAgentStream(c *gin.Context) {
 		}
 	}
 
+	start := time.Now()
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
@@ -165,4 +182,12 @@ func RunAgentStream(c *gin.Context) {
 			flusher.Flush()
 		}
 	}
+	recordLLMCall(ctx, service.LLMCallInput{
+		UserID:    userID,
+		Module:    "agent",
+		ModelName: modelName,
+		LatencyMS: time.Since(start).Milliseconds(),
+		Status:    observabilityStatus(streamErr, ctx),
+		ErrorMsg:  observabilityError(streamErr, ctx),
+	})
 }

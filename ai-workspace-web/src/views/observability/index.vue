@@ -10,6 +10,7 @@
         <AppInput v-model="filters.to" type="date" class="w-40" />
         <AppSelect v-model="filters.module" :options="moduleOptions" class="w-36" placeholder="模块" />
         <AppSelect v-model="filters.status" :options="statusOptions" class="w-36" placeholder="状态" />
+        <AppButton v-if="isAdmin" variant="secondary" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton>
         <AppButton :icon="RefreshCw" :loading="loading" @click="refresh">刷新</AppButton>
       </div>
     </div>
@@ -43,6 +44,28 @@
       </AppCard>
     </div>
 
+    <AppCard title="模型价格" class="mb-4">
+      <AppTable :columns="priceColumns" :data="prices" :loading="priceLoading">
+        <template #cell-inputPricePer1k="{ row }">
+          {{ formatPrice(row.inputPricePer1k, row.currency) }}
+        </template>
+        <template #cell-outputPricePer1k="{ row }">
+          {{ formatPrice(row.outputPricePer1k, row.currency) }}
+        </template>
+        <template #cell-actions="{ row }">
+          <AppButton
+            v-if="isAdmin"
+            size="sm"
+            variant="ghost"
+            :icon="Pencil"
+            @click="openPriceDialog(row)"
+          >
+            编辑
+          </AppButton>
+        </template>
+      </AppTable>
+    </AppCard>
+
     <AppCard title="调用日志">
       <AppTable :columns="columns" :data="calls" :loading="loading">
         <template #cell-status="{ row }">
@@ -66,38 +89,85 @@
         @change="loadCalls"
       />
     </AppCard>
+
+    <AppDialog v-model="priceDialogVisible" :title="editingPrice ? '编辑模型价格' : '新增模型价格'" width="520px" @close="resetPriceForm">
+      <div class="space-y-4">
+        <AppFormItem label="供应商">
+          <AppInput v-model="priceForm.provider" placeholder="OpenAI" />
+        </AppFormItem>
+        <AppFormItem label="模型">
+          <AppInput v-model="priceForm.modelName" placeholder="gpt-4.1-mini" />
+        </AppFormItem>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <AppFormItem label="输入单价 / 1K">
+            <AppInput v-model="priceForm.inputPricePer1k" type="number" />
+          </AppFormItem>
+          <AppFormItem label="输出单价 / 1K">
+            <AppInput v-model="priceForm.outputPricePer1k" type="number" />
+          </AppFormItem>
+        </div>
+        <AppFormItem label="币种">
+          <AppInput v-model="priceForm.currency" placeholder="USD" />
+        </AppFormItem>
+      </div>
+      <template #footer>
+        <AppButton @click="priceDialogVisible = false">取消</AppButton>
+        <AppButton variant="primary" :icon="Save" :loading="savingPrice" @click="submitPrice">保存</AppButton>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Activity, CircleDollarSign, Hash, RefreshCw, Timer, TriangleAlert } from 'lucide-vue-next'
+import { Activity, CircleDollarSign, Hash, Pencil, Plus, RefreshCw, Save, Timer, TriangleAlert } from 'lucide-vue-next'
+import { storeToRefs } from 'pinia'
 import {
   getCostSummary,
+  listModelPrices,
   pageLLMCallLogs,
+  saveModelPrice,
   type CostSummary,
-  type LLMCallLog
+  type LLMCallLog,
+  type ModelPrice
 } from '@/api/observability'
+import { useAuthStore } from '@/stores/auth'
 import {
   AppButton,
   AppCard,
+  AppDialog,
   AppEmpty,
+  AppFormItem,
   AppInput,
   AppPagination,
   AppSelect,
   AppTable,
   AppTag,
   MetricCard,
+  toast,
   type TableColumn
 } from '@/components/ui'
 
+const { isAdmin } = storeToRefs(useAuthStore())
 const today = new Date().toISOString().slice(0, 10)
 const filters = reactive({ from: today, to: today, module: 'all', status: 'all' })
 const loading = ref(false)
+const priceLoading = ref(false)
+const savingPrice = ref(false)
 const calls = ref<LLMCallLog[]>([])
+const prices = ref<ModelPrice[]>([])
 const total = ref(0)
 const page = ref(1)
 const size = ref(10)
+const priceDialogVisible = ref(false)
+const editingPrice = ref<ModelPrice | null>(null)
+const priceForm = reactive({
+  provider: '',
+  modelName: '',
+  inputPricePer1k: '0',
+  outputPricePer1k: '0',
+  currency: 'USD'
+})
 const summary = ref<CostSummary>({
   totalCalls: 0,
   errorCalls: 0,
@@ -114,6 +184,7 @@ const moduleOptions = [
   { label: 'Chat', value: 'chat' },
   { label: 'RAG', value: 'rag' },
   { label: 'Agent', value: 'agent' },
+  { label: 'Agent Team', value: 'agent_team' },
   { label: 'Workflow', value: 'workflow' }
 ]
 
@@ -134,11 +205,20 @@ const columns: TableColumn[] = [
   { key: 'createTime', label: '时间', width: '180px' }
 ]
 
+const priceColumns: TableColumn[] = [
+  { key: 'provider', label: '供应商', width: '140px' },
+  { key: 'modelName', label: '模型', width: '220px' },
+  { key: 'inputPricePer1k', label: '输入 / 1K', width: '130px', align: 'right' },
+  { key: 'outputPricePer1k', label: '输出 / 1K', width: '130px', align: 'right' },
+  { key: 'currency', label: '币种', width: '90px', align: 'center' },
+  { key: 'actions', label: '操作', width: '100px', align: 'center' }
+]
+
 const refresh = async () => {
   loading.value = true
   try {
     page.value = 1
-    await Promise.all([loadSummary(), loadCalls()])
+    await Promise.all([loadSummary(), loadCalls(), loadPrices()])
   } finally {
     loading.value = false
   }
@@ -161,8 +241,58 @@ const loadCalls = async () => {
   total.value = data.total
 }
 
+const loadPrices = async () => {
+  priceLoading.value = true
+  try {
+    prices.value = await listModelPrices()
+  } finally {
+    priceLoading.value = false
+  }
+}
+
+const resetPriceForm = () => {
+  editingPrice.value = null
+  priceForm.provider = ''
+  priceForm.modelName = ''
+  priceForm.inputPricePer1k = '0'
+  priceForm.outputPricePer1k = '0'
+  priceForm.currency = 'USD'
+}
+
+const openPriceDialog = (row?: ModelPrice) => {
+  resetPriceForm()
+  if (row) {
+    editingPrice.value = row
+    priceForm.provider = row.provider
+    priceForm.modelName = row.modelName
+    priceForm.inputPricePer1k = String(row.inputPricePer1k)
+    priceForm.outputPricePer1k = String(row.outputPricePer1k)
+    priceForm.currency = row.currency
+  }
+  priceDialogVisible.value = true
+}
+
+const submitPrice = async () => {
+  savingPrice.value = true
+  try {
+    await saveModelPrice({
+      provider: priceForm.provider.trim(),
+      modelName: priceForm.modelName.trim(),
+      inputPricePer1k: Number(priceForm.inputPricePer1k || 0),
+      outputPricePer1k: Number(priceForm.outputPricePer1k || 0),
+      currency: priceForm.currency?.trim() || 'USD'
+    })
+    toast.success('模型价格已保存')
+    priceDialogVisible.value = false
+    await Promise.all([loadPrices(), loadSummary()])
+  } finally {
+    savingPrice.value = false
+  }
+}
+
 const formatNumber = (value: number) => new Intl.NumberFormat('zh-CN').format(value || 0)
 const formatCost = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(6)}`
+const formatPrice = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(8)}`
 const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN') : '-'
 
 onMounted(refresh)

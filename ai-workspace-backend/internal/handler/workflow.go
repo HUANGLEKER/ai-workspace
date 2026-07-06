@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/aiworkspace/backend/internal/common"
@@ -90,7 +92,21 @@ func RunWorkflow(c *gin.Context) {
 	}
 	userID := middleware.CurrentUserID(c)
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "workflow", id, req.UseMemory)
+	wf, _ := service.WorkflowSvc.GetOwned(id, userID)
+	modelName := ""
+	if wf != nil {
+		modelName = wf.Model
+	}
+	start := time.Now()
 	result, err := service.WorkflowSvc.Run(c.Request.Context(), id, userID, req.Input, memoryContext)
+	recordLLMCall(c.Request.Context(), service.LLMCallInput{
+		UserID:    userID,
+		Module:    "workflow",
+		ModelName: modelName,
+		LatencyMS: time.Since(start).Milliseconds(),
+		Status:    observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:  observabilityError(err, c.Request.Context()),
+	})
 	if err != nil {
 		handleBizError(c, err)
 		return
@@ -156,7 +172,15 @@ func RetryWorkflowRun(c *gin.Context) {
 		return
 	}
 	userID := middleware.CurrentUserID(c)
+	start := time.Now()
 	result, err := service.WorkflowSvc.RetryRun(c.Request.Context(), id, userID, nil)
+	recordLLMCall(c.Request.Context(), service.LLMCallInput{
+		UserID:    userID,
+		Module:    "workflow",
+		LatencyMS: time.Since(start).Milliseconds(),
+		Status:    observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:  observabilityError(err, c.Request.Context()),
+	})
 	if err != nil {
 		handleBizError(c, err)
 		return

@@ -30,6 +30,9 @@ export default defineConfig({
     }
   },
   build: {
+    // Mermaid 按需动态 import，但其核心图表包天然接近 600KB。
+    // 保持阈值略高于当前最大懒加载 chunk，避免把合理的图表运行时误报为首屏包膨胀。
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
       output: {
         // 仅强制拆分两个必要的 chunk：

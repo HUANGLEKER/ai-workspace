@@ -112,7 +112,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 - **KB/RAG**：`/api/kb/`、`/api/document/`、`/api/rag/chat`（SSE）、`/api/rag/rebuild`。问答会话独立持久化（`rag_session`/`rag_message`，归属 `user_id`，每会话绑一个 `kb_id`），路由 `/api/rag/session/`（list?kbId=/add/`:id` 改名/`:id/prompt`/`:id` 删/`:id/messages` 历史与清空）。`RAGChat` 以 `sessionId` 为键，持久化问题+断连保存回复（含 `sources` JSON）、首问自动起名（`{type:'title'}` 帧）、透传会话 `system_prompt`。本地召回支持 ChromaDB + MeiliSearch Hybrid Search，并用 RRF 融合排序。
 - **Memory**：`/api/memory/page`、`GET /:id`、`POST /add`、`PUT /:id`、`DELETE /:id`、`POST /extract`、`POST /search`、`POST /:id/disable`。元数据私有归属 `user_id`；语义向量由 FastAPI 写入 ChromaDB `memory_center` collection；Chat/RAG/Agent/Workflow 请求可用 `useMemory` 召回并注入上下文。
 - **Files**：`/api/file/`（MinIO）。服务端校验大小上限与扩展名白名单（`upload.file_exts`/`doc_exts`），存储用 `http.DetectContentType` 嗅探真实 MIME；presign 过期 1h；校验逻辑在 `internal/common/upload.go`。
-- **Monitor / Observability**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— server/health 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch；`/api/observability/calls/page`、`/api/observability/cost/summary`、`/api/observability/prices` 返回当前用户 LLM 调用日志、token/latency/status 与模型价格成本估算。
+- **Monitor / Observability**：`GET /api/dashboard/stats`（按用户计数）；`/api/monitor/server`、`/api/monitor/health`、`/health` —— server/health 仅管理员，指标取自 `gopsutil`，探测 Redis/FastAPI/MinIO/MeiliSearch；`/api/observability/calls/page`、`/api/observability/cost/summary`、`GET/PUT /api/observability/prices` 返回当前用户 LLM 调用日志、token/latency/status 与模型价格成本估算，模型价格写入仅管理员。Chat/RAG SSE 收尾记录日志，Agent/Agent Team/Workflow 同步运行记录日志，记录失败不影响原请求。
 - **Agent**：`/api/agent/`（list/get/add/update/delete + `POST /{id}/run` + `POST /{id}/run/stream`）—— 私有 `create_by`。Sprint 12 新增 Marketplace 与 Team：`GET /template/list`、`POST /template/import`、`GET /team/page`、`GET /team/:id`、`POST /team/add`、`PUT /team/:id`、`DELETE /team/:id`、`POST /team/:id/run`、`GET /run/:id/steps`。
 - **Workflow**：`/api/workflow/`（list/get/add/update/delete + `POST /{id}/run`）—— 私有。Sprint 13 Workflow 2.0 Runtime：`definition` 为 Vue Flow 画布 JSON，FastAPI `engine.py` 支持 start/llm/http/search/end 与 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；Go 持久化 `workflow_run`、`workflow_run_step`、`workflow_approval`，并提供 `/run/page`、`/run/:id/steps`、cancel/retry、approval approve/reject
 - **Job**：`/api/job/`（page/handlers/add/update/delete/status + `run/{id}`、`log/page`、`log/clean`）—— 仅管理员；`robfig/cron/v3`
@@ -124,7 +124,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 
 - `sys_user`/`sys_role`/`sys_user_role`（+ `sys_menu`/`sys_role_menu`）—— RBAC（`role_code` 带 `ROLE_` 前缀）
 - `usage_daily` —— 按用户/日聚合的用量统计，仪表盘数据源
-- `llm_call_log`/`model_price` —— v2 Cost / LLM Call Log 基础版；`llm_call_log.user_id` 隔离当前用户调用记录，`model_price` 按 provider+model 维护每 1k token 输入/输出价格，未配置价格时成本回退 0
+- `llm_call_log`/`model_price` —— v2 Cost / LLM Call Log 基础版；`llm_call_log.user_id` 隔离当前用户调用记录，记录 Chat/RAG/Agent/Agent Team/Workflow 的 module/model/token/latency/status/request_id/trace_id；`model_price` 按 provider+model 维护每 1k token 输入/输出价格，可由管理员在调用观测页维护，未配置价格时成本回退 0
 - `chat_session`/`chat_message`/`chat_model` —— chat。`chat_session.summary`+`summary_upto_id` 为滚动摘要（超 `summarizeThreshold`(40) 时 Go 异步调 FastAPI `/chat/summarize` 压缩旧消息）；上下文 = system prompt + summary + id>summary_upto_id 的最近消息。`chat_model` 由 Go 完全管理，FastAPI 不读 MySQL。
 - `kb_knowledge_base`/`kb_document`/`kb_chunk_task` —— 知识库 + RAG 管道
 - `rag_session`/`rag_message` —— 知识库问答（与 chat 同构独立成表，归属 `user_id`、绑 `kb_id`、`system_prompt`、`sources` JSON）；多轮取最近 N 条历史，不做滚动摘要
@@ -151,7 +151,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 10. Sprint 10 ✓ —— 后端迁移至 Go（Gin + GORM），替换 Spring Boot
 11. Sprint 11 ✓ —— Memory Center：长期记忆、语义召回、Context Builder、Chat/RAG/Agent/Workflow `useMemory`
 12. Sprint 12 ✓ —— Multi-Agent 与 Agent Marketplace：系统角色模板、模板导入、Agent Team CRUD、基础 Team Run 与 step trace
-13. Sprint 17 基础版 ✓ —— LLM Call Log / Cost：调用日志表、模型价格表、用户维度成本汇总 API 与前端“调用观测”页面
+13. Sprint 17 基础版 ✓ —— LLM Call Log / Cost：调用日志表、模型价格表、用户维度成本汇总 API、模型价格维护与前端“调用观测”页面
 
 # Superpowers-ZH 中文增强版
 

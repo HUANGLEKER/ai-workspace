@@ -2,12 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/repository"
+	"github.com/aiworkspace/backend/pkg/reqid"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -75,11 +79,51 @@ type CostSummary struct {
 	ByModule    []CostSummaryBucket `json:"byModule"`
 }
 
+type TokenUsage struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+}
+
+type ModelPriceInput struct {
+	Provider         string  `json:"provider"`
+	ModelName        string  `json:"modelName"`
+	InputPricePer1K  float64 `json:"inputPricePer1k"`
+	OutputPricePer1K float64 `json:"outputPricePer1k"`
+	Currency         string  `json:"currency"`
+}
+
 func (s *ObservabilityService) UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error {
 	if price.Currency == "" {
 		price.Currency = "USD"
 	}
 	return s.repo.UpsertModelPrice(ctx, price)
+}
+
+func (s *ObservabilityService) SaveModelPrice(ctx context.Context, input ModelPriceInput) (*model.ModelPrice, error) {
+	provider := strings.TrimSpace(input.Provider)
+	modelName := strings.TrimSpace(input.ModelName)
+	currency := strings.TrimSpace(input.Currency)
+	if provider == "" || modelName == "" {
+		return nil, common.NewBizError(common.CodeBadRequest, "供应商和模型名称不能为空")
+	}
+	if input.InputPricePer1K < 0 || input.OutputPricePer1K < 0 {
+		return nil, common.NewBizError(common.CodeBadRequest, "模型单价不能为负数")
+	}
+	if currency == "" {
+		currency = "USD"
+	}
+	price := &model.ModelPrice{
+		Provider:         provider,
+		ModelName:        modelName,
+		InputPricePer1K:  input.InputPricePer1K,
+		OutputPricePer1K: input.OutputPricePer1K,
+		Currency:         currency,
+	}
+	if err := s.UpsertModelPrice(ctx, price); err != nil {
+		return nil, err
+	}
+	return price, nil
 }
 
 func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInput) (*model.LLMCallLog, error) {
@@ -122,6 +166,18 @@ func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInpu
 		return nil, err
 	}
 	return log, nil
+}
+
+func (s *ObservabilityService) RecordCallFromContext(ctx context.Context, input LLMCallInput) (*model.LLMCallLog, error) {
+	if input.RequestID == "" {
+		input.RequestID = reqid.From(ctx)
+	}
+	if input.TraceID == "" {
+		if spanCtx := trace.SpanContextFromContext(ctx); spanCtx.IsValid() {
+			input.TraceID = spanCtx.TraceID().String()
+		}
+	}
+	return s.RecordCall(ctx, input)
 }
 
 func (s *ObservabilityService) PageCalls(userID int64, q ObservabilityCallQuery) (common.PageResult[model.LLMCallLog], error) {
@@ -182,4 +238,44 @@ func (s *ObservabilityService) summaryBuckets(userID int64, q ObservabilitySumma
 
 func round6(v float64) float64 {
 	return math.Round(v*1_000_000) / 1_000_000
+}
+
+func TokenUsageFromAgentSteps(steps []model.AgentRunStep) TokenUsage {
+	var usage TokenUsage
+	for _, step := range steps {
+		if step.TokenUsage == "" {
+			continue
+		}
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(step.TokenUsage), &raw); err != nil {
+			continue
+		}
+		prompt := int64FromTokenMap(raw, "prompt_tokens", "promptTokens")
+		completion := int64FromTokenMap(raw, "completion_tokens", "completionTokens")
+		total := int64FromTokenMap(raw, "total_tokens", "totalTokens")
+		if total == 0 {
+			total = prompt + completion
+		}
+		usage.PromptTokens += prompt
+		usage.CompletionTokens += completion
+		usage.TotalTokens += total
+	}
+	return usage
+}
+
+func int64FromTokenMap(raw map[string]any, keys ...string) int64 {
+	for _, key := range keys {
+		switch v := raw[key].(type) {
+		case float64:
+			return int64(v)
+		case int64:
+			return v
+		case int:
+			return int64(v)
+		case json.Number:
+			n, _ := v.Int64()
+			return n
+		}
+	}
+	return 0
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -232,6 +233,11 @@ func RAGChat(c *gin.Context) {
 			body["llm_config"] = cfg
 		}
 	}
+	modelCfg := service.ChatSvc.GetModelConfigByName(req.Model)
+	provider := ""
+	if modelCfg != nil {
+		provider = modelCfg.Provider
+	}
 
 	prepareSSE(c)
 	c.Header("Connection", "keep-alive")
@@ -261,6 +267,7 @@ func RAGChat(c *gin.Context) {
 	var sourcesJSON string
 	var completionTokens int
 	ctx := c.Request.Context()
+	start := time.Now()
 
 	streamErr := fastapi.Client.Stream(ctx, "/rag/chat", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
@@ -303,6 +310,16 @@ func RAGChat(c *gin.Context) {
 			flusher.Flush()
 		}
 	}
+	recordLLMCall(ctx, service.LLMCallInput{
+		UserID:           userID,
+		Module:           "rag",
+		ModelName:        req.Model,
+		Provider:         provider,
+		CompletionTokens: int64(completionTokens),
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(streamErr, ctx),
+		ErrorMsg:         observabilityError(streamErr, ctx),
+	})
 
 	// 断连保存：只要有已生成内容就持久化（含来源 JSON）
 	if answer.Len() > 0 {

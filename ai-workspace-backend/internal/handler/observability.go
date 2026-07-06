@@ -46,3 +46,17 @@ func ListModelPrices(c *gin.Context) {
 	}
 	common.OK(c, prices)
 }
+
+func SaveModelPrice(c *gin.Context) {
+	var req service.ModelPriceInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.BadRequest(c, err.Error())
+		return
+	}
+	price, err := service.ObservabilitySvc.SaveModelPrice(c.Request.Context(), req)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OK(c, price)
+}
