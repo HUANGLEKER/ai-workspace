@@ -22,8 +22,7 @@ dependencies = [
     "python-docx==1.2.0",          # Word 文档解析
     "unstructured==0.18.32",       # 通用非结构化文档解析（fallback）
     "tiktoken==0.13.0",            # token 计数，用于控制嵌入分块大小
-    "paddleocr==3.7.0",            # OCR 文本提取（按需调用，缺失时仍可 fail-open）
-    "paddlepaddle==3.2.2",         # PaddleOCR 推理引擎；当前无 cp314 wheel，Docker 使用 Python 3.13
+
     # ── 基础设施客户端 ────────────────────────────────────────────
     "redis==8.0.0",                # 对话上下文缓存；使用 DB 1（Spring Boot 占用 DB 0）
     "minio==7.2.20",               # 嵌入管道从 MinIO 下载文档原文

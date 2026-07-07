@@ -75,9 +75,14 @@ class Settings(BaseSettings):
     # RRF 融合常量，值越大越弱化排名位置差异。
     hybrid_rrf_k: int = 60
 
-    # Enterprise OCR：默认开启；未安装 PaddleOCR 或识别失败时仍保持 fail-open。
+    # Enterprise OCR：默认开启；使用硅基流动 DeepSeek-OCR API，失败时仍保持 fail-open。
     ocr_enabled: bool = True
-    ocr_provider: str = "paddleocr"
+    ocr_provider: str = "deepseek-ocr"
+    ocr_api_key: str = ""
+    ocr_api_base: str = "https://api.siliconflow.cn/v1"
+    ocr_model: str = "deepseek-ai/DeepSeek-OCR"
+    ocr_timeout: float = 60.0
+
 
     # Enterprise Graph RAG：Neo4j 可选增强；MySQL entity/relation 仍由 Go 侧持久化。
     graph_store_enabled: bool = False

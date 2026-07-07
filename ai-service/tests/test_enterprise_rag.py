@@ -1,8 +1,11 @@
 import os
 import sys
+import asyncio
 import tempfile
+import time
 import types
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 import openpyxl
 
@@ -112,45 +115,33 @@ class EnterpriseRagTests(unittest.TestCase):
         self.assertEqual(segments[0].metadata["ocr_bbox"], [10, 20, 200, 60])
         self.assertEqual(segments[0].metadata["ocr_confidence"], 0.93)
 
-    def test_paddleocr_provider_uses_v3_compatible_api(self):
-        from app.ocr.service import paddleocr_provider
-        import numpy as np
+    def test_deepseek_ocr_provider_calls_api_with_base64_image(self):
+        from app.ocr.service import deepseek_ocr_provider
+        from unittest.mock import MagicMock, patch
+        import tempfile
 
-        calls = {}
+        # Create a tiny test image file
+        fd, img_path = tempfile.mkstemp(suffix=".png")
+        os.write(fd, b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
+        os.close(fd)
 
-        class FakePaddleOCR:
-            def __init__(self, *, lang=None, use_textline_orientation=None):
-                calls["init"] = {
-                    "lang": lang,
-                    "use_textline_orientation": use_textline_orientation,
-                }
+        with patch("app.ocr.service._call_deepseek_ocr", return_value="识别出的文字内容") as mock_call:
+            try:
+                blocks = deepseek_ocr_provider(img_path, "png")
+            finally:
+                os.remove(img_path)
 
-            def predict(self, input, **kwargs):
-                calls["predict"] = input
-                return [{
-                    "rec_texts": ["hello image"],
-                    "rec_scores": [0.91],
-                    "dt_polys": [np.array([[1, 2], [11, 2], [11, 12], [1, 12]])],
-                }]
-
-        fake_module = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
-        previous = sys.modules.get("paddleocr")
-        sys.modules["paddleocr"] = fake_module
-        try:
-            blocks = paddleocr_provider("scan.png", "png")
-        finally:
-            if previous is None:
-                sys.modules.pop("paddleocr", None)
-            else:
-                sys.modules["paddleocr"] = previous
-
-        self.assertEqual(calls["init"]["lang"], "ch")
-        self.assertEqual(calls["init"]["use_textline_orientation"], True)
-        self.assertEqual(calls["predict"], "scan.png")
         self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0].text, "hello image")
-        self.assertEqual(blocks[0].confidence, 0.91)
-        self.assertEqual(blocks[0].bbox, [1.0, 2.0, 11.0, 12.0])
+        self.assertEqual(blocks[0].text, "识别出的文字内容")
+        self.assertEqual(blocks[0].page_no, 1)
+        self.assertEqual(blocks[0].confidence, 1.0)
+
+        # Verify _call_deepseek_ocr was called with a base64 data URL
+        mock_call.assert_called_once()
+        data_url = mock_call.call_args[0][0]
+        self.assertTrue(data_url.startswith("data:image/png;base64,"))
+
+
 
     def test_graph_store_disabled_is_noop(self):
         from app.graphstore.neo4j_store import GraphStoreConfig, Neo4jGraphStore
@@ -190,6 +181,42 @@ class EnterpriseRagTests(unittest.TestCase):
         self.assertEqual(sources[0].entities, ["Alpha", "Beta"])
         self.assertEqual(sources[0].relations[0]["relation_type"], "depends_on")
         self.assertEqual(sources[0].page_no, 4)
+
+
+class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_build_embedding_offloads_blocking_document_load(self):
+        from app.embedding.service import LoadedSegment, build_embedding
+        from app.models.embedding import EmbeddingBuildRequest
+
+        def slow_load_document(_file_path, _file_name):
+            time.sleep(0.2)
+            return [LoadedSegment(content="HELLO OCR 123", metadata={"source_kind": "ocr"})]
+
+        fake_embeddings = Mock()
+        fake_embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
+        fake_collection = Mock()
+        fake_graph_store = Mock()
+        fake_graph_store.close = Mock()
+        fake_graph_store.upsert_document_graph = Mock()
+        req = EmbeddingBuildRequest(kb_id="kb1", document_id="doc1", file_path="kb/1/image.png", file_name="image.png")
+
+        with (
+            patch("app.embedding.service.get_embeddings", return_value=fake_embeddings),
+            patch("app.embedding.service.delete_vectors_by_document"),
+            patch("app.embedding.service.delete_keyword_by_document", new=AsyncMock()),
+            patch("app.embedding.service._load_document", side_effect=slow_load_document),
+            patch("app.embedding.service.get_or_create_collection", return_value=fake_collection),
+            patch("app.embedding.service.upsert_chunks", new=AsyncMock()),
+            patch("app.embedding.service.build_graph_store_from_settings", return_value=fake_graph_store),
+        ):
+            task = asyncio.create_task(build_embedding(req))
+            started = time.perf_counter()
+            await asyncio.sleep(0.05)
+            elapsed = time.perf_counter() - started
+            result = await task
+
+        self.assertLess(elapsed, 0.15)
+        self.assertEqual(result.chunk_count, 1)
 
 
 if __name__ == "__main__":

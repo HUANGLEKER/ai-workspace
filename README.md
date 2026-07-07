@@ -281,7 +281,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 ```
 
 > ⚠️ 应用容器与本机开发进程端口冲突（3000/8080/8001），二者择一运行。
-> `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。两个 compose 显式共享 `ai-workspace-net`，用于兼容 Docker Compose v5 的网络标签校验。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
+> `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。两个 compose 显式共享 `ai-workspace-net`，用于兼容 Docker Compose v5 的网络标签校验。AI 服务用 named volume 持久化 `/root/.paddlex` PaddleOCR 模型缓存，避免每次重建后首次图片索引重新下载模型。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
 
 ---
 
@@ -487,7 +487,7 @@ flowchart TB
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
 - **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 GORM model、repository、migration、`init.sql` 与必要测试数据；新增基础设施依赖要同步配置结构、监控探测和前端展示。
-- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在索引返回中携带 chunk 引用、OCR、表格与图谱元数据；`OCR_ENABLED` 默认开启，`GRAPH_STORE_ENABLED`/`GRAPH_RETRIEVAL_ENABLED` 默认关闭，增强组件不可用时保持 fail-open；`ai-service` 已纳入 `paddleocr` 依赖，Docker 镜像同步安装 OpenCV 所需系统库；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
+- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），文件解析/OCR 在线程池中执行，按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在索引返回中携带 chunk 引用、OCR、表格与图谱元数据；`OCR_ENABLED` 默认开启，Docker 默认 CPU-only + `PP-OCRv5_mobile_*` 轻量模型 + 单线程，`GRAPH_STORE_ENABLED`/`GRAPH_RETRIEVAL_ENABLED` 默认关闭，增强组件不可用时保持 fail-open；`ai-service` 已纳入 `paddleocr` 依赖，Docker 镜像同步安装 OpenCV 所需系统库；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 
 ---

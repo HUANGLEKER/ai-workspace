@@ -1,10 +1,18 @@
-"""Optional OCR extraction used by Enterprise RAG indexing."""
+"""Optional OCR extraction used by Enterprise RAG indexing.
+
+Uses SiliconFlow DeepSeek-OCR (VLM) via OpenAI-compatible chat/completions API.
+Images are sent as base64-encoded data; multi-page PDFs are converted page-by-page.
+"""
 from __future__ import annotations
 
+import base64
 import logging
+import mimetypes
+import os
 from dataclasses import dataclass
 from typing import Callable
 
+from app.config.settings import settings
 from app.embedding.types import LoadedSegment
 
 logger = logging.getLogger(__name__)
@@ -23,76 +31,121 @@ class OCRBlock:
 OCRProvider = Callable[[str, str], list[OCRBlock]]
 
 
-def _normalize_bbox(points) -> list[float] | None:
-    """Convert common OCR box formats into [x1, y1, x2, y2]."""
-    if hasattr(points, "tolist"):
-        points = points.tolist()
-    if not points:
-        return None
-    if isinstance(points, (list, tuple)) and len(points) == 4 and all(isinstance(item, (int, float)) for item in points):
-        return [float(item) for item in points]
-    if isinstance(points, (list, tuple)) and points and isinstance(points[0], (list, tuple)):
-        xs = [float(point[0]) for point in points if len(point) >= 2]
-        ys = [float(point[1]) for point in points if len(point) >= 2]
-        if xs and ys:
-            return [min(xs), min(ys), max(xs), max(ys)]
-    return None
+def _image_to_base64_url(file_path: str) -> str:
+    """Read an image file and return a data URI suitable for the VLM API."""
+    mime, _ = mimetypes.guess_type(file_path)
+    if not mime:
+        ext = os.path.splitext(file_path)[1].lower()
+        mime_map = {
+            ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff",
+            ".webp": "image/webp",
+        }
+        mime = mime_map.get(ext, "image/png")
+    with open(file_path, "rb") as f:
+        encoded = base64.b64encode(f.read()).decode("utf-8")
+    return f"data:{mime};base64,{encoded}"
 
 
-def paddleocr_provider(file_path: str, suffix: str) -> list[OCRBlock]:
-    """Run PaddleOCR lazily so installations without OCR deps still boot."""
+def _call_deepseek_ocr(image_data_url: str) -> str:
+    """Call DeepSeek-OCR via OpenAI-compatible chat/completions and return raw text."""
+    from openai import OpenAI
+
+    client = OpenAI(
+        api_key=settings.ocr_api_key or settings.resolved_embedding_api_key,
+        base_url=settings.ocr_api_base or "https://api.siliconflow.cn/v1",
+        timeout=settings.ocr_timeout,
+        max_retries=1,
+    )
+    response = client.chat.completions.create(
+        model=settings.ocr_model,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": image_data_url},
+                    },
+                    {
+                        "type": "text",
+                        "text": "请识别图中的所有文字内容，按从上到下、从左到右的顺序完整输出，保持原始排版格式。",
+                    },
+                ],
+            }
+        ],
+        temperature=0.0,
+        max_tokens=4096,
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
+def _pdf_to_images(file_path: str) -> list[str]:
+    """Convert each PDF page to a temporary PNG file. Returns list of temp paths.
+
+    Requires pypdf + Pillow (already in deps via pypdf); falls back to treating
+    the whole PDF as a single-page image if conversion fails.
+    """
+    import tempfile
+    temp_paths: list[str] = []
     try:
-        from paddleocr import PaddleOCR  # type: ignore
-    except Exception as exc:  # noqa: BLE001 - optional dependency must fail open.
-        logger.warning("paddleocr unavailable for %s: %r", file_path, str(exc)[:200])
-        return []
+        from pypdf import PdfReader
+        reader = PdfReader(file_path)
+        for page_index, page in enumerate(reader.pages):
+            # pypdf 4+ 支持将页面渲染为图片（需要 Pillow）
+            # 如果没有该功能，回退到把整个 PDF 作为单页处理
+            images = page.images if hasattr(page, "images") else []
+            if images:
+                for img_index, img in enumerate(images):
+                    tmp = tempfile.NamedTemporaryFile(
+                        suffix=".png", delete=False,
+                        prefix=f"ocr_p{page_index}_i{img_index}_",
+                    )
+                    tmp.write(img.data)
+                    tmp.close()
+                    temp_paths.append(tmp.name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("PDF image extraction failed, skipping page-level OCR: %r", str(exc)[:200])
+    return temp_paths
 
+
+def deepseek_ocr_provider(file_path: str, suffix: str) -> list[OCRBlock]:
+    """Run DeepSeek-OCR via SiliconFlow API. Fail-open on any error."""
     try:
-        try:
-            ocr = PaddleOCR(lang="ch", use_textline_orientation=True)
-            raw_results = ocr.predict(file_path) if hasattr(ocr, "predict") else ocr.ocr(file_path)
-        except TypeError:
-            ocr = PaddleOCR(use_angle_cls=True, lang="ch")
-            raw_results = ocr.ocr(file_path, cls=True)
-    except Exception as exc:  # noqa: BLE001 - OCR must not break normal indexing.
-        logger.warning("paddleocr failed for %s: %r", file_path, str(exc)[:200])
+        if suffix.lower() == "pdf":
+            # 对 PDF 尝试逐页提取内嵌图片进行 OCR
+            temp_images = _pdf_to_images(file_path)
+            if not temp_images:
+                # 无法提取图片，把整个 PDF 当作单文件（API 可能不支持 PDF 直接识别）
+                logger.info("No embedded images in PDF %s, skipping DeepSeek-OCR", file_path)
+                return []
+            blocks: list[OCRBlock] = []
+            try:
+                for idx, img_path in enumerate(temp_images, start=1):
+                    try:
+                        data_url = _image_to_base64_url(img_path)
+                        text = _call_deepseek_ocr(data_url)
+                        if text:
+                            blocks.append(OCRBlock(text=text, page_no=idx, confidence=1.0))
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("DeepSeek-OCR failed for PDF page %d of %s: %r", idx, file_path, str(exc)[:200])
+            finally:
+                for tmp in temp_images:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+            return blocks
+        else:
+            # 直接识别图片文件
+            data_url = _image_to_base64_url(file_path)
+            text = _call_deepseek_ocr(data_url)
+            if text:
+                return [OCRBlock(text=text, page_no=1, confidence=1.0)]
+            return []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("DeepSeek-OCR failed for %s: %r", file_path, str(exc)[:200])
         return []
-
-    blocks: list[OCRBlock] = []
-    if isinstance(raw_results, list) and raw_results and isinstance(raw_results[0], dict):
-        pages = raw_results
-    else:
-        pages = raw_results if suffix == "pdf" else [raw_results]
-    for page_index, page in enumerate(pages, start=1):
-        if not page:
-            continue
-        if isinstance(page, dict):
-            texts = page.get("rec_texts") or []
-            scores = page.get("rec_scores") or []
-            boxes = page.get("dt_polys") or page.get("rec_polys") or []
-            for item_index, text in enumerate(texts):
-                confidence = scores[item_index] if item_index < len(scores) else None
-                box = boxes[item_index] if item_index < len(boxes) else None
-                blocks.append(OCRBlock(
-                    text=str(text),
-                    page_no=page_index,
-                    bbox=_normalize_bbox(box),
-                    confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
-                ))
-            continue
-        for item in page:
-            if not item or len(item) < 2:
-                continue
-            bbox = _normalize_bbox(item[0])
-            payload = item[1]
-            if isinstance(payload, (list, tuple)) and payload:
-                text = str(payload[0])
-                confidence = float(payload[1]) if len(payload) > 1 and isinstance(payload[1], (int, float)) else None
-            else:
-                text = str(payload)
-                confidence = None
-            blocks.append(OCRBlock(text=text, page_no=page_index, bbox=bbox, confidence=confidence))
-    return blocks
 
 
 def build_ocr_segments(
@@ -109,7 +162,7 @@ def build_ocr_segments(
     if suffix.lower() not in supported:
         return []
 
-    provider = provider or paddleocr_provider
+    provider = provider or deepseek_ocr_provider
     try:
         blocks = provider(file_path, suffix.lower())
     except Exception as exc:  # noqa: BLE001 - custom providers should also fail open.

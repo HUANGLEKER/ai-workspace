@@ -4,6 +4,7 @@
 同时写入 MeiliSearch 关键词索引，供 Hybrid Search 召回融合使用。
 """
 import logging
+import asyncio
 import os
 import re
 import tempfile
@@ -227,7 +228,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     except Exception as exc:  # noqa: BLE001 - 关键词索引失败不应阻断向量索引重建。
         logger.warning("meili delete failed for document %s: %r", req.document_id, str(exc)[:200])
 
-    segments = _load_document(req.file_path, req.file_name)
+    segments = await asyncio.to_thread(_load_document, req.file_path, req.file_name)
     chunk_metas = _split_segments(req.document_id, req.file_name, segments, req.chunk_size, req.chunk_overlap)
 
     collection = get_or_create_collection(req.kb_id)
