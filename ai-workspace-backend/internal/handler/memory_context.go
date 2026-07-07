@@ -11,8 +11,9 @@ import (
 )
 
 func recallMemoryContext(ctx context.Context, userID int64, query, scopeType string, scopeID int64, useMemory bool) []service.MemoryReference {
+	empty := make([]service.MemoryReference, 0)
 	if !useMemory || service.MemorySvc == nil || strings.TrimSpace(query) == "" {
-		return nil
+		return empty
 	}
 	memories, err := service.MemorySvc.Search(ctx, service.MemorySearchInput{
 		UserID: userID, Query: query, ScopeType: scopeType, ScopeID: scopeID,
@@ -20,7 +21,10 @@ func recallMemoryContext(ctx context.Context, userID int64, query, scopeType str
 	})
 	if err != nil {
 		zap.L().Warn("Memory 召回失败，已降级跳过", zap.String("scopeType", scopeType), zap.Int64("scopeID", scopeID), zap.Error(err))
-		return nil
+		return empty
+	}
+	if memories == nil {
+		return empty
 	}
 	return memories
 }

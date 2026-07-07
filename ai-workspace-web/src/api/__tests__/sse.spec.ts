@@ -99,6 +99,15 @@ describe('streamSSE 流解析', () => {
 })
 
 describe('streamSSE 错误与取消', () => {
+  it('SSE 错误帧透出 onError，而不是静默结束', async () => {
+    const out = await run(sseResponse([
+      enc('data: {"error":"上游模型不可用"}\n\n')
+    ]))
+    expect(out.errors).toEqual(['上游模型不可用'])
+    expect(out.chunks).toEqual([])
+    expect(out.done).toBe(0)
+  })
+
   it('HTTP 非 2xx 走 onError', async () => {
     const out = await run(new Response('nope', { status: 502 }))
     expect(out.errors[0]).toContain('502')

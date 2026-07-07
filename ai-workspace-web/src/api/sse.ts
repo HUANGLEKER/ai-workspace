@@ -52,11 +52,17 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
   const { onChunk, onDone, onError, signal, extract = defaultExtract, onMeta } = opts
   const token = localStorage.getItem('token')
   let finished = false
+  let failed = false
   const finish = () => {
-    if (!finished) {
+    if (!finished && !failed) {
       finished = true
       onDone()
     }
+  }
+  const fail = (message: string) => {
+    if (finished || failed) return
+    failed = true
+    onError(message)
   }
 
   try {
@@ -71,7 +77,7 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
     })
 
     if (!response.ok) {
-      onError(`请求失败：${response.status}`)
+      fail(`请求失败：${response.status}`)
       return
     }
 
@@ -81,9 +87,9 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
     if (contentType.includes('application/json')) {
       try {
         const result = await response.json()
-        onError(result.message || `请求失败：${result.code ?? '未知错误'}`)
+        fail(result.message || `请求失败：${result.code ?? '未知错误'}`)
       } catch {
-        onError('请求失败：响应格式异常')
+        fail('请求失败：响应格式异常')
       }
       return
     }
@@ -99,6 +105,15 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       const raw = line.slice(5)
       const data = raw.startsWith(' ') ? raw.slice(1) : raw
       if (data === '[DONE]') return true
+      try {
+        const parsed = JSON.parse(data)
+        if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+          fail(parsed.error)
+          return true
+        }
+      } catch {
+        // 非 JSON 帧交由 extract / onMeta 继续处理
+      }
       const text = extract(data)
       if (text) onChunk(text)
       else onMeta?.(data)
@@ -128,6 +143,6 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       finish()
       return
     }
-    onError((e as Error).message || '连接失败')
+    fail((e as Error).message || '连接失败')
   }
 }

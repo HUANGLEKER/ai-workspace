@@ -10,6 +10,28 @@ import (
 	"github.com/aiworkspace/backend/internal/service"
 )
 
+type userUpsertReq struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Nickname string `json:"nickname"`
+	Email    string `json:"email"`
+	Remark   string `json:"remark"`
+	Status   int8   `json:"status"`
+}
+
+func (r *userUpsertReq) toModel() model.SysUser {
+	return model.SysUser{
+		BaseModel: model.BaseModel{ID: r.ID},
+		Username:  r.Username,
+		Password:  r.Password,
+		Nickname:  r.Nickname,
+		Email:     r.Email,
+		Remark:    r.Remark,
+		Status:    r.Status,
+	}
+}
+
 // ListUsers GET /api/user/page — 仅管理员，分页查询用户列表
 func ListUsers(c *gin.Context) {
 	pg := common.ParsePage(c)
@@ -24,11 +46,12 @@ func ListUsers(c *gin.Context) {
 
 // AddUser POST /api/user/add — 仅管理员，新增用户
 func AddUser(c *gin.Context) {
-	var user model.SysUser
-	if err := c.ShouldBindJSON(&user); err != nil {
+	var req userUpsertReq
+	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
 		return
 	}
+	user := req.toModel()
 	if err := service.UserSvc.AddUser(&user); err != nil {
 		handleBizError(c, err)
 		return
@@ -39,11 +62,12 @@ func AddUser(c *gin.Context) {
 
 // UpdateUser PUT /api/user/update — 仅管理员，更新用户信息
 func UpdateUser(c *gin.Context) {
-	var user model.SysUser
-	if err := c.ShouldBindJSON(&user); err != nil {
+	var req userUpsertReq
+	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
 		return
 	}
+	user := req.toModel()
 	if err := service.UserSvc.UpdateUser(&user); err != nil {
 		handleBizError(c, err)
 		return
