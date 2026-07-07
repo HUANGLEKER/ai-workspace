@@ -24,7 +24,7 @@ make migrate-up              # 执行 ai-workspace-backend/migrations 中未应�
 make migrate-version         # 查看当前 schema migration 版本
 ```
 
-配置：`config.yaml`（端口、DSN、Redis、JWT、FastAPI、MinIO、MeiliSearch、日志、CORS、ratelimit、tracing、security、upload）。容器内用 `config.docker.yaml`。默认凭证：MySQL `root/123456`，管理员 `admin/123456`（首登强制改密）。
+配置：`config.yaml`（端口、DSN、Redis、JWT、FastAPI、MinIO、MeiliSearch、日志、CORS、ratelimit、tracing、security、upload）。容器内用 `config.docker.yaml`。加载配置时会为缺失 `charset` 的 MySQL DSN 自动补 `charset=utf8mb4`；已有显式 charset 保持不变。默认凭证：MySQL `root/123456`，管理员 `admin/123456`（首登强制改密）。
 
 ## 目录结构（`internal/`）
 

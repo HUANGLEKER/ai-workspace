@@ -11,6 +11,8 @@ services:
       # 容器内使用 Docker 专用配置，主机名指向 compose 服务名。
       - ./ai-workspace-backend/config.docker.yaml:/app/config.yaml:ro
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
   ai-service:
     build: ./ai-service
@@ -29,6 +31,8 @@ services:
       MEILISEARCH_URL: http://meilisearch:7700
       MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-}
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
   web:
     build: ./ai-workspace-web
@@ -38,8 +42,10 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
 networks:
-  default:
+  ai-workspace-net:
     external: true
     name: ai-workspace-net

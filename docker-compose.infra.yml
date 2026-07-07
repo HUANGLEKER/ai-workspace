@@ -17,6 +17,8 @@ services:
     # 强制 utf8mb4，保证中文和 Emoji 可存储。
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p123456"]
       interval: 10s
@@ -33,6 +35,8 @@ services:
     # 开启 AOF 持久化，避免宿主机重启后缓存数据全部丢失。
     command: redis-server --appendonly yes
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -52,6 +56,8 @@ services:
     volumes:
       - minio-data:/data
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
   chroma:
     image: chromadb/chroma:latest
@@ -61,6 +67,8 @@ services:
     volumes:
       - chroma-data:/chroma/chroma
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
   meilisearch:
     image: getmeili/meilisearch:latest
@@ -74,6 +82,8 @@ services:
       # 关键词索引持久化到 Docker volume，重启后无需重新构建全部文档。
       - meili-data:/meili_data
     restart: unless-stopped
+    networks:
+      - ai-workspace-net
 
 volumes:
   mysql-data:
@@ -83,5 +93,5 @@ volumes:
   meili-data:
 
 networks:
-  default:
+  ai-workspace-net:
     name: ai-workspace-net

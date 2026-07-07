@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -135,5 +136,25 @@ func Load(cfgFile string) error {
 	if err := viper.Unmarshal(Global); err != nil {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
+	Global.Database.DSN = NormalizeMySQLDSN(Global.Database.DSN)
 	return nil
+}
+
+func NormalizeMySQLDSN(dsn string) string {
+	if dsn == "" || strings.Contains(dsn, "charset=") {
+		return dsn
+	}
+
+	queryStart := strings.IndexByte(dsn, '?')
+	if queryStart == -1 {
+		return dsn + "?charset=utf8mb4"
+	}
+
+	base := dsn[:queryStart]
+	values, err := url.ParseQuery(dsn[queryStart+1:])
+	if err != nil {
+		return dsn
+	}
+	values.Set("charset", "utf8mb4")
+	return base + "?" + values.Encode()
 }

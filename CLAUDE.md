@@ -65,7 +65,7 @@ cp ai-service/.env.example ai-service/.env   # 填入真实 LLM_* / EMBEDDING_*�
 docker-compose -f docker-compose.app.yml up -d --build      # 入口 http://localhost:3000
 ```
 
-两个 compose 共享网络 `ai-workspace-net`；后端用 `config.docker.yaml`，AI 服务通过 `docker-compose.app.yml` 的 `env_file` 加载 `ai-service/.env`，并用容器内主机名覆盖 Redis/ChromaDB/MinIO/MeiliSearch 地址；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
+两个 compose 显式共享网络 `ai-workspace-net`（服务均声明该网络，避免 Docker Compose v5 默认网络标签漂移）；后端用 `config.docker.yaml`，AI 服务通过 `docker-compose.app.yml` 的 `env_file` 加载 `ai-service/.env`，并用容器内主机名覆盖 Redis/ChromaDB/MinIO/MeiliSearch 地址；前端 nginx 反代 `/api`（已配 SSE 透传 `proxy_buffering off`）；后端公开 `GET /health` 供健康检查。
 
 `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
 
@@ -159,6 +159,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 16. Sprint 16 ✓ —— Plugin / Webhook / SDK：Plugin Manifest 导入、Webhook HMAC 签名触发 Workflow、OpenAPI spec 与 TS/Python SDK 生成脚本
 17. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
 18. Sprint 18A ✓ —— Contract Gates：`pnpm run openapi:check` 校验 OpenAPI、Plugin/Webhook 外部路径与 SDK 生成脚本，并接入 CI
+19. Sprint 18B/18C ✓ —— Docker / DB Hardening：Compose v5 显式网络、MySQL DSN 自动 utf8mb4、种子数据中文乱码修复迁移
 
 # Superpowers-ZH 中文增强版
 

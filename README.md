@@ -281,7 +281,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 ```
 
 > ⚠️ 应用容器与本机开发进程端口冲突（3000/8080/8001），二者择一运行。
-> `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
+> `docker-compose.app.yml` 使用镜像构建模式，不挂载应用源码。项目代码、依赖、Dockerfile 或前端构建产物变更后，需要重新执行 `docker-compose -f docker-compose.app.yml up -d --build` 才会进入容器；仅 `ai-service/.env`、后端 `config.docker.yaml` 这类配置变更可通过重启容器生效。两个 compose 显式共享 `ai-workspace-net`，用于兼容 Docker Compose v5 的网络标签校验。`ai-service/.env` 不要提交；`EMBEDDING_API_KEY` 留空或保持 `sk-xxx` 占位值时，知识库索引会在删除旧索引前失败并返回明确配置错误。
 
 ---
 
@@ -305,7 +305,7 @@ docker-compose -f docker-compose.app.yml up -d --build
 | `tracing` | `service_name` · `endpoint` | OpenTelemetry OTLP/HTTP 端点（如 `localhost:4318`），留空则不启用追踪 |
 | `log` | `level` · `filename` · 轮转 | zap + lumberjack 日志轮转 |
 
-> 容器内使用 `config.docker.yaml`（主机名替换为 compose 服务名 mysql/redis/minio/meilisearch）。
+> 容器内使用 `config.docker.yaml`（主机名替换为 compose 服务名 mysql/redis/minio/meilisearch）。Go 后端加载配置时会为缺失 `charset` 的 MySQL DSN 自动补 `charset=utf8mb4`，避免中文种子数据和运行期写入乱码。
 
 ### 6.2 AI 服务 `.env`（Pydantic BaseSettings）
 
