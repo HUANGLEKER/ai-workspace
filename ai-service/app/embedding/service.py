@@ -8,7 +8,6 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import dataclass
 from typing import Any
 
 from langchain_community.document_loaders import Docx2txtLoader, PyPDFLoader, TextLoader
@@ -17,22 +16,17 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from minio import Minio
 
 from app.config.settings import settings
+from app.embedding.types import LoadedSegment
+from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation
+from app.ocr.service import build_ocr_segments
 from app.vectorstore.chroma_client import get_or_create_collection, delete_by_document as delete_vectors_by_document
 from app.vectorstore.meili_client import MeiliChunk, delete_by_document as delete_keyword_by_document, upsert_chunks
 
 # 每批嵌入/写入的切片数，在内存占用与请求次数之间取平衡。
 EMBED_BATCH_SIZE = 64
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class LoadedSegment:
-    """解析后的文档段，保留页码、表格等可引用元数据。"""
-
-    content: str
-    metadata: dict[str, Any]
 
 
 def _get_minio_client() -> Minio:
@@ -127,10 +121,15 @@ def _load_document(file_path: str, file_name: str) -> list[LoadedSegment]:
         handle.write(raw)
 
     try:
+        image_suffixes = {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}
+        if suffix in image_suffixes:
+            return build_ocr_segments(tmp_path, suffix, enabled=settings.ocr_enabled)
+
         loader: BaseLoader
         if suffix in ("xlsx", "xls"):
             # Excel 需要保留工作表结构，因此走自定义解析逻辑。
-            return _load_excel(tmp_path, suffix)
+            segments = _load_excel(tmp_path, suffix)
+            return segments + build_ocr_segments(tmp_path, suffix, enabled=settings.ocr_enabled)
         if suffix == "pdf":
             loader = PyPDFLoader(tmp_path)
         elif suffix in ("docx", "doc"):
@@ -147,7 +146,7 @@ def _load_document(file_path: str, file_name: str) -> list[LoadedSegment]:
             metadata.setdefault("source_kind", "text")
             metadata.setdefault("section_title", metadata.get("title") or f"Page {index + 1}" if suffix == "pdf" else "")
             segments.append(LoadedSegment(content=doc.page_content, metadata=metadata))
-        return segments
+        return segments + build_ocr_segments(tmp_path, suffix, enabled=settings.ocr_enabled)
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
@@ -250,7 +249,16 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
             for entity in entities:
                 all_entities.setdefault(
                     f"{chunk.chunk_id}:{entity}",
-                    GraphEntity(name=entity, document_id=req.document_id, chunk_id=chunk.chunk_id, metadata={"file_name": req.file_name}),
+                    GraphEntity(
+                        name=entity,
+                        document_id=req.document_id,
+                        chunk_id=chunk.chunk_id,
+                        metadata={
+                            "file_name": req.file_name,
+                            "quote": chunk.quote,
+                            "page_no": chunk.page_no,
+                        },
+                    ),
                 )
             for relation in relations:
                 key = f"{chunk.chunk_id}:{relation.get('source')}:{relation.get('target')}:{relation.get('relation_type')}"
@@ -262,7 +270,11 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                         relation_type=str(relation.get("relation_type", "co_occurs")),
                         document_id=req.document_id,
                         chunk_id=chunk.chunk_id,
-                        metadata={"file_name": req.file_name},
+                        metadata={
+                            "file_name": req.file_name,
+                            "quote": chunk.quote,
+                            "page_no": chunk.page_no,
+                        },
                     ),
                 )
             raw_meta = {
@@ -317,7 +329,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         chunk.model_copy(update={"metadata": {key: value for key, value in chunk.metadata.items() if key not in {"chunk_content", "entities", "relations"}}})
         for chunk in chunk_metas
     ]
-    return EmbeddingBuildResponse(
+    response = EmbeddingBuildResponse(
         document_id=req.document_id,
         chunk_count=total,
         status="success",
@@ -325,3 +337,15 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         entities=list(all_entities.values()),
         relations=list(all_relations.values()),
     )
+    graph_store = build_graph_store_from_settings(settings)
+    try:
+        graph_store.upsert_document_graph(
+            kb_id=req.kb_id,
+            document_id=req.document_id,
+            file_name=req.file_name,
+            entities=response.entities,
+            relations=response.relations,
+        )
+    finally:
+        graph_store.close()
+    return response

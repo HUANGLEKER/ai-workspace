@@ -86,6 +86,69 @@ class EnterpriseRagTests(unittest.TestCase):
         self.assertIn("Beta API", entities)
         self.assertTrue(any(rel["source"] == "Alpha Platform" and rel["target"] == "Beta API" for rel in relations))
 
+    def test_ocr_disabled_returns_no_extra_segments(self):
+        from app.ocr.service import build_ocr_segments
+
+        segments = build_ocr_segments("scan.pdf", "pdf", enabled=False)
+
+        self.assertEqual(segments, [])
+
+    def test_ocr_provider_output_becomes_citable_segments(self):
+        from app.ocr.service import OCRBlock, build_ocr_segments
+
+        blocks = [
+            OCRBlock(text="ACME Invoice Total 1200", page_no=2, bbox=[10, 20, 200, 60], confidence=0.93),
+            OCRBlock(text="   ", page_no=2, bbox=[0, 0, 1, 1], confidence=0.2),
+        ]
+
+        segments = build_ocr_segments("scan.pdf", "pdf", enabled=True, provider=lambda _path, _suffix: blocks)
+
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0].content, "ACME Invoice Total 1200")
+        self.assertEqual(segments[0].metadata["source_kind"], "ocr")
+        self.assertEqual(segments[0].metadata["page_no"], 2)
+        self.assertEqual(segments[0].metadata["ocr_bbox"], [10, 20, 200, 60])
+        self.assertEqual(segments[0].metadata["ocr_confidence"], 0.93)
+
+    def test_graph_store_disabled_is_noop(self):
+        from app.graphstore.neo4j_store import GraphStoreConfig, Neo4jGraphStore
+        from app.models.embedding import GraphEntity, GraphRelation
+
+        store = Neo4jGraphStore(GraphStoreConfig(enabled=False))
+
+        store.upsert_document_graph(
+            kb_id="kb1",
+            document_id="doc1",
+            file_name="guide.pdf",
+            entities=[GraphEntity(name="Alpha", document_id="doc1", chunk_id="doc1_0")],
+            relations=[GraphRelation(source="Alpha", target="Beta", document_id="doc1", chunk_id="doc1_0")],
+        )
+
+        self.assertEqual(store.search("kb1", "Alpha"), [])
+
+    def test_graph_store_search_maps_records_to_sources(self):
+        from app.graphstore.neo4j_store import graph_records_to_sources
+
+        sources = graph_records_to_sources([
+            {
+                "document_id": "doc1",
+                "file_name": "guide.pdf",
+                "chunk_id": "doc1_0",
+                "content": "Alpha depends on Beta.",
+                "entity": "Alpha",
+                "target": "Beta",
+                "relation_type": "depends_on",
+                "page_no": 4,
+                "score": 0.77,
+            }
+        ])
+
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0].source_kind, "graph")
+        self.assertEqual(sources[0].entities, ["Alpha", "Beta"])
+        self.assertEqual(sources[0].relations[0]["relation_type"], "depends_on")
+        self.assertEqual(sources[0].page_no, 4)
+
 
 if __name__ == "__main__":
     unittest.main()

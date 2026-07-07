@@ -61,7 +61,7 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除。新增 list/get/update/delete 必须继续走 repository 归属校验，并同步前端 `src/api/*.ts` 封装与路径契约测试。
 
-KB/RAG：Go 侧保存 `kb_knowledge_base`、`kb_document`、`kb_chunk_task`，并在 Sprint 14 保存 `kb_chunk_metadata`、`kb_entity`、`kb_relation`。`buildEmbedding` 调 FastAPI `/embedding/build` 后解码 `chunks`/`entities`/`relations`，在同一 repository 事务中替换旧元数据；FastAPI 仍不读 MySQL。
+KB/RAG：Go 侧保存 `kb_knowledge_base`、`kb_document`、`kb_chunk_task`，并在 Sprint 14 保存 `kb_chunk_metadata`、`kb_entity`、`kb_relation`。`buildEmbedding` 调 FastAPI `/embedding/build` 后解码 `chunks`/`entities`/`relations`，在同一 repository 事务中替换旧元数据；FastAPI 仍不读 MySQL。OCR/Neo4j Graph RAG 是 FastAPI 可选增强，Go 侧只维护上传白名单和 MySQL 元数据事实源。
 
 Memory Center：`/api/memory/page`、`GET /api/memory/:id`、`POST /api/memory/add`、`PUT /api/memory/:id`、`DELETE /api/memory/:id`、`POST /api/memory/extract`、`POST /api/memory/search`、`POST /api/memory/:id/disable`。Go 侧保存 `memory_item` 与 `memory_embedding_task`，并调用 FastAPI `/memory/*` 构建/删除/召回向量；Chat/RAG/Agent/Workflow 请求体支持 `useMemory`，召回失败 fail-open。
 
@@ -79,7 +79,7 @@ Webhook / SDK（Sprint 16B/16C）：`/api/webhook/endpoint/list`、`POST /api/we
 
 ## 嵌入管道（Go 侧职责）
 
-文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。
+文档上传后异步（goroutine）调 FastAPI `POST /embedding/build`：插入 `kb_chunk_task`(RUNNING) → 置 `kb_document.status=PROCESSING` → 调用 → 成功置 SUCCESS/DONE，失败置 FAILED 写 `error_msg`。FastAPI 会同步维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在开启时 best-effort 追加 OCR 段与 Neo4j 图索引。`upload.doc_exts` 包含 pdf/txt/md/doc/docx/xls/xlsx 以及 png/jpg/jpeg/bmp/tif/tiff/webp；图片需要 AI 服务开启 OCR 才能产生有效文本。状态自愈：启动时 `RecoverInterruptedTasks` 重置遗留 RUNNING/PROCESSING；运行期 cron `embeddingReconcileJob`（`KBService.ReconcileStuck`，默认每 10 分钟/阈值 10 分钟）收敛卡死文档。
 
 ## 系统监控
 

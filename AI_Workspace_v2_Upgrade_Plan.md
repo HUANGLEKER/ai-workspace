@@ -694,6 +694,8 @@ RUNNING
 
 建议默认：PaddleOCR，可配置关闭。
 
+当前落地状态（2026-07-07）：已新增 `app/ocr/` provider 层，`OCR_ENABLED=false` 默认关闭；开启后扫描 PDF 和图片会产生 `source_kind=ocr` 的可引用文本段，并携带 `ocr_bbox`、`ocr_confidence`、`page_no` 元数据。PaddleOCR 采用懒加载，依赖缺失或识别失败时 fail-open，不影响普通 RAG 索引。
+
 #### 8.2.2 Table QA
 
 支持 Excel / CSV / Markdown Table / PDF Table。
@@ -760,7 +762,7 @@ CREATE TABLE kb_entity (...);
 CREATE TABLE kb_relation (...);
 ```
 
-中长期可引入 Neo4j 或 KuzuDB。
+当前落地状态（2026-07-07）：MySQL `kb_entity`/`kb_relation` 已作为 Go 侧持久化事实源；FastAPI 新增 `app/graphstore/` Neo4j 适配层，开启 `GRAPH_STORE_ENABLED=true` 时索引期 best-effort 同步实体关系到 Neo4j，开启 `GRAPH_RETRIEVAL_ENABLED=true` 时 RAG 检索图并入 `source_kind=graph` 的图检索候选。Neo4j 通过 `docker-compose.infra.yml --profile graph` 可选启动，关闭或不可用时自动降级为普通向量/关键词 RAG。
 
 #### 8.2.5 Context Compression
 
@@ -833,6 +835,14 @@ CREATE TABLE kb_relation (
 | 引用 | 答案引用能定位到页码和 chunk |
 | Graph RAG | 能回答实体关系类问题 |
 | 降级 | OCR/Graph 不可用时不影响普通 RAG |
+
+当前实现验收：
+
+- OCR：图片格式已加入知识库上传白名单；OCR 关闭时返回空 OCR 段，开启时生成可引用 OCR 段。
+- 表格：Excel loader 输出 table-aware markdown 与 Sheet/列/行数元数据。
+- 引用：chunk metadata 保存 page/sheet/offset/quote/source_kind。
+- Graph RAG：MySQL 持久化实体关系，Neo4j 可选写入与检索，sources 携带 entities/relations。
+- 降级：PaddleOCR/Neo4j/MeiliSearch 任一增强不可用时均不阻断普通 RAG。
 
 ---
 
@@ -1533,15 +1543,16 @@ services:
     image: grafana/grafana
 ```
 
-Graph RAG 中长期可选：
+Graph RAG 可选：
 
 ```yaml
 services:
   neo4j:
-    image: neo4j:latest
+    image: neo4j:5-community
+    profiles: ["graph"]
 ```
 
-短期不建议默认启用，避免部署成本过高。
+默认不启用，避免部署成本过高；需要图检索时用 `docker-compose -f docker-compose.infra.yml --profile graph up -d`。
 
 ### 17.2 配置项
 
@@ -1571,7 +1582,12 @@ MEMORY_ENABLED=true
 MEMORY_RECALL_TOP_K=5
 OCR_ENABLED=false
 OCR_PROVIDER=paddleocr
-GRAPH_RAG_ENABLED=false
+GRAPH_STORE_ENABLED=false
+GRAPH_RETRIEVAL_ENABLED=false
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=neo4j-password
+NEO4J_DATABASE=neo4j
 EVAL_JUDGE_MODEL=...
 ```
 

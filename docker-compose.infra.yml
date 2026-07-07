@@ -85,12 +85,37 @@ services:
     networks:
       - ai-workspace-net
 
+  neo4j:
+    image: neo4j:5-community
+    container_name: ai-workspace-neo4j
+    profiles:
+      - graph
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-neo4j-password}
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    restart: unless-stopped
+    networks:
+      - ai-workspace-net
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USERNAME:-neo4j} -p ${NEO4J_PASSWORD:-neo4j-password} 'RETURN 1' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
 volumes:
   mysql-data:
   redis-data:
   minio-data:
   chroma-data:
   meili-data:
+  neo4j-data:
+  neo4j-logs:
 
 networks:
   ai-workspace-net:

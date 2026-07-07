@@ -75,6 +75,18 @@ class Settings(BaseSettings):
     # RRF 融合常量，值越大越弱化排名位置差异。
     hybrid_rrf_k: int = 60
 
+    # Enterprise OCR：默认关闭，避免 PaddleOCR 重依赖影响基础部署。
+    ocr_enabled: bool = False
+    ocr_provider: str = "paddleocr"
+
+    # Enterprise Graph RAG：Neo4j 可选增强；MySQL entity/relation 仍由 Go 侧持久化。
+    graph_store_enabled: bool = False
+    graph_retrieval_enabled: bool = False
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_username: str = "neo4j"
+    neo4j_password: str = "neo4j-password"
+    neo4j_database: str = "neo4j"
+
     # MinIO 对象存储，嵌入管道从这里读取文档原文。
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "minioadmin"

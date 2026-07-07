@@ -11,6 +11,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.config.settings import settings
+from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.rag import RagChatRequest, SourceDocument
 from app.rag.rerank import rerank
@@ -52,6 +53,7 @@ class RetrievalState(TypedDict, total=False):
     top_k: int
     enable_web_search: bool
     local_docs: list[SourceDocument]
+    graph_docs: list[SourceDocument]
     web_docs: list[SourceDocument]
     sources: list[SourceDocument]
 
@@ -174,10 +176,25 @@ async def _web_node(state: RetrievalState) -> dict:
     return {"web_docs": docs}
 
 
+async def _graph_node(state: RetrievalState) -> dict:
+    """Neo4j 图召回节点；未开启或不可用时降级为空。"""
+    if not settings.graph_retrieval_enabled:
+        return {"graph_docs": []}
+    store = build_graph_store_from_settings(settings)
+    try:
+        return {"graph_docs": store.search(state["kb_id"], state["question"], state["top_k"])}
+    finally:
+        store.close()
+
+
 async def _merge_node(state: RetrievalState) -> dict:
     """合并本地与网页候选，并按 rerank 配置输出最终来源。"""
     top_k = state["top_k"]
-    candidates = list(state.get("local_docs") or []) + list(state.get("web_docs") or [])
+    candidates = (
+        list(state.get("local_docs") or [])
+        + list(state.get("graph_docs") or [])
+        + list(state.get("web_docs") or [])
+    )
     if not candidates:
         return {"sources": []}
     if not settings.rerank_enabled:
@@ -196,12 +213,15 @@ def _build_graph():
     """组装并编译检索图，模块加载时构建一次后全局复用。"""
     graph = StateGraph(RetrievalState)
     graph.add_node("recall", _recall_node)
+    graph.add_node("graph", _graph_node)
     graph.add_node("web", _web_node)
     graph.add_node("merge", _merge_node)
     # recall 与 web 从 START 并行出发，完成后统一汇入 merge。
     graph.add_edge(START, "recall")
+    graph.add_edge(START, "graph")
     graph.add_edge(START, "web")
     graph.add_edge("recall", "merge")
+    graph.add_edge("graph", "merge")
     graph.add_edge("web", "merge")
     graph.add_edge("merge", END)
     return graph.compile()

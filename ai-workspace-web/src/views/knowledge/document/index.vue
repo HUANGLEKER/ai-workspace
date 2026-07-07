@@ -13,7 +13,7 @@
           action="/api/document/upload"
           :data="{ kbId }"
           multiple
-          accept=".pdf,.doc,.docx,.txt,.md,.xls,.xlsx"
+          accept=".pdf,.doc,.docx,.txt,.md,.xls,.xlsx,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp"
           :before-upload="beforeUpload"
           @success="onUploadSuccess"
           @error="onUploadError"
@@ -118,12 +118,13 @@ function beforeUpload(file: File) {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'image/png', 'image/jpeg', 'image/bmp', 'image/tiff', 'image/webp',
     'text/plain', 'text/markdown']
   const maxSize = 50 * 1024 * 1024
   // 部分浏览器对 .md / .xls 文件上报 MIME 为 text/plain 或空字符串，额外检查扩展名兜底
-  const extOk = /\.(md|xls|xlsx)$/i.test(file.name)
+  const extOk = /\.(md|xls|xlsx|png|jpg|jpeg|bmp|tif|tiff|webp)$/i.test(file.name)
   if (!allowed.includes(file.type) && !extOk) {
-    toast.warning('仅支持 PDF、Word、Excel、TXT、Markdown 格式')
+    toast.warning('仅支持 PDF、Word、Excel、TXT、Markdown、图片格式')
     return false
   }
   if (file.size > maxSize) {
