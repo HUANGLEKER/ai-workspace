@@ -694,7 +694,7 @@ RUNNING
 
 建议默认：PaddleOCR，可配置关闭。
 
-当前落地状态（2026-07-07）：已新增 `app/ocr/` provider 层，`OCR_ENABLED=false` 默认关闭；开启后扫描 PDF 和图片会产生 `source_kind=ocr` 的可引用文本段，并携带 `ocr_bbox`、`ocr_confidence`、`page_no` 元数据。PaddleOCR 采用懒加载，依赖缺失或识别失败时 fail-open，不影响普通 RAG 索引。
+当前落地状态（2026-07-07）：已新增 `app/ocr/` provider 层，`OCR_ENABLED=true` 默认开启；扫描 PDF 和图片会产生 `source_kind=ocr` 的可引用文本段，并携带 `ocr_bbox`、`ocr_confidence`、`page_no` 元数据。`ai-service` 已纳入 `paddleocr` 依赖，Docker 镜像同步安装 OpenCV 所需系统库；PaddleOCR 仍采用懒加载，识别失败时 fail-open，不影响普通 RAG 索引。
 
 #### 8.2.2 Table QA
 
@@ -1580,7 +1580,7 @@ audit:
 ```env
 MEMORY_ENABLED=true
 MEMORY_RECALL_TOP_K=5
-OCR_ENABLED=false
+OCR_ENABLED=true
 OCR_PROVIDER=paddleocr
 GRAPH_STORE_ENABLED=false
 GRAPH_RETRIEVAL_ENABLED=false
@@ -1667,7 +1667,7 @@ curl http://localhost:8001/health
 | Agent 死循环 | 成本失控 | max_steps、max_tokens、timeout、cost limit |
 | Workflow 长任务卡死 | 状态不一致 | checkpoint、heartbeat、reconcile job |
 | RAG 引用不准 | 降低可信度 | citation offset、page metadata、eval dataset |
-| OCR 依赖重 | 部署复杂 | 默认关闭，可选启用 |
+| OCR 依赖重 | 部署复杂 | 默认开启，缺依赖时 fail-open |
 | Graph RAG 过早复杂化 | 开发成本高 | 先 MySQL 实体关系表，后续再 Neo4j |
 | Evaluation 结果不稳定 | 指标不可比 | 固定 judge model、保存评测配置和输出 |
 | 成本统计不准 | 预算失控 | model_price 表、usage fallback、手动校准 |

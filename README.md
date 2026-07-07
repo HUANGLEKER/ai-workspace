@@ -487,7 +487,7 @@ flowchart TB
 
 - **前端**：禁用 Element Plus / `<style scoped>` / `::v-deep` / `!important`；样式一律 Tailwind utility；统一组件从 `components/ui/index.ts` 出口引入。
 - **后端**：持久化访问必走 `internal/repository/`，service 层禁止直接写 GORM 查询和字面量归属 `Where`；表结构变更同步 GORM model、repository、migration、`init.sql` 与必要测试数据；新增基础设施依赖要同步配置结构、监控探测和前端展示。
-- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在索引返回中携带 chunk 引用、OCR、表格与图谱元数据；`OCR_ENABLED`/`GRAPH_STORE_ENABLED`/`GRAPH_RETRIEVAL_ENABLED` 默认关闭且 fail-open；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
+- **AI 服务**：依赖用 `uv add`；嵌入临时文件已用 `tempfile.gettempdir()`（跨平台），按 `EMBED_BATCH_SIZE` 分批嵌入防 OOM；本地 RAG 召回同时维护 ChromaDB 向量索引与 MeiliSearch 关键词索引，并在索引返回中携带 chunk 引用、OCR、表格与图谱元数据；`OCR_ENABLED` 默认开启，`GRAPH_STORE_ENABLED`/`GRAPH_RETRIEVAL_ENABLED` 默认关闭，增强组件不可用时保持 fail-open；`ai-service` 已纳入 `paddleocr` 依赖，Docker 镜像同步安装 OpenCV 所需系统库；Memory 只处理 Go 传入的内容和 metadata，不直接读 MySQL。
 - **分层铁律**：Go 不直接调 LLM，FastAPI 不直接读 MySQL；`llm_config` 仅服务间内网流转，不对客户端暴露。
 
 ---

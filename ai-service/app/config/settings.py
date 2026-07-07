@@ -75,8 +75,8 @@ class Settings(BaseSettings):
     # RRF 融合常量，值越大越弱化排名位置差异。
     hybrid_rrf_k: int = 60
 
-    # Enterprise OCR：默认关闭，避免 PaddleOCR 重依赖影响基础部署。
-    ocr_enabled: bool = False
+    # Enterprise OCR：默认开启；未安装 PaddleOCR 或识别失败时仍保持 fail-open。
+    ocr_enabled: bool = True
     ocr_provider: str = "paddleocr"
 
     # Enterprise Graph RAG：Neo4j 可选增强；MySQL entity/relation 仍由 Go 侧持久化。

@@ -1,5 +1,7 @@
 import os
+import sys
 import tempfile
+import types
 import unittest
 
 import openpyxl
@@ -109,6 +111,46 @@ class EnterpriseRagTests(unittest.TestCase):
         self.assertEqual(segments[0].metadata["page_no"], 2)
         self.assertEqual(segments[0].metadata["ocr_bbox"], [10, 20, 200, 60])
         self.assertEqual(segments[0].metadata["ocr_confidence"], 0.93)
+
+    def test_paddleocr_provider_uses_v3_compatible_api(self):
+        from app.ocr.service import paddleocr_provider
+        import numpy as np
+
+        calls = {}
+
+        class FakePaddleOCR:
+            def __init__(self, *, lang=None, use_textline_orientation=None):
+                calls["init"] = {
+                    "lang": lang,
+                    "use_textline_orientation": use_textline_orientation,
+                }
+
+            def predict(self, input, **kwargs):
+                calls["predict"] = input
+                return [{
+                    "rec_texts": ["hello image"],
+                    "rec_scores": [0.91],
+                    "dt_polys": [np.array([[1, 2], [11, 2], [11, 12], [1, 12]])],
+                }]
+
+        fake_module = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
+        previous = sys.modules.get("paddleocr")
+        sys.modules["paddleocr"] = fake_module
+        try:
+            blocks = paddleocr_provider("scan.png", "png")
+        finally:
+            if previous is None:
+                sys.modules.pop("paddleocr", None)
+            else:
+                sys.modules["paddleocr"] = previous
+
+        self.assertEqual(calls["init"]["lang"], "ch")
+        self.assertEqual(calls["init"]["use_textline_orientation"], True)
+        self.assertEqual(calls["predict"], "scan.png")
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0].text, "hello image")
+        self.assertEqual(blocks[0].confidence, 0.91)
+        self.assertEqual(blocks[0].bbox, [1.0, 2.0, 11.0, 12.0])
 
     def test_graph_store_disabled_is_noop(self):
         from app.graphstore.neo4j_store import GraphStoreConfig, Neo4jGraphStore
