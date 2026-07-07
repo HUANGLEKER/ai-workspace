@@ -57,7 +57,7 @@ JWT Claims：`userID`、`username`、`roles`（`[]string`，角色码带 `ROLE_`
 
 ## API 约定
 
-所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`、`/api/agent/{id}/run/stream`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。完整端点清单见根 `AGENTS.md`。
+所有端点以 `/api/` 为前缀，标准响应包装（`code`/`message`/`data`）来自 `common/result.go`。SSE 端点（`/api/chat/send`、`/api/rag/chat`、`/api/agent/{id}/run/stream`）将 FastAPI 的 SSE 流透传到浏览器。出站调用 FastAPI 经 `pkg/fastapi/` 统一客户端（base URL/超时来自 `config.yaml` 的 `fastapi.*`）。`pkg/fastapi` 会透传 `X-Request-ID` 和 OpenTelemetry `traceparent`，非流式 JSON 调用按配置/调用方超时分级；传输错误或 HTTP 502/503/504 最多重试一次，HTTP 4xx 不重试；FastAPI 业务错误和 HTTP 错误统一返回可 `errors.As` 的 `*fastapi.Error`。完整端点清单见根 `AGENTS.md`。
 
 现有 CRUD 路径保留兼容；新增资源接口优先使用资源化命名：`GET /:id` 获取详情、`POST /add` 创建、`PUT /:id` 或明确约定的 `PUT /update` 更新、`DELETE /:id` 删除。新增 list/get/update/delete 必须继续走 repository 归属校验，并同步前端 `src/api/*.ts` 封装与路径契约测试。
 

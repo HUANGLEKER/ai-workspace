@@ -1308,11 +1308,11 @@ DELETE /:id
 
 所有 Go → FastAPI 请求统一经过 `pkg/fastapi/`，并增加：
 
-- request_id 透传
-- traceparent 透传
-- timeout 分级
-- retry 策略
-- structured error
+- request_id 透传（已落地：`X-Request-ID` 从 Gin context 进入 FastAPI 请求头）
+- traceparent 透传（已落地：OpenTelemetry propagator 注入 W3C trace context）
+- timeout 分级（已落地：默认 client timeout、长耗时调用 `PostForDataWithTimeout`、SSE 独立 stream client）
+- retry 策略（已落地：非流式 JSON 调用仅重试传输错误与 HTTP 502/503/504，避免 4xx 和 SSE 重复执行）
+- structured error（已落地：`pkg/fastapi.Error` 暴露 path/status/code/message/body/underlying error）
 
 ---
 

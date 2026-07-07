@@ -92,7 +92,7 @@ MySQL 8（3306，`mysql-data`）、Redis 7（6379，AOF）、MinIO（9000 API / 
 - **多模型路由**：Go 按会话/请求模型名查 `chat_model`，把 `api_url`/`api_key` 以 `llm_config {api_base, api_key}` 随 `/chat`、`/rag/chat` 透传，FastAPI 按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。`llm_config` 仅内网流转。
 - **嵌入管道**：Go 异步调 FastAPI `POST /embedding/build`；FastAPI 同步写入 ChromaDB 向量索引与 MeiliSearch 关键词索引，删除文档/知识库时两套索引必须一起清理；状态流转 `kb_document.status`：PENDING→PROCESSING→DONE/FAILED；`kb_chunk_task.task_status`：PENDING/RUNNING/SUCCESS/FAILED。文档类型白名单须三处对齐：后端 `config.yaml` 的 `doc_exts`（pdf/txt/md/doc/docx/xls/xlsx）、FastAPI 嵌入 loader、前端 `accept`。
 - **链路追踪**：OpenTelemetry 串联 Gin→FastAPI，W3C `traceparent` 传播；两端经端点开关（Go `config.tracing.endpoint`、FastAPI `TRACING_ENDPOINT`），留空 no-op。与既有 `X-Request-ID` 并存。
-- **FastAPI 内部接口**（不对客户端暴露）：`POST /chat`、`/rag/chat`、`/embedding/build`、`/agent/run`、`/agent/team/run`、`/workflow/run`、`/memory/extract`、`/memory/search`、`/memory/build`，`DELETE /embedding/delete`、`/memory/delete`。健康检查 `GET :8001/health`。
+- **FastAPI 内部接口**（不对客户端暴露）：`POST /chat`、`/rag/chat`、`/embedding/build`、`/agent/run`、`/agent/team/run`、`/workflow/run`、`/memory/extract`、`/memory/search`、`/memory/build`，`DELETE /embedding/delete`、`/memory/delete`。健康检查 `GET :8001/health`。Go 统一经 `pkg/fastapi` 调用，透传 `X-Request-ID` 与 `traceparent`，按调用类型分级 timeout；非流式 JSON 调用只对传输错误和 HTTP 502/503/504 重试一次，并以 `fastapi.Error` 返回结构化错误。
 
 ## 资源归属（防 IDOR，Go 后端强约束）
 
@@ -160,6 +160,7 @@ JWT Claims：`userID`、`username`、`roles`（带 `ROLE_` 前缀）。中间件
 17. Sprint 17 ✓ —— Observability / Audit / Cost Center：调用日志、模型价格、审计日志、错误率/成功率、模型排名、用户维度成本汇总 API 与前端“调用观测”页面
 18. Sprint 18A ✓ —— Contract Gates：`pnpm run openapi:check` 校验 OpenAPI、Plugin/Webhook 外部路径与 SDK 生成脚本，并接入 CI
 19. Sprint 18B/18C ✓ —— Docker / DB Hardening：Compose v5 显式网络、MySQL DSN 自动 utf8mb4、种子数据中文乱码修复迁移
+20. Sprint 19A ✓ —— API Contract Upgrade：Go→FastAPI 内部契约补齐 request_id、traceparent、timeout 分级、瞬时错误 retry 与 structured error
 
 # Superpowers-ZH 中文增强版
 

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,37 @@ type standardResp struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data"`
+}
+
+// Error 是 Go→FastAPI 内部契约的结构化错误，便于上层用 errors.As
+// 区分 HTTP、业务 code 与底层传输错误。
+type Error struct {
+	Path       string
+	StatusCode int
+	Code       int
+	Message    string
+	Body       string
+	Err        error
+}
+
+func (e *Error) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("FastAPI %s 调用失败: %v", e.Path, e.Err)
+	}
+	if e.StatusCode > 0 {
+		return fmt.Sprintf("FastAPI %s 返回 HTTP %d: %s", e.Path, e.StatusCode, e.Body)
+	}
+	return fmt.Sprintf("FastAPI %s 返回业务错误 [%d]: %s", e.Path, e.Code, e.Message)
+}
+
+func (e *Error) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // Client 是全局 FastAPI 客户端单例
@@ -74,7 +106,7 @@ func Init(cfg config.FastAPIConfig) {
 // 适用于 Agent/Workflow 运行等需要完整响应体的场景。
 func (c *fastapiClient) PostForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
 	resp, err := c.doPost(ctx, c.httpClient, path, body)
-	return c.decodeDataResponse(resp, err)
+	return c.decodeDataResponse(path, resp, err)
 }
 
 // PostForDataWithTimeout 与 PostForData 相同，但允许调用方为长耗时任务设置独立超时。
@@ -84,10 +116,10 @@ func (c *fastapiClient) PostForDataWithTimeout(ctx context.Context, path string,
 		Timeout:   timeout,
 	}
 	resp, err := c.doPost(ctx, client, path, body)
-	return c.decodeDataResponse(resp, err)
+	return c.decodeDataResponse(path, resp, err)
 }
 
-func (c *fastapiClient) decodeDataResponse(resp *http.Response, err error) (json.RawMessage, error) {
+func (c *fastapiClient) decodeDataResponse(path string, resp *http.Response, err error) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +130,7 @@ func (c *fastapiClient) decodeDataResponse(resp *http.Response, err error) (json
 		return nil, fmt.Errorf("解析 FastAPI 响应失败: %w", err)
 	}
 	if result.Code != 200 {
-		return nil, fmt.Errorf("FastAPI 返回业务错误 [%d]: %s", result.Code, result.Message)
+		return nil, &Error{Path: path, Code: result.Code, Message: result.Message}
 	}
 	return result.Data, nil
 }
@@ -127,7 +159,7 @@ func (c *fastapiClient) SendMethod(ctx context.Context, method, path string, bod
 		return fmt.Errorf("解析 FastAPI 响应失败: %w", err)
 	}
 	if result.Code != 200 {
-		return fmt.Errorf("FastAPI 返回业务错误 [%d]: %s", result.Code, result.Message)
+		return &Error{Path: path, Code: result.Code, Message: result.Message}
 	}
 	return nil
 }
@@ -177,6 +209,25 @@ func (c *fastapiClient) doJSON(ctx context.Context, client *http.Client, method,
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
 	}
 
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		resp, err := c.doJSONOnce(ctx, client, method, path, data)
+		if !shouldRetryFastAPI(resp, err) {
+			return resp, err
+		}
+		if resp != nil && resp.Body != nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return c.doJSONOnce(ctx, client, method, path, data)
+}
+
+func (c *fastapiClient) doJSONOnce(ctx context.Context, client *http.Client, method, path string, data []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("构造请求失败: %w", err)
@@ -192,14 +243,32 @@ func (c *fastapiClient) doJSON(ctx context.Context, client *http.Client, method,
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求 FastAPI %s 失败: %w", path, err)
+		return nil, &Error{Path: path, Err: err}
 	}
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return nil, fmt.Errorf("FastAPI %s 返回 HTTP %d: %s", path, resp.StatusCode, string(body))
+		return nil, &Error{Path: path, StatusCode: resp.StatusCode, Body: string(body)}
 	}
 	return resp, nil
+}
+
+func shouldRetryFastAPI(resp *http.Response, err error) bool {
+	if err != nil {
+		var apiErr *Error
+		if errors.As(err, &apiErr) {
+			return apiErr.StatusCode == http.StatusBadGateway ||
+				apiErr.StatusCode == http.StatusServiceUnavailable ||
+				apiErr.StatusCode == http.StatusGatewayTimeout
+		}
+		return true
+	}
+	if resp == nil {
+		return false
+	}
+	return resp.StatusCode == http.StatusBadGateway ||
+		resp.StatusCode == http.StatusServiceUnavailable ||
+		resp.StatusCode == http.StatusGatewayTimeout
 }
 
 // HealthCheck 探测 FastAPI 服务健康状态，用于 /api/monitor/health

@@ -377,7 +377,7 @@ pwsh scripts/generate-sdk.ps1
 
 ### FastAPI 内部接口（仅后端调用，不对外暴露）
 
-`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /agent/team/run` · `POST /workflow/run` · `POST /memory/extract` · `POST /memory/search` · `POST /memory/build` · `DELETE /memory/delete` · `POST /eval/run` · `GET /health`（`http://localhost:8001`）
+`POST /chat` · `POST /rag/chat` · `POST /embedding/build` · `DELETE /embedding/delete` · `POST /agent/run` · `POST /agent/team/run` · `POST /workflow/run` · `POST /memory/extract` · `POST /memory/search` · `POST /memory/build` · `DELETE /memory/delete` · `POST /eval/run` · `GET /health`（`http://localhost:8001`）。Go 侧统一经 `pkg/fastapi` 调用，透传 `X-Request-ID`/`traceparent`，非流式 JSON 调用对传输错误和 HTTP 502/503/504 重试一次，并用结构化 `fastapi.Error` 暴露 HTTP/业务错误。
 
 ### SSE 流式约定
 
