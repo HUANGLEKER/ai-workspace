@@ -80,33 +80,30 @@ def _call_deepseek_ocr(image_data_url: str) -> str:
     return (response.choices[0].message.content or "").strip()
 
 
-def _pdf_to_images(file_path: str) -> list[str]:
-    """Convert each PDF page to a temporary PNG file. Returns list of temp paths.
-
-    Requires pypdf + Pillow (already in deps via pypdf); falls back to treating
-    the whole PDF as a single-page image if conversion fails.
-    """
+def _pdf_to_images(file_path: str) -> list[tuple[int, str]]:
+    """Extract embedded PDF images with their original 1-based page numbers."""
     import tempfile
-    temp_paths: list[str] = []
+    temp_images: list[tuple[int, str]] = []
     try:
         from pypdf import PdfReader
         reader = PdfReader(file_path)
         for page_index, page in enumerate(reader.pages):
-            # pypdf 4+ 支持将页面渲染为图片（需要 Pillow）
-            # 如果没有该功能，回退到把整个 PDF 作为单页处理
             images = page.images if hasattr(page, "images") else []
             if images:
                 for img_index, img in enumerate(images):
+                    image_suffix = os.path.splitext(str(getattr(img, "name", "")))[1].lower()
+                    if image_suffix not in {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}:
+                        image_suffix = ".png"
                     tmp = tempfile.NamedTemporaryFile(
-                        suffix=".png", delete=False,
+                        suffix=image_suffix, delete=False,
                         prefix=f"ocr_p{page_index}_i{img_index}_",
                     )
                     tmp.write(img.data)
                     tmp.close()
-                    temp_paths.append(tmp.name)
+                    temp_images.append((page_index + 1, tmp.name))
     except Exception as exc:  # noqa: BLE001
         logger.warning("PDF image extraction failed, skipping page-level OCR: %r", str(exc)[:200])
-    return temp_paths
+    return temp_images
 
 
 def deepseek_ocr_provider(file_path: str, suffix: str) -> list[OCRBlock]:
@@ -121,16 +118,16 @@ def deepseek_ocr_provider(file_path: str, suffix: str) -> list[OCRBlock]:
                 return []
             blocks: list[OCRBlock] = []
             try:
-                for idx, img_path in enumerate(temp_images, start=1):
+                for page_no, img_path in temp_images:
                     try:
                         data_url = _image_to_base64_url(img_path)
                         text = _call_deepseek_ocr(data_url)
                         if text:
-                            blocks.append(OCRBlock(text=text, page_no=idx, confidence=1.0))
+                            blocks.append(OCRBlock(text=text, page_no=page_no, confidence=1.0))
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("DeepSeek-OCR failed for PDF page %d of %s: %r", idx, file_path, str(exc)[:200])
+                        logger.warning("DeepSeek-OCR failed for PDF page %d of %s: %r", page_no, file_path, str(exc)[:200])
             finally:
-                for tmp in temp_images:
+                for _, tmp in temp_images:
                     try:
                         os.remove(tmp)
                     except OSError:

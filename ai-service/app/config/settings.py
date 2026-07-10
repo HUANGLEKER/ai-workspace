@@ -77,7 +77,6 @@ class Settings(BaseSettings):
 
     # Enterprise OCR：默认开启；使用硅基流动 DeepSeek-OCR API，失败时仍保持 fail-open。
     ocr_enabled: bool = True
-    ocr_provider: str = "deepseek-ocr"
     ocr_api_key: str = ""
     ocr_api_base: str = "https://api.siliconflow.cn/v1"
     ocr_model: str = "deepseek-ai/DeepSeek-OCR"

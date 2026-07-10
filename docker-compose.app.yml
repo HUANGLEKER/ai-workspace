@@ -23,9 +23,6 @@ services:
     env_file:
       # 加载真实 LLM / Embedding 配置；不要把 ai-service/.env 提交到仓库。
       - ./ai-service/.env
-    volumes:
-      # 持久化 PaddleOCR 模型，避免每次重建容器后首次图片索引重新下载模型。
-      - paddle-models:/root/.paddlex
     environment:
       APP_DEBUG: "false"
       REDIS_HOST: redis
@@ -38,22 +35,6 @@ services:
       NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:-neo4j-password}
       NEO4J_DATABASE: ${NEO4J_DATABASE:-neo4j}
-      # PaddleOCR 图片索引默认使用 CPU 轻量模式，避免 Docker Desktop 抢占 GPU/长时间卡住健康检查。
-      CUDA_VISIBLE_DEVICES: ""
-      CPU_NUM: "1"
-      FLAGS_use_cuda: "0"
-      FLAGS_cpu_math_library_num_threads: "1"
-      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
-      OMP_NUM_THREADS: "1"
-      MKL_NUM_THREADS: "1"
-      OPENBLAS_NUM_THREADS: "1"
-      OCR_USE_DOC_ORIENTATION_CLASSIFY: "false"
-      OCR_USE_DOC_UNWARPING: "false"
-      OCR_USE_TEXTLINE_ORIENTATION: "false"
-      OCR_TEXT_DETECTION_MODEL_NAME: PP-OCRv5_mobile_det
-      OCR_TEXT_RECOGNITION_MODEL_NAME: PP-OCRv5_mobile_rec
-      OCR_TEXT_RECOGNITION_BATCH_SIZE: "1"
-      OCR_CPU_THREADS: "1"
     restart: unless-stopped
     networks:
       - ai-workspace-net
@@ -73,6 +54,3 @@ networks:
   ai-workspace-net:
     external: true
     name: ai-workspace-net
-
-volumes:
-  paddle-models:

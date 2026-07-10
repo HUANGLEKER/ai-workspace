@@ -141,6 +141,21 @@ class EnterpriseRagTests(unittest.TestCase):
         data_url = mock_call.call_args[0][0]
         self.assertTrue(data_url.startswith("data:image/png;base64,"))
 
+    def test_deepseek_ocr_pdf_keeps_original_page_numbers(self):
+        from app.ocr.service import deepseek_ocr_provider
+
+        with (
+            patch("app.ocr.service._pdf_to_images", return_value=[(3, "page-3.png")]),
+            patch("app.ocr.service._image_to_base64_url", return_value="data:image/png;base64,AA=="),
+            patch("app.ocr.service._call_deepseek_ocr", return_value="第三页文字"),
+            patch("app.ocr.service.os.remove"),
+        ):
+            blocks = deepseek_ocr_provider("scan.pdf", "pdf")
+
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0].text, "第三页文字")
+        self.assertEqual(blocks[0].page_no, 3)
+
 
 
     def test_graph_store_disabled_is_noop(self):
