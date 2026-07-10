@@ -1,6 +1,6 @@
 <template>
   <header
-    class="sticky top-0 z-50 flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4 sm:px-6"
+    class="sticky top-0 z-50 flex h-16 shrink-0 items-center justify-between border-b border-line bg-surface-raised/95 px-4 backdrop-blur-xl sm:px-6"
   >
     <div class="flex min-w-0 items-center gap-2">
       <button
@@ -18,7 +18,7 @@
         <ChevronRight class="h-3.5 w-3.5" />
         <span class="truncate">{{ currentSection }}</span>
       </div>
-      <div class="mt-0.5 truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ currentTitle }}</div>
+      <div class="mt-0.5 truncate text-sm font-semibold tracking-[-0.01em] text-ink">{{ currentTitle }}</div>
       </div>
     </div>
 

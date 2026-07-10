@@ -12,14 +12,14 @@
     -->
     <!-- 会话列表侧边栏 -->
     <div
-      class="relative flex shrink-0 flex-col border-r border-line bg-canvas transition-all duration-200 ease-out"
-      :class="collapsed ? 'w-[72px]' : 'w-[260px]'"
+      class="relative hidden shrink-0 flex-col border-r border-line bg-surface-sunken transition-all duration-200 ease-out md:flex"
+      :class="collapsed ? 'w-[76px]' : 'w-[300px]'"
     >
-      <div class="flex flex-col gap-2 border-b border-line p-3">
+      <div class="flex flex-col gap-2 border-b border-line p-4">
         <slot name="sidebar-header" :collapsed="collapsed" />
       </div>
 
-      <div class="relative flex-1 overflow-y-auto p-2">
+      <div class="relative flex-1 overflow-y-auto p-3">
         <slot name="sidebar-list" :collapsed="collapsed" />
       </div>
 

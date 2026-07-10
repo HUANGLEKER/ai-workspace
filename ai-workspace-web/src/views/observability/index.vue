@@ -75,7 +75,10 @@
           {{ formatNumber(row.totalTokens) }}
         </template>
         <template #cell-cost="{ row }">
-          {{ formatCost(row.cost, row.currency) }}
+          <CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens" />
+        </template>
+        <template #cell-traceId="{ row }">
+          <TraceLink :value="row.traceId || row.requestId" />
         </template>
         <template #cell-createTime="{ row }">
           {{ formatTime(row.createTime) }}
@@ -168,7 +171,9 @@ import {
   AppSelect,
   AppTable,
   AppTag,
+  CostBadge,
   MetricCard,
+  TraceLink,
   toast,
   type TableColumn
 } from '@/components/ui'

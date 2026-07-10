@@ -25,7 +25,7 @@
     <div v-if="showStream" v-motion="assistantMessageMotion" class="flex items-start gap-3">
       <AppAvatar :icon="Bot" variant="dark" />
       <div class="flex max-w-[72%] flex-col gap-1">
-        <div class="break-words rounded-2xl bg-zinc-100/50 px-4 py-3 text-sm leading-relaxed text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100">
+        <div class="break-words rounded-panel border border-line bg-surface-raised px-4 py-3 text-sm leading-7 text-ink shadow-sm">
           <MarkdownView :content="streamDisplay" :caret="caretFading ? 'fade' : 'blink'" />
         </div>
         <RagSources v-if="liveSources.length" :sources="liveSources" />
@@ -64,7 +64,7 @@
             <ThinkingIndicator v-if="showThinking" :phases="phases" :in-progress="inProgress" />
             <div v-if="showStream" class="flex items-start gap-3">
               <AppAvatar :icon="Bot" variant="dark" />
-              <div class="max-w-[72%] break-words rounded-2xl bg-zinc-100/50 px-4 py-3 text-sm leading-relaxed text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100">
+              <div class="max-w-[72%] break-words rounded-panel border border-line bg-surface-raised px-4 py-3 text-sm leading-7 text-ink shadow-sm">
                 <MarkdownView :content="streamDisplay" :caret="caretFading ? 'fade' : 'blink'" />
               </div>
             </div>

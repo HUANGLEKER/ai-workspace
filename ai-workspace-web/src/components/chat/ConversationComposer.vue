@@ -55,7 +55,7 @@
       />
       <button
         v-if="streaming"
-        class="flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-red-600 px-5 text-sm text-white transition-all duration-200 ease-out hover:bg-red-500"
+        class="flex h-12 shrink-0 items-center gap-1.5 rounded-control bg-red-600 px-5 text-sm text-white transition-all duration-200 ease-out hover:bg-red-500"
         @click="emit('stop')"
       >
         <CircleStop class="h-4 w-4" />
@@ -63,7 +63,7 @@
       </button>
       <button
         v-else
-        class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-fg transition-all duration-200 ease-out hover:bg-primary-hover"
+        class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-primary text-primary-fg shadow-panel transition-all duration-200 ease-out hover:bg-primary-hover hover:shadow-float"
         :class="modelValue.trim() ? '' : 'pointer-events-none opacity-50'"
         @click="emit('send')"
       >

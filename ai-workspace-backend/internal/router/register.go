@@ -39,7 +39,7 @@ func registerUserRoutes(rg *gin.RouterGroup) {
 func registerChatRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/chat")
 	// LLM 直通端点挂限流，防止刷请求造成 LLM 账单失控
-	g.POST("/send", middleware.LLMRateLimit(), handler.ChatSend)
+	g.POST("/send", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.ChatSend)
 	g.GET("/session/list", handler.ListSessions)
 	g.POST("/session/add", handler.AddSession)
 	g.PUT("/session/:id", handler.RenameSession)
@@ -70,7 +70,7 @@ func registerKBRoutes(rg *gin.RouterGroup) {
 	doc.DELETE("/delete/:id", handler.DeleteDocument)
 
 	rag := rg.Group("/rag")
-	rag.POST("/chat", middleware.LLMRateLimit(), handler.RAGChat)
+	rag.POST("/chat", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RAGChat)
 	rag.POST("/rebuild", handler.RAGRebuild)
 	// 知识库问答会话（历史持久化 + 多轮上下文）
 	rag.GET("/session/list", handler.ListRagSessions)
@@ -99,15 +99,15 @@ func registerAgentRoutes(rg *gin.RouterGroup) {
 	g.POST("/team/add", handler.AddAgentTeam)
 	g.PUT("/team/:id", handler.UpdateAgentTeam)
 	g.DELETE("/team/:id", handler.DeleteAgentTeam)
-	g.POST("/team/:id/run", middleware.LLMRateLimit(), handler.RunAgentTeam)
+	g.POST("/team/:id/run", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RunAgentTeam)
 	g.GET("/run/:id/steps", handler.ListAgentRunSteps)
 	g.GET("/list", handler.ListAgents)
 	g.GET("/:id", handler.GetAgent)
 	g.POST("/add", handler.AddAgent)
 	g.PUT("/update", handler.UpdateAgent)
 	g.DELETE("/delete/:id", handler.DeleteAgent)
-	g.POST("/:id/run", middleware.LLMRateLimit(), handler.RunAgent)
-	g.POST("/:id/run/stream", middleware.LLMRateLimit(), handler.RunAgentStream)
+	g.POST("/:id/run", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RunAgent)
+	g.POST("/:id/run/stream", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RunAgentStream)
 }
 
 func registerWorkflowRoutes(rg *gin.RouterGroup) {
@@ -117,7 +117,7 @@ func registerWorkflowRoutes(rg *gin.RouterGroup) {
 	g.GET("/run/:id", handler.GetWorkflowRun)
 	g.GET("/run/:id/steps", handler.ListWorkflowRunSteps)
 	g.POST("/run/:id/cancel", handler.CancelWorkflowRun)
-	g.POST("/run/:id/retry", middleware.LLMRateLimit(), handler.RetryWorkflowRun)
+	g.POST("/run/:id/retry", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RetryWorkflowRun)
 	g.GET("/approval/list", handler.ListWorkflowApprovals)
 	g.POST("/approval/:id/approve", handler.ApproveWorkflowApproval)
 	g.POST("/approval/:id/reject", handler.RejectWorkflowApproval)
@@ -125,7 +125,7 @@ func registerWorkflowRoutes(rg *gin.RouterGroup) {
 	g.POST("/add", handler.AddWorkflow)
 	g.PUT("/update", handler.UpdateWorkflow)
 	g.DELETE("/delete/:id", handler.DeleteWorkflow)
-	g.POST("/:id/run", middleware.LLMRateLimit(), handler.RunWorkflow)
+	g.POST("/:id/run", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), middleware.ModelRateLimit(), handler.RunWorkflow)
 }
 
 func registerMemoryRoutes(rg *gin.RouterGroup) {

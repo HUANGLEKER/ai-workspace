@@ -72,6 +72,7 @@
         </div>
       </div>
 
+      <MemoryReferencePanel :memories="memoryRefs" class="mx-5 mt-3" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -130,6 +131,7 @@ import { storeToRefs } from 'pinia'
 import type { RagSession, ChatMessage, RagSource, TokenUsage } from '@/types'
 import { ragChatStream, clearRagMessages, updateRagSessionPrompt } from '@/api/kb'
 import { extractMemory, type MemoryReference } from '@/api/memory'
+import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
 import ConversationShell from '@/components/chat/ConversationShell.vue'

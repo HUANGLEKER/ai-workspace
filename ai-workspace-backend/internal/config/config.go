@@ -51,6 +51,12 @@ type RateLimitConfig struct {
 	LLMPerMinuteAdmin int `mapstructure:"llm_per_minute_admin"`
 	// 登录接口每分钟每 IP 允许的请求数（防爆破）；<=0 表示关闭
 	LoginPerMinute int `mapstructure:"login_per_minute"`
+	// LLM 每用户自然日调用额度；<=0 表示关闭。
+	LLMDailyQuota int `mapstructure:"llm_daily_quota"`
+	// 管理员日额度；<=0 时回退 LLMDailyQuota。
+	LLMDailyQuotaAdmin int `mapstructure:"llm_daily_quota_admin"`
+	// 同一用户、同一模型每分钟额度；模型由 X-AI-Workspace-Model 提供，缺失时归入 default。
+	ModelPerMinute int `mapstructure:"model_per_minute"`
 }
 
 type UploadConfig struct {

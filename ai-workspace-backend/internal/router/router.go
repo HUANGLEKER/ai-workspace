@@ -34,7 +34,7 @@ func Setup(r *gin.Engine) {
 	registerAuthRoutes(api)
 
 	// ── 需要登录的接口 ───────────────────────────────────────────────
-	auth := api.Group("", middleware.JWTAuth())
+	auth := api.Group("", middleware.JWTAuth(), middleware.Audit())
 	registerChatRoutes(auth)
 	registerKBRoutes(auth)
 	registerFileRoutes(auth)

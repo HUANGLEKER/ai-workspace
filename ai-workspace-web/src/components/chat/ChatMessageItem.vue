@@ -4,11 +4,11 @@
     <div class="flex max-w-[72%] flex-col gap-1" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
       <!-- 气泡正文。超长消息（Feature 3）折叠：collapsed 时限高 + 底部渐隐遮罩 -->
       <div
-        class="relative break-words rounded-2xl px-4 py-3 text-sm leading-relaxed"
+        class="relative break-words rounded-panel px-4 py-3 text-sm leading-7 shadow-sm"
         :class="[
           msg.role === 'user'
-            ? 'bg-zinc-100 text-zinc-900 dark:bg-zinc-700 dark:text-zinc-100'
-            : 'bg-zinc-100/50 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100',
+            ? 'bg-primary text-primary-fg shadow-panel'
+            : 'border border-line bg-surface-raised text-ink',
           collapsible && collapsed ? 'max-h-[460px] overflow-hidden' : ''
         ]"
       >

@@ -1,7 +1,7 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">Agent</h2>
+  <div class="mx-auto max-w-[1440px] pb-8">
+    <div class="mb-6 flex items-start justify-between gap-4">
+      <div><h2 class="text-2xl font-semibold tracking-[-0.02em] text-ink">Agent</h2><p class="mt-1 text-sm text-ink-muted">发现、配置和运行具备工具能力的智能体。</p></div>
       <div class="flex gap-2">
         <AppButton variant="secondary" :icon="Plus" @click="openTeamDialog()">新建 Team</AppButton>
         <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 Agent</AppButton>
@@ -9,13 +9,13 @@
     </div>
 
     <div class="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.1fr]">
-      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel">
         <div class="mb-3 flex items-center justify-between">
           <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Marketplace</h3>
           <span class="text-xs text-zinc-400">{{ templates.length }} 个模板</span>
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
-          <div v-for="tpl in templates" :key="tpl.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
+          <div v-for="tpl in templates" :key="tpl.id" class="rounded-control border border-line bg-surface p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="truncate text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ tpl.name }}</div>
@@ -29,13 +29,13 @@
         </div>
       </section>
 
-      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel">
         <div class="mb-3 flex items-center justify-between">
           <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Agent Teams</h3>
           <span class="text-xs text-zinc-400">{{ teams.length }} 个团队</span>
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
-          <div v-for="team in teams" :key="team.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
+          <div v-for="team in teams" :key="team.id" class="rounded-control border border-line bg-surface p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel">
             <div class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ team.name }}</div>
             <p class="mt-1 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">{{ team.description || 'Supervisor 编排团队' }}</p>
             <div class="mt-2 text-xs text-zinc-400">模式：{{ team.routingMode }}</div>
@@ -55,7 +55,7 @@
       <div
         v-for="a in agents"
         :key="a.id"
-        class="flex flex-col rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:shadow-md"
+        class="flex flex-col rounded-panel border border-line bg-surface-raised p-5 shadow-panel transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-float"
       >
         <div class="mb-2 flex items-center gap-3">
           <AppAvatar :icon="Bot" variant="dark" size="lg" />
@@ -174,15 +174,7 @@
         <div class="mb-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-100">输出</div>
         <pre class="whitespace-pre-wrap break-words rounded-xl bg-zinc-50 p-3 text-sm text-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">{{ teamRunOutput }}</pre>
       </div>
-      <div v-if="teamRunSteps.length" class="mt-4">
-        <div class="mb-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">团队执行轨迹</div>
-        <ol class="space-y-2">
-          <li v-for="step in teamRunSteps" :key="step.id || step.stepNo" class="rounded-xl border border-zinc-200/80 p-3 text-sm dark:border-zinc-800">
-            <div class="font-medium text-zinc-800 dark:text-zinc-100">#{{ step.stepNo }} {{ step.stepType || 'agent' }}</div>
-            <pre class="mt-1 whitespace-pre-wrap break-words text-xs text-zinc-500">{{ step.output || step.errorMsg || '' }}</pre>
-          </li>
-        </ol>
-      </div>
+      <div v-if="teamRunSteps.length" class="mt-4"><div class="mb-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">团队执行轨迹</div><RunTimeline :steps="teamRunSteps.map(normalizeTimelineStep)" /></div>
       <template #footer>
         <AppButton @click="teamRunVisible = false">关闭</AppButton>
       </template>
@@ -200,6 +192,8 @@
  */
 import { ref, reactive, computed, onMounted } from 'vue'
 import { Plus, Bot, Play, Pencil, Trash2 } from 'lucide-vue-next'
+import RunTimeline from '@/components/RunTimeline.vue'
+import { normalizeTimelineStep } from '@/components/ui/display'
 import {
   listAgents, addAgent, updateAgent, deleteAgent, runAgentStream,
   listAgentTemplates, importAgentTemplate, pageAgentTeams, addAgentTeam, updateAgentTeam,

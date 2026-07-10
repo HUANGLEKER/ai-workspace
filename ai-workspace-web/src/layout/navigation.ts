@@ -35,30 +35,38 @@ export interface NavGroup {
 
 export const navGroups: NavGroup[] = [
   {
-    label: '',
+    label: 'Chat',
     items: [
       { path: '/dashboard', title: '仪表盘', icon: LayoutDashboard },
       { path: '/chat', title: 'AI 对话', icon: MessageSquare }
     ]
   },
   {
-    label: '知识',
+    label: 'Knowledge',
     items: [
       { path: '/knowledge/base', title: '知识库', icon: BookOpen },
-      { path: '/knowledge/rag', title: '知识库问答', icon: FileSearch },
-      { path: '/memory', title: '记忆中心', icon: Brain }
+      { path: '/knowledge/rag', title: '知识库问答', icon: FileSearch }
     ]
   },
   {
-    label: '创作与自动化',
+    label: 'Memory',
+    items: [{ path: '/memory', title: '记忆中心', icon: Brain }]
+  },
+  {
+    label: 'Agent',
     items: [
       { path: '/prompt', title: '提示词中心', icon: Sparkles },
-      { path: '/agent', title: 'Agent', icon: Cpu },
+      { path: '/agent', title: 'Agent', icon: Cpu }
+    ]
+  },
+  {
+    label: 'Workflow',
+    items: [
       { path: '/workflow', title: '工作流', icon: Workflow }
     ]
   },
   {
-    label: '资源',
+    label: 'Plugin',
     items: [
       { path: '/file', title: '文件中心', icon: Folder },
       { path: '/tool', title: '工具中心', icon: Wrench },
@@ -68,20 +76,20 @@ export const navGroups: NavGroup[] = [
     ]
   },
   {
-    label: '治理',
+    label: 'Observability',
     items: [
       { path: '/observability', title: '调用观测', icon: BarChart3 }
     ]
   },
   {
-    label: '评测',
+    label: 'Evaluation',
     items: [
       { path: '/evaluation/dataset', title: '评测数据集', icon: BookOpen },
       { path: '/evaluation/experiment', title: '评测实验', icon: Activity }
     ]
   },
   {
-    label: '系统',
+    label: 'System',
     admin: true,
     items: [
       { path: '/monitor', title: '系统监控', icon: Activity },

@@ -43,6 +43,9 @@ ratelimit:
   llm_per_minute: 20
   llm_per_minute_admin: 60  # 每用户每分钟 LLM 端点请求上限；<=0 关闭
   login_per_minute: 5       # 每 IP 每分钟登录请求上限（防爆破）；<=0 关闭
+  llm_daily_quota: 200      # 每用户每日 LLM 调用额度；<=0 关闭
+  llm_daily_quota_admin: 1000
+  model_per_minute: 10      # 每用户、每模型每分钟额度；模型请求头缺失时使用 default
 
 upload:
   max_size_mb: 50  # 单文件大小上限 MB；<=0 不限制

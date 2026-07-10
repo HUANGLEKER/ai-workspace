@@ -1,7 +1,7 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">工作流</h2>
+  <div class="mx-auto max-w-[1440px] pb-8">
+    <div class="mb-6 flex items-start justify-between gap-4">
+      <div><h2 class="text-2xl font-semibold tracking-[-0.02em] text-ink">工作流</h2><p class="mt-1 text-sm text-ink-muted">编排、运行并追踪多步骤 AI 自动化。</p></div>
       <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建工作流</AppButton>
     </div>
 
@@ -10,7 +10,7 @@
       <div
         v-for="w in workflows"
         :key="w.id"
-        class="flex flex-col rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:shadow-md"
+        class="flex flex-col rounded-panel border border-line bg-surface-raised p-5 shadow-panel transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-float"
       >
         <div class="mb-2 flex items-center gap-3">
           <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 dark:bg-zinc-800/50">
@@ -35,7 +35,7 @@
     </div>
 
     <div class="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel">
         <div class="mb-3 flex items-center justify-between gap-3">
           <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">运行记录</h3>
           <AppButton size="sm" variant="secondary" @click="loadRuns">刷新</AppButton>
@@ -57,23 +57,13 @@
         </div>
       </section>
 
-      <section class="rounded-2xl border border-zinc-200/80 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel">
         <div class="mb-3 flex items-center justify-between gap-3">
           <h3 class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">待审批</h3>
           <AppButton size="sm" variant="secondary" @click="loadApprovals">刷新</AppButton>
         </div>
         <div class="divide-y divide-zinc-200/80 dark:divide-zinc-800">
-          <div v-for="approval in approvals" :key="approval.id" class="flex items-center gap-3 py-3">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-medium text-zinc-800 dark:text-zinc-100">Run #{{ approval.runId }}</span>
-                <AppTag variant="warning">{{ approval.status }}</AppTag>
-              </div>
-              <div class="mt-1 truncate text-xs text-zinc-400">节点：{{ approval.nodeId }} · 审批人：{{ approval.approverId }}</div>
-            </div>
-            <AppButton size="sm" variant="ghost" @click="handleApproval(approval.id, true)">通过</AppButton>
-            <AppButton size="sm" variant="danger-ghost" @click="handleApproval(approval.id, false)">拒绝</AppButton>
-          </div>
+          <ApprovalCard v-for="approval in approvals" :key="approval.id" :approval="approval" @approve="handleApproval(approval.id, true)" @reject="handleApproval(approval.id, false)" />
           <AppEmpty v-if="approvals.length === 0" class="py-8" description="暂无待审批" />
         </div>
       </section>
@@ -138,17 +128,7 @@
     </AppDialog>
 
     <AppDialog v-model="stepsVisible" title="运行步骤" width="720px">
-      <div class="space-y-3">
-        <div v-for="step in runSteps" :key="step.id" class="rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-800">
-          <div class="mb-2 flex items-center justify-between gap-3">
-            <div class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ step.nodeId }} · {{ step.nodeType }}</div>
-            <AppTag :variant="statusVariant(step.status)">{{ step.status }}</AppTag>
-          </div>
-          <div class="mb-2 text-xs text-zinc-400">重试次数：{{ step.retryCount || 0 }}</div>
-          <pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-950 dark:text-zinc-200">{{ step.output || step.errorMsg || '-' }}</pre>
-        </div>
-        <AppEmpty v-if="runSteps.length === 0" class="py-8" description="暂无步骤" />
-      </div>
+      <RunTimeline :steps="runSteps.map(normalizeTimelineStep)" />
       <template #footer>
         <AppButton @click="stepsVisible = false">关闭</AppButton>
       </template>
@@ -163,6 +143,9 @@
  */
 import { ref, reactive, computed, onMounted } from 'vue'
 import { Plus, Workflow, Play, Pencil, Trash2 } from 'lucide-vue-next'
+import RunTimeline from '@/components/RunTimeline.vue'
+import ApprovalCard from '@/components/workflow/ApprovalCard.vue'
+import { normalizeTimelineStep } from '@/components/ui/display'
 import {
   approveWorkflowApproval,
   cancelWorkflowRun,

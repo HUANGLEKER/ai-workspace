@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-[60vh] gap-3">
     <!-- 画布 -->
-    <div class="relative flex-1 overflow-hidden rounded-xl border border-zinc-200/80 dark:border-zinc-700">
+    <div class="relative flex-1 overflow-hidden rounded-panel border border-line bg-surface-raised shadow-panel">
       <!-- 工具栏 -->
       <div class="absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-2">
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('llm')">LLM 节点</AppButton>
@@ -26,7 +26,7 @@
         v-model:nodes="nodes"
         v-model:edges="edges"
         :default-viewport="{ zoom: 0.9 }"
-        class="h-full w-full bg-zinc-50 dark:bg-zinc-900"
+        class="h-full w-full bg-surface-sunken"
         @connect="onConnect"
         @node-click="onNodeClick"
         @nodes-change="emitChange"
@@ -37,7 +37,7 @@
     </div>
 
     <!-- 节点配置面板 -->
-    <div class="w-64 shrink-0 overflow-y-auto rounded-xl border border-zinc-200/80 p-3 dark:border-zinc-700">
+    <div class="w-64 shrink-0 overflow-y-auto rounded-panel border border-line bg-surface-raised p-3 shadow-panel">
       <div v-if="!selected" class="text-sm text-zinc-400 dark:text-zinc-500">
         点击画布节点编辑配置；拖拽节点连接桩可连线。start → … → end 为执行顺序。
       </div>

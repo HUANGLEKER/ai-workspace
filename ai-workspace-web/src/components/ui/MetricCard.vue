@@ -1,19 +1,19 @@
 <template>
   <div
-    class="rounded-xl border border-line bg-surface p-4 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.04)]"
+    class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-float"
   >
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <p class="truncate text-sm text-zinc-500 dark:text-zinc-400">{{ label }}</p>
-        <div class="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+        <p class="truncate text-sm text-ink-muted">{{ label }}</p>
+        <div class="mt-2 truncate text-2xl font-semibold tracking-[-0.03em] text-ink">
           {{ value }}
         </div>
       </div>
-      <div v-if="icon" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <div v-if="icon" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-accent text-accent-fg">
         <component :is="icon" class="h-4.5 w-4.5" />
       </div>
     </div>
-    <p v-if="hint" class="mt-3 truncate text-xs text-zinc-400 dark:text-zinc-500">{{ hint }}</p>
+    <p v-if="hint" class="mt-3 truncate text-xs text-ink-muted">{{ hint }}</p>
   </div>
 </template>
 

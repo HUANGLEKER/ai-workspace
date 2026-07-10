@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,65 @@ import (
 	"github.com/aiworkspace/backend/pkg/logger"
 	"github.com/aiworkspace/backend/pkg/redis"
 )
+
+const modelHeader = "X-AI-Workspace-Model"
+
+func modelName(value string) string {
+	if model := strings.TrimSpace(value); model != "" {
+		return model
+	}
+	return "default"
+}
+
+func quotaLimit(normal, admin int, isAdmin bool) int {
+	if isAdmin && admin > 0 {
+		return admin
+	}
+	return normal
+}
+
+func redisWindowLimit(c *gin.Context, key string, limit int, ttl time.Duration, message string) bool {
+	if limit <= 0 {
+		return true
+	}
+	count, err := redis.Client.Incr(c.Request.Context(), key).Result()
+	if err != nil {
+		logger.Log.Warn("ratelimit redis unavailable, fail-open", zap.Error(err))
+		return true
+	}
+	if count == 1 {
+		redis.Client.Expire(c.Request.Context(), key, ttl)
+	}
+	if count <= int64(limit) {
+		return true
+	}
+	common.Fail(c, common.CodeTooManyRequests, message)
+	c.Abort()
+	return false
+}
+
+// LLMDailyQuota 按用户和自然日限制高成本 LLM 调用；Redis 故障 fail-open。
+func LLMDailyQuota() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		limit := quotaLimit(config.Global.RateLimit.LLMDailyQuota, config.Global.RateLimit.LLMDailyQuotaAdmin, IsAdmin(c))
+		day := time.Now().Format("20060102")
+		if redisWindowLimit(c, fmt.Sprintf("quota:llm:%d:%s", CurrentUserID(c), day), limit, 25*time.Hour, "今日 LLM 调用额度已用尽") {
+			c.Next()
+		}
+	}
+}
+
+// ModelRateLimit 按用户和模型限制调用频率；模型由受控请求头传入，缺失时归入 default。
+func ModelRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		model := modelName(c.GetHeader(modelHeader))
+		c.Set("llm_model", model)
+		key := fmt.Sprintf("rl:model:%d:%s:%d", CurrentUserID(c), model, time.Now().Unix()/60)
+		if redisWindowLimit(c, key, config.Global.RateLimit.ModelPerMinute, 65*time.Second, "该模型请求过于频繁，请稍后再试") {
+			c.Next()
+		}
+	}
+}
 
 // LLMRateLimit 基于 Redis 固定窗口（每分钟）限流，仅挂在直通 LLM 的高成本端点上。
 // key 按「用户 + 路由模板」隔离，限额来自 config.yaml 的 ratelimit.llm_per_minute（<=0 表示关闭）。

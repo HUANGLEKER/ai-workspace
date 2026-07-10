@@ -1,12 +1,12 @@
 <template>
   <aside
-    class="fixed inset-y-0 left-0 z-[7000] flex h-full w-[260px] shrink-0 flex-col border-r border-line bg-canvas transition-all duration-200 ease-out md:static md:z-auto md:translate-x-0"
+    class="fixed inset-y-0 left-0 z-[7000] flex h-full w-[264px] shrink-0 flex-col border-r border-line bg-surface-raised transition-all duration-200 ease-out md:static md:z-auto md:translate-x-0"
     :class="[
-      collapsed ? 'md:w-[72px]' : 'md:w-[260px]',
+      collapsed ? 'md:w-[76px]' : 'md:w-[264px]',
       mobileOpen ? 'translate-x-0' : '-translate-x-full'
     ]"
   >
-    <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
+    <div class="flex h-16 items-center gap-2.5 border-b border-line px-4">
       <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
         <ProductIcon class="h-4.5 w-4.5 text-primary-fg" />
       </div>
@@ -27,10 +27,10 @@
           v-for="item in group.items"
           :key="item.path"
           :to="item.path"
-          class="mb-0.5 flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-all duration-200 ease-out"
+          class="mb-1 flex items-center gap-2.5 rounded-control px-3 py-2 text-sm transition-all duration-200 ease-out"
           :class="[
             isActivePath(item.path)
-              ? 'bg-primary/10 font-medium text-primary dark:bg-primary/15'
+              ? 'bg-accent font-medium text-accent-fg shadow-sm'
               : 'text-zinc-500 hover:bg-zinc-100/50 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
             collapsed ? 'justify-center px-0' : ''
           ]"

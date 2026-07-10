@@ -15,6 +15,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { pageWidths } from '@/styles/design'
 
 const props = withDefaults(
   defineProps<{
@@ -30,18 +31,18 @@ const props = withDefaults(
 const maxWidthClass = computed(
   () =>
     ({
-      full: 'max-w-none',
-      wide: 'max-w-[1440px]',
-      content: 'max-w-[1120px]'
+      full: pageWidths.full,
+      wide: pageWidths.wide,
+      content: pageWidths.content
     })[props.maxWidth]
 )
 
 const gapClass = computed(
   () =>
     ({
-      sm: 'gap-3',
-      md: 'gap-4',
-      lg: 'gap-6'
+      sm: 'gap-4',
+      md: 'gap-5',
+      lg: 'gap-7'
     })[props.gap]
 )
 </script>

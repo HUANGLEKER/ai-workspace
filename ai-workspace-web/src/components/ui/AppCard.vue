@@ -1,15 +1,15 @@
 <template>
   <div
-    class="rounded-2xl border border-line bg-surface shadow-[0_10px_30px_-10px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out"
-    :class="hover ? 'hover:shadow-md' : ''"
+    class="rounded-panel border border-line bg-surface-raised shadow-panel transition-[transform,box-shadow,border-color] duration-200 ease-out"
+    :class="hover ? 'hover:-translate-y-0.5 hover:shadow-float' : ''"
   >
-    <div v-if="title || $slots.header || $slots.extra" class="flex items-center justify-between border-b border-line px-5 py-3.5">
+    <div v-if="title || $slots.header || $slots.extra" class="flex items-center justify-between border-b border-line px-5 py-4">
       <slot name="header">
         <span class="text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ title }}</span>
       </slot>
       <slot name="extra" />
     </div>
-    <div :class="padded ? 'p-5' : ''">
+    <div :class="padded ? 'p-5 sm:p-6' : ''">
       <slot />
     </div>
   </div>

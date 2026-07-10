@@ -1,7 +1,7 @@
 <template>
   <div class="flex items-start gap-3">
     <AppAvatar :icon="Bot" variant="dark" />
-    <div class="flex flex-col gap-2 rounded-2xl bg-zinc-100/50 px-4 py-3 dark:bg-zinc-800">
+    <div class="flex flex-col gap-2 rounded-panel border border-line bg-surface-sunken px-4 py-3">
       <!-- 标题：进行中时带轻微脉冲，全部完成后变为静态 -->
       <div class="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-200">
         <Loader2 v-if="inProgress" class="h-3.5 w-3.5 animate-spin text-zinc-400" />

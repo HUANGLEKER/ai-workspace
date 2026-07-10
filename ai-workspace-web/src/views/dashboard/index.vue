@@ -1,17 +1,20 @@
 <template>
   <PageShell gap="lg">
-    <PageHeader
-      title="个人 AI 工作台"
-      :icon="LayoutDashboard"
-      :description="todayText + '，从这里进入对话、知识库、自动化和资源管理。'"
-    >
+    <section class="relative overflow-hidden rounded-panel border border-line bg-surface-raised px-6 py-7 shadow-panel sm:px-8">
+      <div class="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-primary/10 blur-3xl" aria-hidden="true" />
+      <PageHeader
+        title="个人 AI 工作台"
+        :icon="LayoutDashboard"
+        :description="todayText + '，从这里进入对话、知识库、自动化和资源管理。'"
+      >
       <template #actions>
         <AppButton variant="primary" :icon="MessageSquare" @click="router.push('/chat')">新建对话</AppButton>
         <AppButton :icon="FileSearch" @click="router.push('/knowledge/rag')">知识库问答</AppButton>
       </template>
-    </PageHeader>
+      </PageHeader>
+    </section>
 
-    <div class="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
       <MetricCard
         v-for="stat in stats"
         :key="stat.label"
@@ -22,7 +25,7 @@
       />
     </div>
 
-    <div class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <AppCard title="快捷入口">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <ResourceCard
@@ -45,10 +48,10 @@
             <button
               v-for="item in recommendations"
               :key="item.title"
-              class="flex w-full items-start gap-3 rounded-lg p-2 text-left transition-all duration-200 ease-out hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            class="flex w-full items-start gap-3 rounded-control p-3 text-left transition-all duration-200 ease-out hover:bg-accent"
               @click="router.push(item.path)"
             >
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-accent text-accent-fg">
                 <component :is="item.icon" class="h-4 w-4" />
               </div>
               <div class="min-w-0">

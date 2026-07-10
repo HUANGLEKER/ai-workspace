@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-screen overflow-hidden bg-canvas text-ink">
+    <div class="flex h-screen overflow-hidden bg-canvas text-ink">
     <!-- 移动端抽屉遮罩：仅 <md 显示，点击关闭侧栏 -->
     <div
       v-if="mobileNavOpen"
@@ -16,13 +16,13 @@
       <router-view v-slot="{ Component, route }">
         <main
           class="flex flex-1 flex-col overflow-hidden scroll-smooth"
-          :class="route.meta.fullPage ? 'bg-surface' : 'overflow-y-auto bg-canvas p-6'"
+          :class="route.meta.fullPage ? 'bg-surface' : 'overflow-y-auto bg-canvas px-4 py-5 sm:px-6 sm:py-7 xl:px-8'"
         >
           <transition
             mode="out-in"
-            enter-active-class="transition-all duration-200 ease-out"
-            enter-from-class="opacity-0 translate-y-2"
-            leave-active-class="transition-all duration-150 ease-out"
+            enter-active-class="transition-all duration-250 ease-out"
+            enter-from-class="opacity-0 translate-y-1"
+            leave-active-class="transition-all duration-150 ease-in"
             leave-to-class="opacity-0 -translate-y-1"
           >
             <component :is="Component" :key="route.path" />
