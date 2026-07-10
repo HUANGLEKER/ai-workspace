@@ -1,85 +1,170 @@
-# CLAUDE.md —— AI 服务（ai-service）
+# AI Workspace AI Service 编码代理指南
 
-> 本文件仅覆盖 FastAPI AI 服务子项目。跨服务约定、整体架构见仓库根目录 `CLAUDE.md`。
+本文件适用于 `ai-service/`。同时遵循仓库根目录的代理指南；本目录 `CLAUDE.md` 与 `AGENTS.md` 内容完全一致。
 
-## 角色
+## 职责与命令
 
-FastAPI 0.115 + LangGraph + LangChain + OpenAI 兼容客户端。承担**所有 LLM 交互**：对话流式、文档嵌入、RAG 检索与生成、Memory 抽取/语义召回、工具调用 Agent、工作流执行。仅由 Go 后端经内网调用，**不直接对客户端暴露**，**不读 MySQL**。依赖 `pyproject.toml` + `uv.lock`（`uv` 管理）。
-
-## 常用命令
+AI Service 使用 Python 3.13+、FastAPI、LangChain、LangGraph、ChromaDB、MeiliSearch 和 OpenAI-compatible provider，负责全部 AI 运行时。它只处理 Go 传入的数据和 metadata，禁止直接访问 MySQL。
 
 ```bash
-cp .env.example .env          # 首次必做，填 LLM key 与服务配置
-uv sync                       # 按 uv.lock 安装依赖
-uv add <pkg>                  # 新增依赖（同步更新 uv.lock）
-uv run python main.py         # uvicorn 运行于 8001，自动重载
-uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client
-uv run python -m unittest tests.test_evaluation
+cp .env.example .env
+uv sync
+uv run python main.py
+uv run python -m unittest discover -s tests
+uv run python -c "import main; print('routes:', len(main.app.routes))"
 ```
 
-无 linter（`pyproject.toml` 未配 ruff/black）；如需格式化手动装后 `uv run ruff check .`。健康检查：`GET http://localhost:8001/health`。
+CI 使用 `uv sync --frozen`；修改依赖后必须同步 `pyproject.toml` 与 `uv.lock`。
 
-## 关键 .env 变量
+## 目录职责
 
-- **Chat LLM**：`LLM_API_KEY`、`LLM_API_BASE`、`LLM_MODEL`、`LLM_TIMEOUT`、`LLM_MAX_RETRIES`
-- **Embedding（独立）**：`EMBEDDING_API_KEY`、`EMBEDDING_API_BASE`、`EMBEDDING_MODEL`。DeepSeek 无嵌入端点，需单独配 OpenAI 兼容商（推荐硅基流动 `BAAI/bge-m3`）；为空时自动回退 `LLM_*`。
-- **Rerank**：`RERANK_ENABLED`、`RERANK_MODEL`、`RERANK_API_KEY`、`RERANK_API_BASE`、`RERANK_RECALL_K`
-- **Hybrid Search / MeiliSearch**：`MEILISEARCH_URL`、`MEILISEARCH_MASTER_KEY`、`MEILISEARCH_INDEX`、`HYBRID_SEARCH_ENABLED`、`HYBRID_RRF_K`
-- **Enterprise OCR / Graph RAG**：`OCR_ENABLED`、`OCR_API_KEY`、`OCR_API_BASE`、`OCR_MODEL`、`OCR_TIMEOUT`、`GRAPH_STORE_ENABLED`、`GRAPH_RETRIEVAL_ENABLED`、`NEO4J_*`。OCR 默认开启并通过硅基流动 OpenAI-compatible API 调用 DeepSeek-OCR（`deepseek-ai/DeepSeek-OCR`）；`OCR_API_KEY` 为空时依次回退到 `EMBEDDING_API_KEY`、`LLM_API_KEY`。Neo4j 默认关闭；OCR API 调用失败、Neo4j 不可用时均 fail-open，不影响普通 RAG。
-- **基础设施**：`REDIS_HOST`、`CHROMA_HOST`、`CHROMA_COLLECTION_PREFIX`、`MINIO_*`、`MINIO_BUCKET`、`WEB_SEARCH_PROVIDER`、`TRACING_ENDPOINT`
+| 路径 | 职责 |
+|---|---|
+| `app/api/router.py` | 聚合内部子路由 |
+| `app/chat/` | Chat 流式生成与摘要 |
+| `app/rag/` | Hybrid Search、RRF、rerank、Graph 候选和答案生成 |
+| `app/embedding/` | 文件解析、切片、Embedding、索引写入和元数据输出 |
+| `app/ocr/` | OpenAI-compatible DeepSeek OCR 适配 |
+| `app/graphstore/` | 可选 Neo4j 索引与检索适配 |
+| `app/memory/` | 记忆抽取、向量操作、召回和 Context Builder |
+| `app/agent/` | HTTP/MCP 工具 Agent 与 Agent Team |
+| `app/workflow/` | Workflow 运行时和节点执行 |
+| `app/evaluation/` | 目标执行、judge、metrics 与结果汇总 |
+| `app/llm/provider.py` | Chat/Embedding provider 与按请求客户端缓存 |
+| `app/vectorstore/` | ChromaDB、MeiliSearch 客户端 |
+| `app/models/` | 内部请求/响应模型 |
+| `app/utils/` | Result、SSE、安全和联网搜索工具 |
+| `app/config/settings.py` | Pydantic Settings 与 `.env` 配置 |
+| `app/tracing.py` | FastAPI/HTTPX OpenTelemetry |
 
-FastAPI 用 **Redis DB 1**（Go 后端用 DB 0）。**切换嵌入模型后必须重建知识库索引**（旧向量与新模型不兼容）。嵌入临时文件用 `tempfile.gettempdir()`，跨平台（Windows 原生可跑）。
+## 内部 API 边界
 
-## 模块结构（`app/`）
+FastAPI 路由仅供 Go Gateway 调用，主要包括：
 
-- `chat/` —— LLM 调用、SSE 流式（`POST /chat`）；流尾补 `{type:'usage'}` 帧
-- `rag/` —— Hybrid Search + 答案生成（`POST /rag/chat`）。检索由 `graph.py` 的 **LangGraph StateGraph** 编排：`recall`（本地召回：ChromaDB 向量召回 + MeiliSearch 关键词召回，RRF 融合）、`graph`（可选 Neo4j 图检索）与 `web`（联网搜索，按 `enable_web_search` 短路）并行 fan-out → `merge`（合并 + `rerank.py` 精排）产出 `sources`。sources 兼容旧索引，并可带 `page_no`、`sheet_name`、`start_offset`、`end_offset`、`quote`、`source_kind`、`entities`、`relations`。生成在图外做 token 流式，保住「先发 sources 帧再逐 token」契约。`service.py` 负责上下文拼接 / 流式生成 / 引用对齐。注入顺序：`system_prompt`（角色/风格）→ RAG 引用规则+上下文 → history → 当前问题（引用规则离问题最近）。检索仅用当前 `question`，history 仅注入生成阶段。
-- `embedding/` —— 切片、嵌入、写 ChromaDB 与 MeiliSearch（`POST /embedding/build`、`DELETE /embedding/delete`）。`service.py:_load_document` 按扩展名分发 loader：pdf→`PyPDFLoader`、doc/docx→`Docx2txtLoader`、xls/xlsx→自定义 `_load_excel`（xlsx 用 openpyxl 只读、xls 用 xlrd，并输出 table-aware markdown、Sheet/列/行数元数据），图片→OCR 段，其余按纯文本；PDF/Office 可在原解析之外追加 OCR 段。文件解析/OCR 通过线程池执行，避免图片索引阻塞 FastAPI 事件循环和 `/health`。Sprint 14 起响应回传 `chunks`/`entities`/`relations`，包含精确引用、OCR、表格 QA 与 Graph RAG 元数据，供 Go 持久化。**支持的扩展名须与后端 `config.yaml` 的 `doc_exts` 白名单及前端 `accept` 三处对齐**。按 `EMBED_BATCH_SIZE`(64) 分批嵌入 + 分批 upsert 防 OOM。
-- `ocr/` —— DeepSeek OCR API 适配层；`deepseek_ocr_provider` 通过硅基流动 OpenAI-compatible chat/completions API 调用 `deepseek-ai/DeepSeek-OCR` VLM 模型。图片以 base64 data URL 发送；PDF 仅识别可提取的内嵌图片，并保留原始 PDF 页码。API 调用失败时返回空段，普通索引继续执行。OCR 段写入 `source_kind=ocr`、`ocr_confidence`、`page_no`。不依赖 PaddleOCR、本地模型、GPU 或模型缓存卷。
-- `graphstore/` —— 可选 Neo4j Graph RAG 适配层；索引期 best-effort upsert entity/relation，检索期输出 `source_kind=graph` 的 `SourceDocument`。Neo4j 不可用时降级为空结果，MySQL entity/relation 仍是 Go 侧持久化事实源。
-- `memory/` —— Memory Center 内部能力（`POST /memory/extract`、`/memory/search`、`/memory/build`，`DELETE /memory/delete`）：抽取候选记忆、写入/删除 ChromaDB `memory_center` collection、按 `user_id`/scope/status 语义召回，并通过 `context_builder.py` 注入 Chat/RAG/Agent/Workflow。FastAPI 不读 MySQL，只处理 Go 传入的内容和 metadata。
-- `agent/` —— 工具调用 agent（`POST /agent/run`）：绑定 `HttpToolSpec` 构建的 HTTP 工具（`httpx` 执行）+ 经 `langchain-mcp-adapters`（`MultiServerMCPClient`）从 SSE MCP 加载的工具，跑有界 think→act 循环，返回答案与 `steps` 轨迹。Sprint 12 另提供 `POST /agent/team/run`，按 Go 传入的 team config 产出多 Agent step trace。MCP 导入做保护，缺库时服务仍可运行。
-- `workflow/` —— Workflow 2.0 Runtime（`POST /workflow/run`）。`engine.py` 从入口沿出边执行画布图 JSON，支持 start/llm/http/search/end 以及 Sprint 13 节点 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code；节点输出以 id 存变量表供下游 `{{nodeId}}` 引用，definition 为空回退默认单节点 LLM。
-- `evaluation/` —— 评测引擎（`POST /eval/run`，统一 `Result` 包装）。执行数据集用例对 Prompt/RAG/Agent/Workflow 目标的评测：Prompt 调 LLM，RAG/Agent/Workflow 复用现有运行时；`runner.py` 调度，`judge.py` 做 LLM-as-a-judge，`metrics.py` 做 JSON-aware 精确匹配与目标指标，向 Go 端返回 summary 与带 `caseId` 的单条结果。
-- `llm/provider.py` —— LLM 提供方抽象（LangChain 接 OpenAI）。多模型路由：Go 把 `llm_config {api_base, api_key}` 随请求透传，按请求构建（LRU 缓存）客户端；未配置回退 `.env` 的 `LLM_*`。
-- `vectorstore/chroma_client.py` —— ChromaDB HTTP 客户端
-- `vectorstore/meili_client.py` —— MeiliSearch 关键词索引客户端，负责切片 upsert、按文档/知识库删除和关键词搜索
-- `utils/web_search.py` —— 联网搜索层：provider 可插拔（`WEB_SEARCH_PROVIDER`，默认 duckduckgo，预留 tavily），统一三项防御（`asyncio.wait_for` 硬超时 / 正文截断 / 全异常 fail-open 降级）。暴露 `search_web_results`（结构化 `SourceDocument`，供 RAG 图与 workflow `search` 节点）与 `@tool web_search`（供 Chat 侧 tool-calling）
-- `config/settings.py` —— Pydantic `BaseSettings`，从 `.env` 加载
-- `api/router.py` —— 聚合各模块子路由，供 `main.py` 一次性挂载
-- `tracing.py` —— OpenTelemetry（`FastAPIInstrumentor` + `HTTPXClientInstrumentor`），续接 Go 侧 W3C `traceparent`；`TRACING_ENDPOINT` 留空即 no-op
+- Chat：`POST /chat`、`POST /chat/summarize`
+- RAG：`POST /rag/chat`
+- Embedding：`POST /embedding/build`、`DELETE /embedding/delete`
+- Memory：`POST /memory/extract|search|build`、`DELETE /memory/delete`
+- Agent：`POST /agent/run`、`POST /agent/run/stream`、`POST /agent/team/run`
+- Workflow：`POST /workflow/run`
+- Evaluation：`POST /eval/run`
+- Health：`GET /health`
+
+新增或修改字段时同步 Go `pkg/fastapi/` 请求/响应结构、handler/service、前端消费者和契约测试。不要为方便前端而让浏览器绕过 Go 直连本服务。
+
+## LLM Provider
+
+- Go 可随请求传入 `llm_config {api_base, api_key}`；未提供时回退 `.env` 的 `LLM_*`。
+- provider 客户端按有效配置缓存；缓存 key 不得泄露密钥。
+- timeout、retry 和 provider 错误保持可诊断，不在底层吞成空字符串。
+- token usage 尽可能通过统一响应/SSE metadata 返回 Go，由 Go 持久化成本日志。
+- Prompt 输入、工具输出和外部网页内容必须经过现有边界控制，避免无限上下文。
 
 ## SSE 契约
 
-token 帧文本供前端 `extract` 取用；旁路帧 `{type:'sources'|'usage'|'title'|'status'|'memory'}` 由前端 `onMeta` 分拣。RAG 必须先发 `sources` 帧再逐 token。启用 `useMemory` 时，Go 会先召回记忆并把 `memory_context` 传入 FastAPI；所有流式响应经 Go 后端透传到浏览器。
+- token 帧用于内容；metadata 帧包括 `sources`、`usage`、`title`、`status`、`memory`。
+- RAG 在首个 token 前发送 sources。
+- 保持标准 SSE 分隔、UTF-8 增量解码和取消传播。
+- 修改帧字段必须同步 Go 透传/持久化和前端 `streamSSE`、store、组件测试。
+- 不在流中输出 api key、完整 provider 配置或内部异常堆栈。
 
-## 测试
+## RAG 与 Embedding
 
-当前 unittest 覆盖：
+### 索引
 
-- `tests.test_rerank`：rerank 降级与排序行为
-- `tests.test_hybrid_search`：RRF 融合、关键词召回失败时降级为纯向量召回
-- `tests.test_meili_client`：MeiliSearch 写入、删除与过滤表达式
-- `tests.test_memory`：Memory 抽取 JSON 解析、ChromaDB build/search/delete、Context Builder 注入顺序
-- `tests.test_agent_team`：Agent Team 基础编排、max_steps 与 step trace 契约
-- `tests.test_workflow_runtime`：Workflow 2.0 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点运行时契约
-- `tests.test_evaluation`：Prompt/RAG/Agent/Workflow 评测目标调用、summary/result 契约与指标
-- `tests.test_enterprise_rag`：Sprint 14 精确引用、表格段解析、OCR 段、Neo4j fail-open 与 Graph RAG source 映射
+- 从 MinIO 下载文件，在线程池中执行阻塞解析/OCR，避免阻塞事件循环。
+- 按批次生成 Embedding 并 upsert ChromaDB；同一批 metadata 写入 MeiliSearch。
+- build 返回 chunk、精确引用、表格、OCR、entity 和 relation metadata 供 Go 持久化。
+- 删除必须同时清理 ChromaDB 与 MeiliSearch。
+- 在验证 Embedding 配置前不得删除现有索引；空值或 `sk-xxx` 占位密钥应快速失败。
 
-改动 Workflow 2.0 Runtime 后请跑：
+### 检索
 
-```bash
-uv run python -m unittest tests.test_workflow_runtime
-```
+- 向量候选与关键词候选经 RRF 融合，再按配置可选 rerank。
+- MeiliSearch 不可用时降级为纯向量检索。
+- rerank 不可用时保留融合顺序并按 top-k 截断。
+- 开启 Graph Retrieval 时合并 Neo4j 候选；Neo4j 故障降级为空图候选。
+- source metadata 必须保留 `page_no`、`sheet_name`、offset、quote、`source_kind`、OCR 和实体关系字段。
 
-改动 RAG 检索、MeiliSearch 客户端或 rerank 逻辑后请跑：
+### 文档类型
 
-```bash
-uv run python -m unittest tests.test_rerank tests.test_hybrid_search tests.test_meili_client tests.test_enterprise_rag
-```
+loader/OCR 支持类型必须与 Go `upload.doc_exts` 和前端 `accept` 一致：
 
-改动 Evaluation Center 后请跑：
+`pdf`、`txt`、`md`、`doc`、`docx`、`xls`、`xlsx`、`png`、`jpg`、`jpeg`、`bmp`、`tif`、`tiff`、`webp`。
 
-```bash
-uv run python -m unittest tests.test_evaluation
-```
+## OCR 与 Graph RAG
+
+- OCR 使用 OpenAI-compatible chat/completions 调用 `deepseek-ai/DeepSeek-OCR`，不依赖本地模型、GPU 或 PaddleOCR。
+- OCR key 依次按专用配置和既有回退规则解析；API 失败返回空 OCR 段，普通文本索引继续。
+- OCR 段标记 `source_kind=ocr`，保留页码和可用置信信息。
+- Neo4j 只作为可选索引，upsert 和检索采用 best-effort；不能替代 Go/MySQL 的持久化事实。
+
+## Memory
+
+- `memory_center` collection 按 `user_id` 和 metadata 过滤；禁止跨用户召回。
+- extract 只返回候选，最终 MySQL 落库和任务状态由 Go 管理。
+- build/delete 只修改 ChromaDB，不维护 MySQL 状态。
+- Context Builder 按既有优先级、scope 和长度预算注入 Chat/RAG/Agent/Workflow。
+- 记忆解析失败提供可诊断结果，不把任意 LLM 文本当成可信 JSON。
+
+## Agent 与 Workflow
+
+- Agent HTTP 工具通过 httpx 执行；MCP 工具通过 `langchain-mcp-adapters` 加载，缺失/连接失败时按现有降级策略处理。
+- Agent 循环必须有 `max_steps`，工具输入输出要有大小和超时边界，并返回 step trace。
+- Agent Team 按 Go 传入的 team config 编排，不自行查询团队定义。
+- Workflow 从 definition JSON 执行 start/llm/http/search/end 及 condition、switch、loop、parallel、join、retry、wait、approval、webhook、memory、rag、agent、transform、code 节点。
+- 节点输出按 id 进入变量表；循环、重试、代码和 HTTP 节点必须保持现有安全边界。
+- Approval/Wait 等需要持久化状态的决定由 Go 管理，FastAPI 不另建数据库事实源。
+
+## Evaluation
+
+- runner 根据 Go 传入的 dataset/case/target config 执行 Prompt、RAG、Agent 或 Workflow。
+- `judge.py` 负责 LLM-as-a-judge，`metrics.py` 负责精确匹配和目标指标。
+- 单用例失败应进入结果，不应无条件中断整个实验；汇总必须与逐条结果一致。
+- 返回稳定的 `caseId`、metrics、latency、token 和 error 信息供 Go 持久化。
+
+## 配置与降级
+
+配置以 `.env.example` 和 `app/config/settings.py` 为准，分组包括 LLM、Embedding、Rerank、Web Search、Redis、ChromaDB、MeiliSearch、OCR、Neo4j、MinIO、App 和 Tracing。
+
+允许的 fail-open / 降级必须明确且可观测：
+
+| 依赖 | 降级 |
+|---|---|
+| MeiliSearch | 纯向量召回 |
+| Rerank | 保留 RRF 顺序 |
+| Neo4j | 不返回图候选 |
+| OCR API | 跳过 OCR 段，继续普通解析 |
+| Web Search | 返回空网页上下文 |
+| MCP optional adapter/tool | 跳过不可用工具或返回工具错误 |
+
+ChromaDB、Embedding provider 或主 LLM 对相关主流程不是可忽略依赖；失败必须明确返回错误。
+
+## 测试规则
+
+- RAG/rerank/MeiliSearch：`test_rerank.py`、`test_hybrid_search.py`、`test_meili_client.py`、`test_enterprise_rag.py`
+- Embedding 配置：`test_embedding_config.py`
+- Memory：`test_memory.py`
+- Agent Team：`test_agent_team.py`
+- Workflow：`test_workflow_runtime.py`
+- Evaluation：`test_evaluation.py`
+
+异步代码使用对应 async 测试模式；外部 LLM、Redis、MinIO、ChromaDB、MeiliSearch、Neo4j 和 MCP 应使用 fake/mock 验证契约与降级，不让单元测试依赖真实服务。
+
+## 禁止事项
+
+- 不读取 MySQL，不持久化 Go 负责的业务状态。
+- 不把同步解析/OCR/重 CPU 操作直接放在事件循环。
+- 不在验证新 Embedding 配置前删除旧索引。
+- 不静默吞掉主流程依赖错误，也不让可选增强故障中断主流程。
+- 不把 `.env`、真实 key、用户内容或 provider 密钥写入日志和仓库。
+- 不重新引入 PaddleOCR、本地模型缓存卷或 GPU 强依赖。
+
+## 完成前检查
+
+1. `uv sync --frozen`
+2. `uv run python -m unittest discover -s tests`
+3. `uv run python -c "import main; print('routes:', len(main.app.routes))"`
+4. 检查 Go 请求/响应模型与 SSE 消费者
+5. 检查可选依赖降级和主依赖错误传播
+6. 配置变化同步 `.env.example`、settings 和 Compose 覆盖项

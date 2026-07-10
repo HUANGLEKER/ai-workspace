@@ -1,68 +1,108 @@
-# AGENTS.md —— 前端（ai-workspace-web）
+# AI Workspace Web 编码代理指南
 
-> 本文件仅覆盖前端子项目。跨服务约定、整体架构见仓库根目录 `AGENTS.md`。
+本文件适用于 `ai-workspace-web/`。同时遵循仓库根目录的 `CLAUDE.md` 或 `AGENTS.md`；本目录两份代理文档内容完全一致。
 
-## 技术栈
+## 技术栈与命令
 
-Vue 3 + TypeScript + Vite 6 + Pinia + Vue Router 4。UI 栈：**TailwindCSS 4（`@tailwindcss/vite` + `@tailwindcss/typography`）+ Radix Vue（headless 交互）+ lucide-vue-next（图标）**。包管理器为 **pnpm**（版本由 `package.json` 的 `packageManager` 锁定，`corepack enable` 激活）。
-
-## 常用命令
+- Vue 3.5、TypeScript 5.7、Vite 6、Pinia、Vue Router
+- Tailwind CSS 4、Radix Vue、Lucide、Vue Flow
+- markdown-it、highlight.js、Mermaid、DOMPurify
+- Vitest 4；包管理器固定为 pnpm 11.5.0
 
 ```bash
 pnpm install
-pnpm dev                      # 开发服务器：3000，代理 /api → localhost:8080
-pnpm build                    # 生产构建（先 vue-tsc 再 vite build）
-pnpm exec vue-tsc --noEmit    # 仅类型检查
-pnpm test                     # vitest run（单元测试）
-pnpm test:watch               # vitest watch
-pnpm run openapi:check        # Sprint 18A：校验 OpenAPI / SDK 外部契约
+pnpm dev
+pnpm run openapi:check
+pnpm exec vue-tsc --noEmit
+pnpm test
+pnpm build
 ```
 
-## UI 规范（强约束）
+## 目录职责
 
-- **禁止**引入 Element Plus / 其他组件库或图标集；**禁止** `<style scoped>`、`::v-deep`、`!important`。所有样式用 Tailwind utility class。
-- 统一组件库在 `src/components/ui`（AppButton/AppInput/AppDialog/AppTable/AppSelect/AppPagination/AppUpload 等），经 `index.ts` 出口统一引入。
-- 页面级布局原语（同在 `components/ui`，新页面的标准骨架）：`PageShell`（页面外壳，纯语义容器，只管 `max-width`/`gap`/纵向 flex，**不带 padding/滚动**）、`PageHeader`（标题区）、`PageToolbar`（操作/筛选条）、`MetricCard`（仪表盘指标卡）、`ResourceCard`（资源列表卡）。新页面优先复用这些，不要每页手写一套结构。
-- **滚动与外边距唯一归属是 `layout/index.vue` 的 `<main>`**：非 fullPage 页由 main 负责 `overflow-y-auto + p-6`，fullPage 页（Chat/RAG，`route.meta.fullPage`）`overflow-hidden` 自管理。页面内不要再套 `overflow-y-auto`/`p-6`，避免双层滚动。
-- 命令式反馈：`toast`（替代 ElMessage）、`confirm`/`alertBox`（替代 ElMessageBox，`Promise<boolean>` 风格），均从 `components/ui` 出口引入。单例 `AppToaster`/`AppConfirm` 挂在 `App.vue`（同时提供 Radix `TooltipProvider`）。
-- 设计令牌单一来源在 `styles/global.css` 的 `@theme` + `:root`/`.dark` CSS 变量。品牌色用 `primary`/`primary-hover`/`primary-fg`，中性面板色用 `canvas`/`surface`/`line`/`ink`/`ink-muted`。优先用 `bg-primary`、`bg-surface`、`border-line`、`text-ink` 等 token 工具类。
-- 其余基调：`rounded-xl/2xl`、动效 `transition-all duration-200 ease-out`。
-- 移动端（<md）：侧栏 `Sidebar` 为抽屉，由 `Header` 汉堡按钮经 `layout` 的 `mobileNavOpen` 控制，路由切换自动收起。新增固定定位浮层注意 z 轴层级（遮罩 `z-[6999]`、抽屉 `z-[7000]`）。
-- 文件上传统一用 `AppUpload`（原生 fetch + FormData，手动注入 Authorization 头）。
+| 路径 | 职责 |
+|---|---|
+| `src/api/` | REST 客户端、请求/响应类型和统一 SSE 工具 |
+| `src/views/` | 按产品域组织的路由页面 |
+| `src/components/ui/` | 通用 UI 原语和统一出口 `index.ts` |
+| `src/components/chat/` | Chat/RAG 消息、引用和记忆展示 |
+| `src/components/workflow/` | Workflow 画布与审批组件 |
+| `src/stores/` | Pinia 会话和全局状态 |
+| `src/composables/` | 可复用交互与流式渲染逻辑 |
+| `src/layout/navigation.ts` | 产品域导航的唯一配置入口 |
+| `src/router/` | 路由和权限守卫 |
+| `src/utils/markdown*` | Markdown/Mermaid/高亮与 Worker 解析 |
+| `src/types/` | 全局类型和自动生成声明 |
 
-## 目录结构（`src/`）
+## 页面与组件约定
 
-- `api/` —— 各功能的 Axios HTTP 客户端模块；`sse.ts` 为共用 SSE 工具，`request.ts` 为 Axios 实例（拦截器注入 token、统一错误处理）。资源管理模块需覆盖后端已有的 list/get/add/update/delete 能力，尤其是 Agent/Agent Team/Workflow/Prompt/Tool/MCP/Memory 的 `GET /:id` 详情接口，避免未来列表页裁剪字段后缺少详情查询入口。
-- `views/` —— 页面组件（chat / knowledge[base/document/rag] / memory / file / agent / workflow / mcp / prompt / tool / dashboard / monitor / observability / system[user/job/model] / login）
-- `components/ui/` —— 统一组件库；`components/chat/` —— 复用的对话组件（ChatMessageList/RagSources/PromptPicker/Thinking/Artifact 等）；Chat 与 RAG 两页共用 `Conversation*` 布局骨架
-- `components/workflow/WorkflowCanvas.vue` —— Vue Flow 工作流画布
-- `composables/` —— 可复用组合式函数（流式 markdown、滚动、动效、artifact 面板等）
-- `stores/` —— Pinia（auth / chat / rag / theme）
-- `router/` —— 路由配置（守卫加载用户信息，非管理员隐藏系统菜单）
-- `layout/` —— 外壳/布局；侧边栏菜单的单一数据源是 `layout/navigation.ts`
-- `utils/` —— markdown 渲染（含 worker）、highlight、artifacts、promptVars
-- `types/` —— TS 类型定义
+- 普通页面使用 `PageShell`、`PageHeader`、`PageToolbar` 组织结构。
+- 优先复用 `src/components/ui/` 并从 `index.ts` 导出；不要在业务页复制按钮、弹窗、表格、分页和反馈样式。
+- 跨模块展示优先复用：
+  - `RunTimeline`：Agent Team / Workflow 步骤
+  - `CitationPanel`：RAG 精确引用
+  - `MemoryReferencePanel`：记忆召回
+  - `ApprovalCard`：工作流审批
+  - `JsonViewer`：结构化输出
+  - `CostBadge`：成本与 token
+  - `TraceLink`：request/trace 标识
+  - `EvalMetricCard`：评测指标
+- 图标使用 `lucide-vue-next`，不要引入另一套图标库。
+- 新增全局组件后同步 `components/ui/index.ts`；仅在自动组件机制需要时更新 `src/types/components.d.ts`。
+- 导航按 Chat、Knowledge、Memory、Agent、Workflow、Evaluation、Plugin、Observability、System 产品域维护；管理员项同时受导航可见性与路由守卫保护。
 
-## SSE 流式（核心约定）
+## API 规则
 
-Chat / RAG 流式用原生 `fetch()`（Axios 不支持 SSE）。所有 SSE 消费方共用 `api/sse.ts:streamSSE`，它统一处理鉴权头、UTF-8 增量解码、`\n` 行缓冲、`data: <json>` 解析、`data: [DONE]` 哨兵、`AbortSignal` 取消。调用方只提供 URL/body、`extract` 映射器与 `onChunk/onDone/onError`。
+- Axios 实例处理普通 JSON 请求；Chat、RAG、Agent 流式响应使用原生 `fetch`。
+- 所有流式请求复用 `src/api/sse.ts` 的 `streamSSE`，不要在页面中重复实现 reader/decoder/parser。
+- Go 返回 `code/message/data` 包装；API 模块负责声明可验证的请求和响应类型，避免业务页散落 `any`。
+- API 路径或字段变化必须同步 Go router/handler、前端 API 类型与测试、OpenAPI 契约。
+- 保持 JWT、强制改密、401 处理和现有 request interceptor 行为。
 
-- `api/chat.ts:sendMessageStream` 是其薄封装。
-- 新流式端点（如 RAG `api/kb.ts:ragChatStream`）**必须复用 `streamSSE`** 并自定义 `extract`，不要重写读取循环。
-- RAG 问答页（`views/knowledge/rag`，状态在 `stores/rag.ts`）复用 chat 组件，`onMeta` 旁路分拣 `{type:'sources'|'usage'|'title'|'status'|'memory'}` 帧。Sprint 14 后 `RagSources.vue` 会展示 sources 中的 `page_no`、`sheet_name`、offset、quote、`source_kind=table/ocr/graph` 与实体标签，类型定义见 `types/index.ts:RagSource`。知识库文档上传页支持 pdf/doc/docx/txt/md/xls/xlsx 与 OCR 图片格式 png/jpg/jpeg/bmp/tif/tiff/webp。
-- Memory Center 页面位于 `views/memory/index.vue`，API 封装在 `api/memory.ts`。Chat/RAG 的 `ConversationComposer` 提供 `v-model:use-memory` 开关；Agent/Workflow 运行弹窗也可传 `useMemory`。Agent 页内包含 Sprint 12 Marketplace 与 Agent Teams，API 封装在 `api/agent.ts`，Team Run 返回 `runId/output/steps` 并展示执行轨迹。Workflow 页和 `api/workflow.ts` 已包含 Sprint 13 Run/Step/Approval：运行记录、步骤查看、取消/重试、审批通过/拒绝；`WorkflowCanvas.vue` 可创建 condition/switch/loop/parallel/join/retry/wait/approval/webhook/memory/rag/agent/transform/code 节点，高级节点配置用 JSON 编辑。
-- Observability 页面位于 `views/observability/index.vue`，API 封装在 `api/observability.ts`，导航入口为“治理 / 调用观测”。展示当前用户 LLM 调用次数、token、延迟、错误率、模型排名、成本估算、模型价格维护、调用日志与审计日志表格。
-- Evaluation Center 页面位于 `views/evaluation/*`，API 封装在 `api/eval.ts`，导航入口为“评测”。包含评测数据集创建、用例管理、实验启动、实验列表、报告详情与实验对比（LLM-as-a-judge、精确匹配和目标指标详情展示）。
-- Plugin 页面位于 `views/plugin/index.vue`，API 封装在 `api/plugin.ts`。Sprint 16A 支持导入 Plugin Manifest，后端会生成 Tool Center HTTP 工具；页面只负责 manifest JSON 导入、插件列表和删除。
-- Webhook 页面位于 `views/webhook/index.vue`，API 封装在 `api/webhook.ts`。Sprint 16B 支持创建 Workflow 触发端点、查看事件记录，外部系统用 `POST /api/webhook/trigger/:path` + HMAC 签名触发。
-- Sprint 18A 新增 `pnpm run openapi:check`，用于校验根目录 `openapi/ai-workspace.v1.yaml` 与 SDK 生成脚本覆盖 Plugin/Webhook 外部契约；CI 会在类型检查和 vitest 前运行。
+## SSE 与 RAG
 
-## 打包
+- token 交给内容回调；`sources`、`usage`、`title`、`status`、`memory` 等旁路帧交给 metadata 回调。
+- RAG source 可能包含 `page_no`、`sheet_name`、offset、quote、`source_kind`、OCR、entities 和 relations；展示层不得静默丢字段。
+- `RagSources.vue` 是兼容入口，实际引用展示由 `CitationPanel` 负责。
+- RAG 页面使用 `MemoryReferencePanel` 展示本轮召回记忆。
+- 流结束、用户取消和网络断开必须正确收敛 loading/streaming 状态，保留已接收内容。
 
-`build.rollupOptions.output.manualChunks` 仅强制拆分框架核心（`vue-vendor`）与较重的 markdown 栈（`markdown`，随 chat/RAG 懒加载）。
+## 状态与性能
 
-容器镜像使用 nginx 托管 `dist`，`Dockerfile` 健康检查访问 `http://127.0.0.1/`，避免容器内 `localhost` 解析差异导致误报。
+- Chat 和 RAG 会话状态分别由 `stores/chat.ts` 与 `stores/rag.ts` 管理；页面不另建重复事实源。
+- Markdown 渲染继续使用异步/Worker 管道与 DOMPurify，不在模板中直接注入未经清理的 HTML。
+- 高频 token 更新避免重建整棵消息树；沿用 composable 中的滚动、流式 Markdown 和动画策略。
+- 列表页分页、筛选和 loading/error/empty 状态保持统一。
 
-## 测试
+## 上传契约
 
-vitest（happy-dom/jsdom）。现有测试集中在 `utils/__tests__`、`api/__tests__`、`composables/__tests__`。改动公共工具（sse/markdown/promptVars/artifact panel）或前后端接口封装后请跑对应 spec；新增/调整 API 路径时优先补 `api/__tests__` 中的路径契约测试，例如 `api/__tests__/memory.spec.ts`、`api/__tests__/agent-team.spec.ts`、`api/__tests__/observability.spec.ts`。外部 OpenAPI / SDK 契约变更同时运行 `pnpm run openapi:check`。
+知识库上传类型必须与 Go `upload.doc_exts` 和 FastAPI loader 一致，当前包括：
+
+`pdf`、`txt`、`md`、`doc`、`docx`、`xls`、`xlsx`、`png`、`jpg`、`jpeg`、`bmp`、`tif`、`tiff`、`webp`。
+
+修改上传类型时必须同步 input `accept`、展示提示、Go 配置/校验和 FastAPI 解析/OCR 测试。
+
+## 测试规则
+
+- API 变化：更新 `src/api/__tests__/` 和 OpenAPI contract 检查。
+- 导航/权限变化：更新 `src/layout/__tests__/navigation.spec.ts` 和相关 router 测试。
+- UI 原语变化：更新 `src/components/ui/__tests__/`。
+- composable/Markdown 变化：更新对应 `__tests__`。
+- 页面行为优先测试可抽取的 store、API 或纯函数，不用脆弱的 DOM 细节代替契约测试。
+
+## 禁止事项
+
+- 不使用 Axios 消费 SSE。
+- 不绕过通用 UI 组件复制一套业务页控件。
+- 不在页面组件里硬编码 `/api` 完整地址、权限角色或后端响应包装。
+- 不把真实 API key、token 或用户数据写入前端环境与仓库。
+- 不仅隐藏管理员菜单而省略路由守卫；服务端 RBAC 始终是最终边界。
+
+## 完成前检查
+
+1. `pnpm run openapi:check`
+2. `pnpm exec vue-tsc --noEmit`
+3. `pnpm test`
+4. `pnpm build`
+5. 检查导航、暗色主题、loading/error/empty 和流式取消状态
+6. 检查 API/SSE 变更的 Go 与 FastAPI 消费者
