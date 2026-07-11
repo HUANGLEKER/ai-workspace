@@ -17,6 +17,7 @@ import {
   listRagSessions,
   createRagSession as apiCreateSession,
   renameRagSession as apiRenameSession,
+  updateRagSessionPreferences as apiUpdateSessionPreferences,
   deleteRagSession as apiDeleteSession,
   listRagMessages
 } from '@/api/kb'
@@ -123,6 +124,12 @@ export const useRagStore = defineStore('rag', () => {
     }
   }
 
+  async function setSessionPreferences(session: RagSession, preferences: { pinned: boolean; favorite: boolean }) {
+    const previous = { pinned: session.pinned, favorite: session.favorite }
+    Object.assign(session, preferences)
+    try { await apiUpdateSessionPreferences(session.id, preferences) } catch (error) { Object.assign(session, previous); throw error }
+  }
+
   /** 同步更新列表项与当前会话的标题（重命名/后端自动起名共用） */
   function setSessionTitle(id: number, title: string) {
     const s = sessions.value.find((x) => x.id === id)
@@ -153,6 +160,7 @@ export const useRagStore = defineStore('rag', () => {
     selectSession,
     createSession,
     renameSessionTitle,
+    setSessionPreferences,
     removeSession,
     setSessionTitle,
     clearMessages

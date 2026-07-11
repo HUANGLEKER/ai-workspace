@@ -17,6 +17,7 @@ import {
   listSessions,
   createSession as apiCreateSession,
   renameSession as apiRenameSession,
+  updateSessionPreferences as apiUpdateSessionPreferences,
   deleteSession as apiDeleteSession,
   listMessages
 } from '@/api/chat'
@@ -93,6 +94,12 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function setSessionPreferences(session: ChatSession, preferences: { pinned: boolean; favorite: boolean }) {
+    const previous = { pinned: session.pinned, favorite: session.favorite }
+    Object.assign(session, preferences)
+    try { await apiUpdateSessionPreferences(session.id, preferences) } catch (error) { Object.assign(session, previous); throw error }
+  }
+
   /** 同步更新列表项与当前会话的标题（重命名/后端自动起名共用） */
   function setSessionTitle(id: number, title: string) {
     const s = sessions.value.find((x) => x.id === id)
@@ -121,6 +128,7 @@ export const useChatStore = defineStore('chat', () => {
     selectSession,
     createSession,
     renameSessionTitle,
+    setSessionPreferences,
     removeSession,
     setSessionTitle,
     pushMessage,

@@ -12,6 +12,7 @@ type RagRepository interface {
 	FindSessionOwned(id, userID int64) (*model.RagSession, error)
 	UpdateSessionTitle(id int64, title string) error
 	UpdateSessionPrompt(id int64, prompt string) error
+	UpdateSessionPreferences(id int64, pinned, favorite bool) error
 	DeleteSessionWithMessages(id int64) error
 	ClearMessages(id int64) error
 	ListMessages(sessionID int64) ([]model.RagMessage, error)
@@ -51,6 +52,10 @@ func (r *gormRagRepo) UpdateSessionTitle(id int64, title string) error {
 
 func (r *gormRagRepo) UpdateSessionPrompt(id int64, prompt string) error {
 	return r.db.Model(&model.RagSession{}).Where("id = ?", id).Update("system_prompt", prompt).Error
+}
+
+func (r *gormRagRepo) UpdateSessionPreferences(id int64, pinned, favorite bool) error {
+	return r.db.Model(&model.RagSession{}).Where("id = ?", id).Updates(map[string]any{"pinned": pinned, "favorite": favorite}).Error
 }
 
 func (r *gormRagRepo) DeleteSessionWithMessages(id int64) error {

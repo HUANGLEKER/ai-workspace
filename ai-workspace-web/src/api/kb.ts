@@ -45,6 +45,9 @@ export const renameRagSession = (id: number, title: string) =>
 export const updateRagSessionPrompt = (id: number, systemPrompt: string) =>
   request.put<unknown, void>(`/rag/session/${id}/prompt`, { systemPrompt })
 
+export const updateRagSessionPreferences = (id: number, preferences: { pinned: boolean; favorite: boolean }) =>
+  request.put<unknown, void>(`/rag/session/${id}/preferences`, preferences)
+
 export const deleteRagSession = (id: number) =>
   request.delete<unknown, void>(`/rag/session/${id}`)
 

@@ -15,6 +15,8 @@ type ChatSession struct {
 	Summary string `gorm:"column:summary;type:text" json:"summary"`
 	// 摘要已覆盖到的最大消息 ID；上下文只取 id > 此值的「最近未摘要」消息
 	SummaryUptoID int64 `gorm:"column:summary_upto_id;default:0" json:"summaryUptoId"`
+	Pinned        bool  `gorm:"column:pinned;default:false" json:"pinned"`
+	Favorite      bool  `gorm:"column:favorite;default:false" json:"favorite"`
 }
 
 func (ChatSession) TableName() string { return "chat_session" }

@@ -67,6 +67,8 @@ export interface ChatSession {
   systemPrompt?: string
   createTime: string
   updateTime: string
+  pinned: boolean
+  favorite: boolean
 }
 
 /**
@@ -112,6 +114,8 @@ export interface RagSession {
   systemPrompt?: string
   createTime: string
   updateTime: string
+  pinned: boolean
+  favorite: boolean
 }
 
 /** Token 用量统计（由 chat SSE 的 {"type":"usage"} 帧携带，通常在流尾到达） */

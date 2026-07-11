@@ -43,6 +43,9 @@ export const renameSession = (id: number, title: string) =>
 export const updateSessionPrompt = (id: number, systemPrompt: string) =>
   request.put<unknown, void>(`/chat/session/${id}/prompt`, { systemPrompt })
 
+export const updateSessionPreferences = (id: number, preferences: { pinned: boolean; favorite: boolean }) =>
+  request.put<unknown, void>(`/chat/session/${id}/preferences`, preferences)
+
 export const deleteSession = (id: number) =>
   request.delete<unknown, void>(`/chat/session/${id}`)
 

@@ -15,6 +15,8 @@ type RagSession struct {
 	// 会话级系统提示词（来自提示词中心），非空时随 /rag/chat 透传，
 	// 在 FastAPI 侧与 RAG 引用规则一并作为 system 消息注入，约束回答风格/角色
 	SystemPrompt string `gorm:"column:system_prompt;type:text" json:"systemPrompt"`
+	Pinned       bool   `gorm:"column:pinned;default:false" json:"pinned"`
+	Favorite     bool   `gorm:"column:favorite;default:false" json:"favorite"`
 }
 
 func (RagSession) TableName() string { return "rag_session" }

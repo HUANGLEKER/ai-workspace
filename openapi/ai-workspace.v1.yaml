@@ -6,6 +6,34 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/chat/session/{id}/preferences:
+    put:
+      summary: Update Chat session preferences
+      tags: [Chat]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionPreferences'
+      responses:
+        '200': { description: Preferences updated }
+  /api/rag/session/{id}/preferences:
+    put:
+      summary: Update RAG session preferences
+      tags: [RAG]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionPreferences'
+      responses:
+        '200': { description: Preferences updated }
   /api/plugin/list:
     get:
       summary: List plugin manifests
@@ -119,6 +147,12 @@ components:
       required: true
       schema: { type: integer, format: int64 }
   schemas:
+    SessionPreferences:
+      type: object
+      required: [pinned, favorite]
+      properties:
+        pinned: { type: boolean }
+        favorite: { type: boolean }
     PluginManifest:
       type: object
       required: [name, version, tools]

@@ -44,6 +44,7 @@ func registerChatRoutes(rg *gin.RouterGroup) {
 	g.POST("/session/add", handler.AddSession)
 	g.PUT("/session/:id", handler.RenameSession)
 	g.PUT("/session/:id/prompt", handler.UpdateSessionPrompt)
+	g.PUT("/session/:id/preferences", handler.UpdateSessionPreferences)
 	g.DELETE("/session/:id", handler.DeleteSession)
 	g.GET("/session/:id/messages", handler.ListMessages)
 
@@ -77,6 +78,7 @@ func registerKBRoutes(rg *gin.RouterGroup) {
 	rag.POST("/session/add", handler.AddRagSession)
 	rag.PUT("/session/:id", handler.RenameRagSession)
 	rag.PUT("/session/:id/prompt", handler.UpdateRagSessionPrompt)
+	rag.PUT("/session/:id/preferences", handler.UpdateRagSessionPreferences)
 	rag.DELETE("/session/:id", handler.DeleteRagSession)
 	rag.GET("/session/:id/messages", handler.ListRagMessages)
 	rag.DELETE("/session/:id/messages", handler.ClearRagMessages)

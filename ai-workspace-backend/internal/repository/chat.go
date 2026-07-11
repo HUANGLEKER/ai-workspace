@@ -17,6 +17,7 @@ type ChatRepository interface {
 	DeleteSessionWithMessages(id int64) error
 	UpdateSessionTitle(id int64, title string) error
 	UpdateSessionPrompt(id int64, prompt string) error
+	UpdateSessionPreferences(id int64, pinned, favorite bool) error
 	UpdateSessionSummary(id int64, summary string, uptoID int64) error
 	ListMessages(sessionID int64) ([]model.ChatMessage, error)
 	RecentMessages(sessionID, uptoID int64, limit int) ([]model.ChatMessage, error)
@@ -75,6 +76,10 @@ func (r *gormChatRepo) UpdateSessionTitle(id int64, title string) error {
 
 func (r *gormChatRepo) UpdateSessionPrompt(id int64, prompt string) error {
 	return r.db.Model(&model.ChatSession{}).Where("id = ?", id).Update("system_prompt", prompt).Error
+}
+
+func (r *gormChatRepo) UpdateSessionPreferences(id int64, pinned, favorite bool) error {
+	return r.db.Model(&model.ChatSession{}).Where("id = ?", id).Updates(map[string]any{"pinned": pinned, "favorite": favorite}).Error
 }
 
 func (r *gormChatRepo) UpdateSessionSummary(id int64, summary string, uptoID int64) error {

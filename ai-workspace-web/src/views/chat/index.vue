@@ -5,11 +5,14 @@
         :sessions="sessions"
         :current-id="currentSession?.id ?? null"
         @select="selectSession"
+        @rename="onRename"
+        @delete="handleDeleteSession"
+        @preferences="updatePreferences"
       ><template #top><AppButton variant="primary" :icon="Plus" block @click="handleCreateSession">新建对话</AppButton></template></ConversationSidebar>
     </template>
     <template #workspace>
       <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="inputText = $event" />
-      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" />
+      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -153,9 +156,11 @@ const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title
 void sessionsLoading
 void memoryRefsTitle
 
-onMounted(() => {
-  chatStore.loadModels()
-  chatStore.loadSessions()
+onMounted(async () => {
+  await Promise.all([chatStore.loadModels(), chatStore.loadSessions()])
+  const sessionId = Number(new URLSearchParams(window.location.search).get('session'))
+  const sharedSession = sessions.value.find((session) => session.id === sessionId)
+  if (sharedSession) await selectSession(sharedSession)
 })
 
 async function selectSession(session: ChatSession) {
@@ -333,8 +338,13 @@ async function handleExtractMemory() {
     toast.error('生成记忆失败')
   }
 }
-void onRename
-void handleDeleteSession
+
+async function updatePreferences(session: ChatSession, preferences: { pinned: boolean; favorite: boolean }) {
+  try { await chatStore.setSessionPreferences(session, preferences) } catch { toast.error('更新会话偏好失败') }
+}
+
+async function shareConversation() { if (!currentSession.value) return; try { const url = new URL(window.location.href); url.searchParams.set('session', String(currentSession.value.id)); await navigator.clipboard.writeText(url.toString()); toast.success('会话链接已复制') } catch { toast.error('复制失败') } }
+function exportConversation() { if (!currentSession.value) return; const body = messages.value.map((m) => `## ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n'); const url = URL.createObjectURL(new Blob([`# ${currentSession.value.title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${currentSession.value.title}.md`; a.click(); URL.revokeObjectURL(url) }
 void clearMessages
 void clearSystemPrompt
 void handleExtractMemory

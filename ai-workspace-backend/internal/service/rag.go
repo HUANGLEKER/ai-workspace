@@ -60,6 +60,13 @@ func (s *RagService) RenameSession(id, userID int64, title string) error {
 	return s.repo.UpdateSessionTitle(id, title)
 }
 
+func (s *RagService) SetSessionPreferences(id, userID int64, pinned, favorite bool) error {
+	if err := s.getOwned(id, userID); err != nil {
+		return err
+	}
+	return s.repo.UpdateSessionPreferences(id, pinned, favorite)
+}
+
 // SetSystemPrompt 设置/清除会话级系统提示词（空串=清除），先校验归属（防 IDOR）
 func (s *RagService) SetSystemPrompt(id, userID int64, prompt string) error {
 	if err := s.getOwned(id, userID); err != nil {

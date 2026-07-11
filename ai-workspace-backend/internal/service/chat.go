@@ -119,6 +119,13 @@ func (s *ChatService) RenameSession(id, userID int64, title string) error {
 	return s.repo.UpdateSessionTitle(id, title)
 }
 
+func (s *ChatService) SetSessionPreferences(id, userID int64, pinned, favorite bool) error {
+	if err := s.getOwned(id, userID); err != nil {
+		return err
+	}
+	return s.repo.UpdateSessionPreferences(id, pinned, favorite)
+}
+
 // GetOwnedSession 校验会话归属，用于消息读写前的权限检查（防 IDOR）
 func (s *ChatService) GetOwnedSession(id, userID int64) (*model.ChatSession, error) {
 	return s.repo.FindSessionOwned(id, userID)

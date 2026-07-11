@@ -78,6 +78,26 @@ func RenameRagSession(c *gin.Context) {
 	common.OKMsg(c, "重命名成功")
 }
 
+func UpdateRagSessionPreferences(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	var req struct {
+		Pinned   bool `json:"pinned"`
+		Favorite bool `json:"favorite"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.BadRequest(c, err.Error())
+		return
+	}
+	if err := service.RagSvc.SetSessionPreferences(id, middleware.CurrentUserID(c), req.Pinned, req.Favorite); err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OKMsg(c, "会话偏好已更新")
+}
+
 // UpdateRagSessionPrompt PUT /api/rag/session/:id/prompt — 设置/清除会话级系统提示词
 // 来自提示词中心的「设为系统提示词」动作；空 systemPrompt 表示清除
 func UpdateRagSessionPrompt(c *gin.Context) {

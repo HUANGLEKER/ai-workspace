@@ -1,7 +1,7 @@
 <template>
   <AIWorkspaceLayout>
     <template #sidebar>
-      <ConversationSidebar :sessions="sessions" :current-id="currentSession?.id ?? null" @select="selectSession">
+      <ConversationSidebar :sessions="sessions" :current-id="currentSession?.id ?? null" @select="selectSession" @rename="onRename" @delete="handleDeleteSession" @preferences="updatePreferences">
         <template #top><AppSelect
         :model-value="selectedKbId"
         :options="kbOptions"
@@ -13,7 +13,7 @@
       </ConversationSidebar>
     </template>
     <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="inputText = $event" />
-    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" />
+    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" @share="shareConversation" @export="exportConversation" />
       <MemoryReferencePanel :memories="memoryRefs" class="mx-5 mt-3" />
       <ConversationMessages
         ref="messagesRef"
@@ -161,9 +161,16 @@ const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title
 void sessionsLoading
 void memoryRefsTitle
 
-onMounted(() => {
-  ragStore.loadModels()
-  ragStore.loadKbs()
+onMounted(async () => {
+  await Promise.all([ragStore.loadModels(), ragStore.loadKbs()])
+  const params = new URLSearchParams(window.location.search)
+  const kbId = Number(params.get('kb'))
+  const sessionId = Number(params.get('session'))
+  if (kbId) {
+    await ragStore.selectKb(kbId)
+    const sharedSession = sessions.value.find((session) => session.id === sessionId)
+    if (sharedSession) await selectSession(sharedSession)
+  }
 })
 
 function onKbChange(id: unknown) {
@@ -352,8 +359,13 @@ async function handleExtractMemory() {
     toast.error('生成记忆失败')
   }
 }
-void onRename
-void handleDeleteSession
+
+async function updatePreferences(session: RagSession, preferences: { pinned: boolean; favorite: boolean }) {
+  try { await ragStore.setSessionPreferences(session, preferences) } catch { toast.error('更新会话偏好失败') }
+}
+
+async function shareConversation() { if (!currentSession.value) return; try { const url = new URL(window.location.href); url.searchParams.set('kb', String(currentSession.value.kbId)); url.searchParams.set('session', String(currentSession.value.id)); await navigator.clipboard.writeText(url.toString()); toast.success('会话链接已复制') } catch { toast.error('复制失败') } }
+function exportConversation() { if (!currentSession.value) return; const body = messages.value.map((m) => `## ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n'); const url = URL.createObjectURL(new Blob([`# ${currentSession.value.title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${currentSession.value.title}.md`; a.click(); URL.revokeObjectURL(url) }
 void clearMessages
 void clearSystemPrompt
 void handleExtractMemory
