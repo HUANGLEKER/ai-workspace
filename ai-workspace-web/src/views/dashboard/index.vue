@@ -99,7 +99,7 @@ import {
   Workflow,
   Zap
 } from 'lucide-vue-next'
-import { getDashboardStats } from '@/api/dashboard'
+import { getDashboardStats, getDashboardWorkspace } from '@/api/dashboard'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { AppButton, AppCard, MetricCard, PageHeader, PageShell, ResourceCard } from '@/components/ui'
@@ -122,10 +122,8 @@ const themeLabel = computed(() =>
 const stats = ref<{ label: string; value: number | string; hint: string; icon: Component }[]>([
   { label: '今日对话', value: 0, hint: '当天创建的会话', icon: MessageSquare },
   { label: '知识库', value: 0, hint: '个人可用知识库', icon: BookOpen },
-  { label: '文档', value: 0, hint: '知识库文档总数', icon: FileText },
-  { label: '文件', value: 0, hint: '文件中心资源', icon: Folder },
   { label: '今日 Token', value: 0, hint: '当天消耗估算', icon: Zap },
-  { label: '累计 Token', value: 0, hint: '历史消耗统计', icon: Zap }
+  { label: 'Agent', value: 0, hint: '可运行的智能体', icon: Cpu }
 ])
 
 function fmtTokens(n: number): string {
@@ -139,10 +137,9 @@ onMounted(async () => {
     const data = await getDashboardStats()
     stats.value[0].value = data.todaySessions
     stats.value[1].value = data.kbCount
-    stats.value[2].value = data.docCount
-    stats.value[3].value = data.fileCount
-    stats.value[4].value = fmtTokens(data.todayTokens ?? 0)
-    stats.value[5].value = fmtTokens(data.tokenTotal ?? 0)
+    stats.value[2].value = fmtTokens(data.todayTokens ?? 0)
+    const workspace = await getDashboardWorkspace()
+    stats.value[3].value = workspace.kpis.find((item) => item.key === 'agents')?.value ?? 0
   } catch (err) {
     console.error('[dashboard] failed to load stats', err)
   }

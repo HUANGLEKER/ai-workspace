@@ -30,6 +30,34 @@ type DashboardStats struct {
 	TodayTokens   int64 `json:"todayTokens"`   // 今日 token 消耗（实时）
 }
 
+// DashboardKPI 是工作台首屏唯一保留的四项关注指标。
+type DashboardKPI struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value int64  `json:"value"`
+}
+
+// DashboardWorkspace 是面向“继续工作”的聚合响应；最近工作和状态由后续查询填充。
+type DashboardWorkspace struct {
+	KPIs   []DashboardKPI                   `json:"kpis"`
+	Recent map[string][]DashboardRecentItem `json:"recent"`
+}
+type DashboardRecentItem struct {
+	ID        int64     `json:"id"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Path      string    `json:"path"`
+}
+
+func newDashboardWorkspace(stats DashboardStats, agentCount int64) DashboardWorkspace {
+	return DashboardWorkspace{KPIs: []DashboardKPI{
+		{Key: "sessions", Label: "今日会话", Value: stats.TodaySessions},
+		{Key: "knowledgeBases", Label: "知识库", Value: stats.KbCount},
+		{Key: "tokens", Label: "Token 使用", Value: stats.TodayTokens},
+		{Key: "agents", Label: "Agent", Value: agentCount},
+	}, Recent: map[string][]DashboardRecentItem{}}
+}
+
 // GetStats 聚合当前用户的仪表盘统计数据；归属过滤统一走 ownedScope（列名由模型声明）
 func (s *DashboardService) GetStats(userID int64) (DashboardStats, error) {
 	// Truncate(24h) 按 UTC 取整，UTC+8 时区会偏 8 小时；改用本地零点
@@ -75,4 +103,45 @@ func (s *DashboardService) GetStats(userID int64) (DashboardStats, error) {
 		TokenTotal:    tokenTotal,
 		TodayTokens:   todayTokens,
 	}, nil
+}
+
+func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error) {
+	stats, err := s.GetStats(userID)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	agents, err := s.repo.CountAgents(userID)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	workspace := newDashboardWorkspace(stats, agents)
+	chats, err := s.repo.RecentChats(userID, 4)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	kbs, err := s.repo.RecentKnowledgeBases(userID, 4)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	workflows, err := s.repo.RecentWorkflows(userID, 4)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	agentItems, err := s.repo.RecentAgents(userID, 4)
+	if err != nil {
+		return DashboardWorkspace{}, err
+	}
+	for _, item := range chats {
+		workspace.Recent["chats"] = append(workspace.Recent["chats"], DashboardRecentItem{ID: item.ID, Title: item.Title, UpdatedAt: item.UpdatedAt, Path: "/chat"})
+	}
+	for _, item := range kbs {
+		workspace.Recent["knowledgeBases"] = append(workspace.Recent["knowledgeBases"], DashboardRecentItem{ID: item.ID, Title: item.KbName, UpdatedAt: item.UpdatedAt, Path: "/knowledge/document?kbId="})
+	}
+	for _, item := range workflows {
+		workspace.Recent["workflows"] = append(workspace.Recent["workflows"], DashboardRecentItem{ID: item.ID, Title: item.Name, UpdatedAt: item.UpdatedAt, Path: "/workflow"})
+	}
+	for _, item := range agentItems {
+		workspace.Recent["agents"] = append(workspace.Recent["agents"], DashboardRecentItem{ID: item.ID, Title: item.Name, UpdatedAt: item.UpdatedAt, Path: "/agent"})
+	}
+	return workspace, nil
 }

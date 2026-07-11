@@ -186,6 +186,7 @@ func registerMCPRoutes(rg *gin.RouterGroup) {
 
 func registerDashboardRoutes(rg *gin.RouterGroup) {
 	rg.GET("/dashboard/stats", handler.DashboardStats)
+	rg.GET("/dashboard/workspace", handler.DashboardWorkspace)
 }
 
 func registerMonitorRoutes(rg *gin.RouterGroup) {

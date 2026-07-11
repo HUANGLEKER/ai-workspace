@@ -14,6 +14,34 @@ type DashboardRepository interface {
 	KnowledgeBaseIDs(userID int64) ([]int64, error)
 	CountDocumentsByKBIDs(kbIDs []int64) (int64, error)
 	CountFiles(userID int64) (int64, error)
+	CountAgents(userID int64) (int64, error)
+	RecentChats(userID int64, limit int) ([]model.ChatSession, error)
+	RecentKnowledgeBases(userID int64, limit int) ([]model.KbKnowledgeBase, error)
+	RecentWorkflows(userID int64, limit int) ([]model.Workflow, error)
+	RecentAgents(userID int64, limit int) ([]model.Agent, error)
+}
+
+func (r *gormDashboardRepo) CountAgents(userID int64) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.Agent{}).Scopes(OwnedScope[model.Agent](userID)).Count(&count).Error
+	return count, err
+}
+
+func (r *gormDashboardRepo) RecentChats(userID int64, limit int) (items []model.ChatSession, err error) {
+	err = r.db.Scopes(OwnedScope[model.ChatSession](userID)).Order("update_time DESC").Limit(limit).Find(&items).Error
+	return
+}
+func (r *gormDashboardRepo) RecentKnowledgeBases(userID int64, limit int) (items []model.KbKnowledgeBase, err error) {
+	err = r.db.Scopes(OwnedScope[model.KbKnowledgeBase](userID)).Order("update_time DESC").Limit(limit).Find(&items).Error
+	return
+}
+func (r *gormDashboardRepo) RecentWorkflows(userID int64, limit int) (items []model.Workflow, err error) {
+	err = r.db.Scopes(OwnedScope[model.Workflow](userID)).Order("update_time DESC").Limit(limit).Find(&items).Error
+	return
+}
+func (r *gormDashboardRepo) RecentAgents(userID int64, limit int) (items []model.Agent, err error) {
+	err = r.db.Scopes(OwnedScope[model.Agent](userID)).Order("update_time DESC").Limit(limit).Find(&items).Error
+	return
 }
 
 type gormDashboardRepo struct {

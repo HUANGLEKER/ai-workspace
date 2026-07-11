@@ -22,3 +22,12 @@ func DashboardStats(c *gin.Context) {
 	}
 	common.OK(c, stats)
 }
+
+func DashboardWorkspace(c *gin.Context) {
+	workspace, err := service.DashboardSvc.GetWorkspace(middleware.CurrentUserID(c))
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, workspace)
+}

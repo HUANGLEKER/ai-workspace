@@ -23,3 +23,9 @@ export interface DashboardStats {
 
 export const getDashboardStats = () =>
   request.get<unknown, DashboardStats>('/dashboard/stats')
+
+export interface DashboardKPI { key: string; label: string; value: number }
+export interface DashboardWorkspace { kpis: DashboardKPI[] }
+
+export const getDashboardWorkspace = () =>
+  request.get<unknown, DashboardWorkspace>('/dashboard/workspace')
