@@ -25,7 +25,10 @@ export const getDashboardStats = () =>
   request.get<unknown, DashboardStats>('/dashboard/stats')
 
 export interface DashboardKPI { key: string; label: string; value: number }
-export interface DashboardWorkspace { kpis: DashboardKPI[] }
+export interface DashboardRecentItem { id: number; title: string; updatedAt: string; path: string }
+export interface DashboardActivity { type: string; title: string; occurredAt: string; path: string }
+export interface DashboardSystemStatus { key: string; label: string; status: 'UP' | 'DOWN' | 'UNKNOWN' }
+export interface DashboardWorkspace { kpis: DashboardKPI[]; recent: Record<string, DashboardRecentItem[]>; activities: DashboardActivity[]; systemStatus: DashboardSystemStatus[] }
 
 export const getDashboardWorkspace = () =>
   request.get<unknown, DashboardWorkspace>('/dashboard/workspace')

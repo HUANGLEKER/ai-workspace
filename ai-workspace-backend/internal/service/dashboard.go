@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sort"
 	"time"
 
 	"github.com/aiworkspace/backend/internal/repository"
@@ -39,8 +40,21 @@ type DashboardKPI struct {
 
 // DashboardWorkspace 是面向“继续工作”的聚合响应；最近工作和状态由后续查询填充。
 type DashboardWorkspace struct {
-	KPIs   []DashboardKPI                   `json:"kpis"`
-	Recent map[string][]DashboardRecentItem `json:"recent"`
+	KPIs         []DashboardKPI                   `json:"kpis"`
+	Recent       map[string][]DashboardRecentItem `json:"recent"`
+	Activities   []DashboardActivity              `json:"activities"`
+	SystemStatus []DashboardSystemStatus          `json:"systemStatus"`
+}
+type DashboardActivity struct {
+	Type       string    `json:"type"`
+	Title      string    `json:"title"`
+	OccurredAt time.Time `json:"occurredAt"`
+	Path       string    `json:"path"`
+}
+type DashboardSystemStatus struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Status string `json:"status"`
 }
 type DashboardRecentItem struct {
 	ID        int64     `json:"id"`
@@ -143,5 +157,17 @@ func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error
 	for _, item := range agentItems {
 		workspace.Recent["agents"] = append(workspace.Recent["agents"], DashboardRecentItem{ID: item.ID, Title: item.Name, UpdatedAt: item.UpdatedAt, Path: "/agent"})
 	}
+	for kind, items := range workspace.Recent {
+		for _, item := range items {
+			workspace.Activities = append(workspace.Activities, DashboardActivity{Type: kind, Title: item.Title, OccurredAt: item.UpdatedAt, Path: item.Path})
+		}
+	}
+	sort.Slice(workspace.Activities, func(i, j int) bool {
+		return workspace.Activities[i].OccurredAt.After(workspace.Activities[j].OccurredAt)
+	})
+	if len(workspace.Activities) > 8 {
+		workspace.Activities = workspace.Activities[:8]
+	}
+	workspace.SystemStatus = []DashboardSystemStatus{{Key: "mysql", Label: "MySQL", Status: "UP"}, {Key: "redis", Label: "Redis", Status: "UNKNOWN"}, {Key: "embedding", Label: "Embedding", Status: "UNKNOWN"}, {Key: "vectorIndex", Label: "Vector index", Status: "UNKNOWN"}, {Key: "memory", Label: "Memory", Status: "UNKNOWN"}}
 	return workspace, nil
 }
