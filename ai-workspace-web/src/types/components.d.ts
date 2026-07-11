@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AIWorkspaceLayout: typeof import('./../components/chat/AIWorkspaceLayout.vue')['default']
     AppAvatar: typeof import('./../components/ui/AppAvatar.vue')['default']
     AppButton: typeof import('./../components/ui/AppButton.vue')['default']
     AppCard: typeof import('./../components/ui/AppCard.vue')['default']
@@ -41,9 +42,11 @@ declare module 'vue' {
     ChatMessageList: typeof import('./../components/chat/ChatMessageList.vue')['default']
     CitationPanel: typeof import('./../components/chat/CitationPanel.vue')['default']
     ConversationComposer: typeof import('./../components/chat/ConversationComposer.vue')['default']
+    ConversationHeader: typeof import('./../components/chat/ConversationHeader.vue')['default']
     ConversationList: typeof import('./../components/chat/ConversationList.vue')['default']
     ConversationMessages: typeof import('./../components/chat/ConversationMessages.vue')['default']
     ConversationShell: typeof import('./../components/chat/ConversationShell.vue')['default']
+    ConversationSidebar: typeof import('./../components/chat/ConversationSidebar.vue')['default']
     CostBadge: typeof import('./../components/ui/CostBadge.vue')['default']
     EvalMetricCard: typeof import('./../components/ui/EvalMetricCard.vue')['default']
     JsonViewer: typeof import('./../components/ui/JsonViewer.vue')['default']
@@ -62,6 +65,8 @@ declare module 'vue' {
     RunTimeline: typeof import('./../components/RunTimeline.vue')['default']
     ThinkingIndicator: typeof import('./../components/chat/ThinkingIndicator.vue')['default']
     TraceLink: typeof import('./../components/ui/TraceLink.vue')['default']
+    UnifiedComposer: typeof import('./../components/chat/UnifiedComposer.vue')['default']
+    WelcomeWorkspace: typeof import('./../components/chat/WelcomeWorkspace.vue')['default']
     WorkflowCanvas: typeof import('./../components/workflow/WorkflowCanvas.vue')['default']
   }
 }

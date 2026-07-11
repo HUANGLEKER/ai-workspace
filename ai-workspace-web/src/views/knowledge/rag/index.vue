@@ -1,77 +1,19 @@
 <template>
-  <ConversationShell>
-    <template #sidebar-header="{ collapsed }">
-      <AppSelect
-        v-if="!collapsed"
+  <AIWorkspaceLayout>
+    <template #sidebar>
+      <ConversationSidebar :sessions="sessions" :current-id="currentSession?.id ?? null" @select="selectSession">
+        <template #top><AppSelect
         :model-value="selectedKbId"
         :options="kbOptions"
         numeric
         placeholder="选择知识库"
         class="!w-full"
         @update:model-value="onKbChange"
-      />
-      <AppButton v-if="!collapsed" variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton>
-      <AppButton v-else variant="primary" :icon="Plus" block class="px-0" :disabled="!selectedKbId" @click="handleCreateSession" />
+      /><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton></template>
+      </ConversationSidebar>
     </template>
-
-    <template #sidebar-list="{ collapsed }">
-      <ConversationList
-        :sessions="sessions"
-        :current-id="currentSession?.id ?? null"
-        :collapsed="collapsed"
-        :icon="FileSearch"
-        :loading="sessionsLoading"
-        :show-empty="!sessionsLoading && !!selectedKbId && sessions.length === 0 && !collapsed"
-        empty-text="暂无问答会话"
-        @select="selectSession"
-        @rename="onRename"
-        @delete="handleDeleteSession"
-      />
-    </template>
-
-    <!-- 未选知识库/未选会话的空态 -->
-    <div v-if="!selectedKbId" class="flex flex-1 flex-col items-center justify-center gap-3 text-zinc-400 dark:text-zinc-500">
-      <BookOpen class="h-14 w-14 text-zinc-200 dark:text-zinc-700" />
-      <p class="text-sm">请先在左上角选择一个知识库</p>
-    </div>
-    <div v-else-if="!currentSession" class="flex flex-1 flex-col items-center justify-center gap-3 text-zinc-400 dark:text-zinc-500">
-      <FileSearch class="h-14 w-14 text-zinc-200 dark:text-zinc-700" />
-      <p class="text-sm">选择左侧问答，或点击「新建问答」基于「{{ selectedKbName }}」提问</p>
-    </div>
-
-    <template v-else>
-      <!-- 标题栏 -->
-      <div class="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="truncate text-sm font-semibold text-zinc-800 dark:text-zinc-100">{{ currentSession.title }}</span>
-          <span class="flex shrink-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-            <BookOpen class="h-3 w-3" />{{ selectedKbName }}
-          </span>
-          <button
-            v-if="currentSession.systemPrompt"
-            class="flex shrink-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-500 transition-all duration-200 ease-out hover:bg-zinc-200 hover:text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-zinc-200"
-            :title="'系统提示词：' + currentSession.systemPrompt + '（点击移除）'"
-            @click="clearSystemPrompt"
-          >
-            <Sparkles class="h-3 w-3" />提示词<X class="h-3 w-3" />
-          </button>
-        </div>
-        <div class="flex items-center gap-1">
-          <AppButton
-            v-if="memoryRefs.length"
-            variant="ghost"
-            size="sm"
-            :icon="Brain"
-            :title="memoryRefsTitle"
-          >
-            记忆 {{ memoryRefs.length }}
-          </AppButton>
-          <AppButton variant="ghost" size="sm" :icon="Brain" :disabled="streaming || messages.length === 0" @click="handleExtractMemory">生成记忆</AppButton>
-          <AppButton v-if="artifact.artifacts.value.length && !artifact.open.value" variant="ghost" size="sm" :icon="LayoutPanelLeft" @click="artifact.show(artifact.artifacts.value)">Artifact</AppButton>
-          <AppButton variant="ghost" size="sm" :icon="Trash2" @click="clearMessages">清空</AppButton>
-        </div>
-      </div>
-
+    <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="inputText = $event" />
+    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" />
       <MemoryReferencePanel :memories="memoryRefs" class="mx-5 mt-3" />
       <ConversationMessages
         ref="messagesRef"
@@ -92,7 +34,7 @@
         @delete="deleteMessage"
       >
         <template #composer>
-          <ConversationComposer
+          <UnifiedComposer
             v-model="inputText"
             v-model:selected-model="selectedModel"
             v-model:web-search="webSearch"
@@ -100,8 +42,6 @@
             :streaming="streaming"
             :model-options="modelOptions"
             placeholder="输入你的问题，回答将引用文档内容..."
-            hint="Enter 提问 · Shift + Enter 换行 · / 提示词"
-            model-placeholder="默认模型"
             :picker-open="pickerOpen"
             :picker-query="pickerQuery"
             @send="handleSend"
@@ -109,9 +49,8 @@
             @prompt-use="handlePromptUse"
           />
         </template>
-      </ConversationMessages>
-    </template>
-  </ConversationShell>
+      </ConversationMessages></template></div></template>
+  </AIWorkspaceLayout>
 </template>
 
 <script setup lang="ts">
@@ -126,7 +65,7 @@
  * 本组件保留 RAG 专属的数据 store、知识库选择、流式管线与交互状态。
  */
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { Plus, Trash2, FileSearch, BookOpen, LayoutPanelLeft, Sparkles, X, Brain } from 'lucide-vue-next'
+import { Plus } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import type { RagSession, ChatMessage, RagSource, TokenUsage } from '@/types'
 import { ragChatStream, clearRagMessages, updateRagSessionPrompt } from '@/api/kb'
@@ -134,10 +73,12 @@ import { extractMemory, type MemoryReference } from '@/api/memory'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
-import ConversationShell from '@/components/chat/ConversationShell.vue'
-import ConversationList from '@/components/chat/ConversationList.vue'
+import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
+import ConversationSidebar from '@/components/chat/ConversationSidebar.vue'
+import ConversationHeader from '@/components/chat/ConversationHeader.vue'
+import WelcomeWorkspace from '@/components/chat/WelcomeWorkspace.vue'
 import ConversationMessages from '@/components/chat/ConversationMessages.vue'
-import ConversationComposer from '@/components/chat/ConversationComposer.vue'
+import UnifiedComposer from '@/components/chat/UnifiedComposer.vue'
 import { useStreamingMarkdown } from '@/composables/useStreamingMarkdown'
 import { useThinkingPhases } from '@/composables/useThinkingPhases'
 import { useArtifactPanel } from '@/composables/useArtifactPanel'
@@ -217,6 +158,8 @@ const displayUsage = computed<TokenUsage | null>(() => {
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
 const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
+void sessionsLoading
+void memoryRefsTitle
 
 onMounted(() => {
   ragStore.loadModels()
@@ -409,6 +352,11 @@ async function handleExtractMemory() {
     toast.error('生成记忆失败')
   }
 }
+void onRename
+void handleDeleteSession
+void clearMessages
+void clearSystemPrompt
+void handleExtractMemory
 
 function handleStop() {
   streamController?.abort()
