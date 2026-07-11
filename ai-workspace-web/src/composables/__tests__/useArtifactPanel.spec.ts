@@ -48,4 +48,12 @@ describe('useArtifactPanel 版本链', () => {
     // 已归档的历史版本不受影响
     expect(p.versions.value['html-1'][0].content).toBe('<div>snap</div>')
   })
+
+  it('流式检测到 Artifact 时不自动打开 Inspector', () => {
+    const p = useArtifactPanel()
+    p.sync(htmlDoc('streaming'))
+
+    expect(p.artifacts.value).toHaveLength(1)
+    expect(p.open.value).toBe(false)
+  })
 })

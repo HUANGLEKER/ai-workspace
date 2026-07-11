@@ -18,10 +18,6 @@ export function useArtifactPanel() {
    * 面板可回切查看。键为 Artifact id，值为按时间升序的历史快照（不含当前在流的实时版本）。
    */
   const versions = ref<Record<string, Artifact[]>>({})
-  /** 是否由流式自动打开：用户手动关闭后，本轮不再自动弹出，避免反复打断 */
-  const autoOpenedThisTurn = ref(false)
-  /** 用户本轮主动关闭过面板的标记 */
-  const dismissed = ref(false)
 
   const active = computed<Artifact | null>(
     () => artifacts.value.find((a) => a.id === activeId.value) || artifacts.value[0] || null
@@ -33,12 +29,11 @@ export function useArtifactPanel() {
     artifacts.value = list
     activeId.value = focusId || (artifacts.value.some((a) => a.id === activeId.value) ? activeId.value : list[0].id)
     open.value = true
-    dismissed.value = false
   }
 
   /**
    * 流式期间实时同步：从最新正文重算 Artifact 并原地合并。
-   * 首次检测到 Artifact 且用户未主动关闭时自动打开面板（每轮仅自动开一次）。
+   * 检测到 Artifact 只更新摘要数据；Inspector 必须由用户显式打开，避免打断阅读。
    */
   function sync(content: string) {
     const next = extractArtifacts(content)
@@ -51,10 +46,6 @@ export function useArtifactPanel() {
     artifacts.value = merged
     if (!activeId.value || !merged.some((a) => a.id === activeId.value)) {
       activeId.value = merged[0].id
-    }
-    if (!open.value && !dismissed.value && !autoOpenedThisTurn.value) {
-      open.value = true
-      autoOpenedThisTurn.value = true
     }
   }
 
@@ -69,11 +60,9 @@ export function useArtifactPanel() {
     }
   }
 
-  /** 新一轮回复开始：先把上一轮成品归档为版本，再重置「本轮自动打开/关闭」标记 */
+  /** 新一轮回复开始：先把上一轮成品归档为版本。 */
   function newTurn() {
     commitVersions()
-    autoOpenedThisTurn.value = false
-    dismissed.value = false
   }
 
   /** 切换会话时清空版本链，避免跨会话串味 */
@@ -84,7 +73,6 @@ export function useArtifactPanel() {
   function close() {
     open.value = false
     fullscreen.value = false
-    dismissed.value = true
   }
 
   function select(id: string) {

@@ -5,8 +5,8 @@
     滚动方法经 defineExpose 暴露给父页流式管线（scrollToBottom / scheduleScroll）。
     输入区通过 #composer 插槽注入，保证 DOM 顺序在消息流之下。
   -->
-  <SplitterGroup direction="horizontal" class="flex flex-1 overflow-hidden">
-    <SplitterPanel :default-size="artifact.open.value ? 58 : 100" :min-size="34" class="flex flex-col overflow-hidden">
+  <div class="relative flex flex-1 overflow-hidden">
+    <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
       <!-- 消息区：relative 容器承载滚动区 + 浮动「回到底部」按钮 -->
       <div class="relative flex flex-1 overflow-hidden">
         <ChatMessageList
@@ -50,14 +50,11 @@
 
       <!-- 输入区域（由父页注入） -->
       <slot name="composer" />
-    </SplitterPanel>
+    </div>
 
     <!-- Artifact 预览面板（开启时） -->
-    <template v-if="artifact.open.value">
-      <SplitterResizeHandle class="group relative w-px shrink-0 bg-zinc-200 transition-colors hover:bg-zinc-400 dark:bg-zinc-800 dark:hover:bg-zinc-600">
-        <div class="absolute inset-y-0 -left-1.5 -right-1.5" />
-      </SplitterResizeHandle>
-      <SplitterPanel :default-size="42" :min-size="25" class="overflow-hidden border-l border-line">
+    <Transition name="msg">
+      <aside v-if="artifact.open.value" data-testid="context-inspector" class="absolute inset-y-0 right-0 z-20 w-full max-w-[420px] overflow-hidden border-l border-line bg-surface shadow-2xl">
         <ArtifactPanel
           :artifacts="artifact.artifacts.value"
           :active-id="artifact.activeId.value"
@@ -68,14 +65,13 @@
           @close="artifact.close"
           @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value"
         />
-      </SplitterPanel>
-    </template>
-  </SplitterGroup>
+      </aside>
+    </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from 'radix-vue'
 import { ArrowDown } from 'lucide-vue-next'
 import type { ChatMessage, RagSource, TokenUsage } from '@/types'
 import ChatMessageList from './ChatMessageList.vue'
