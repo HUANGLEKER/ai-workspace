@@ -19,6 +19,9 @@
   --color-surface: var(--c-surface);
   --color-surface-raised: var(--surface-raised);
   --color-surface-sunken: var(--surface-sunken);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-rail-surface: var(--rail-surface);
+  --color-header-surface: var(--header-surface);
   --color-line: var(--c-line);
   --color-ink: var(--c-ink);
   --color-ink-muted: var(--c-ink-muted);
@@ -29,6 +32,9 @@
   --radius-panel: var(--radius-panel);
   --shadow-panel: var(--shadow-panel);
   --shadow-float: var(--shadow-float);
+  --shadow-rail: var(--shadow-rail);
+  --duration-fast: var(--motion-fast);
+  --duration-standard: var(--motion-standard);
 }
 
 /* 主题色对齐 ChatGPT 2025 品牌焕新：弃用旧标志绿 #10A37F，改为黑白单色（monochrome）——
@@ -44,6 +50,9 @@
   --surface-base: #ffffff;
   --surface-raised: #ffffff;
   --surface-sunken: #f1f3f9;
+  --surface-overlay: rgb(255 255 255 / 0.92);
+  --rail-surface: #f1f3f9;
+  --header-surface: rgb(247 248 252 / 0.88);
   --c-line: #e4e7ef;
   --c-ink: #171a27;
   --c-ink-muted: #667085;
@@ -55,6 +64,9 @@
   --radius-panel: 1rem;
   --shadow-panel: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px -12px rgb(16 24 40 / 0.12);
   --shadow-float: 0 18px 48px -18px rgb(16 24 40 / 0.2);
+  --shadow-rail: 1px 0 0 rgb(16 24 40 / 0.06), 8px 0 24px -20px rgb(16 24 40 / 0.2);
+  --motion-fast: 160ms;
+  --motion-standard: 220ms;
 }
 
 .dark {
@@ -68,6 +80,9 @@
   --surface-base: #191c2a;
   --surface-raised: #202438;
   --surface-sunken: #141725;
+  --surface-overlay: rgb(32 36 56 / 0.92);
+  --rail-surface: #141725;
+  --header-surface: rgb(16 18 28 / 0.88);
   --c-line: #2d3246;
   --c-ink: #f1f3f9;
   --c-ink-muted: #a7afc4;
@@ -77,6 +92,9 @@
   --focus-ring: #a5b4fc;
   --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 28px -12px rgb(0 0 0 / 0.38);
   --shadow-float: 0 22px 52px -20px rgb(0 0 0 / 0.55);
+  --shadow-rail: 1px 0 0 rgb(255 255 255 / 0.05), 8px 0 24px -20px rgb(0 0 0 / 0.7);
+  --motion-fast: 160ms;
+  --motion-standard: 220ms;
 }
 
 html,
