@@ -64,29 +64,32 @@ export function createWorkspacePreferences(storage: WorkspacePreferencesStorage)
   return { read, write }
 }
 
-const fallbackStorage: WorkspacePreferencesStorage = {
-  getItem: () => null,
-  setItem: () => undefined
+function createFallbackStorage(): WorkspacePreferencesStorage {
+  return {
+    getItem: () => null,
+    setItem: () => undefined
+  }
 }
 
 const sharedPreferences = new WeakMap<WorkspacePreferencesStorage, Ref<WorkspacePreferences>>()
 
-function getBrowserStorage(): WorkspacePreferencesStorage {
+function getBrowserStorage(): WorkspacePreferencesStorage | undefined {
   try {
-    return typeof window === 'undefined' ? fallbackStorage : window.localStorage
+    return typeof window === 'undefined' ? undefined : window.localStorage
   } catch {
-    return fallbackStorage
+    return undefined
   }
 }
 
-export function useWorkspacePreferences(
-  storage: WorkspacePreferencesStorage = getBrowserStorage()
-) {
-  const persisted = createWorkspacePreferences(storage)
-  let preferences = sharedPreferences.get(storage)
+export function useWorkspacePreferences(storage?: WorkspacePreferencesStorage) {
+  const browserStorage = storage === undefined ? getBrowserStorage() : undefined
+  const resolvedStorage = storage ?? browserStorage ?? createFallbackStorage()
+  const shouldShare = storage !== undefined || browserStorage !== undefined
+  const persisted = createWorkspacePreferences(resolvedStorage)
+  let preferences = shouldShare ? sharedPreferences.get(resolvedStorage) : undefined
   if (!preferences) {
     preferences = ref(persisted.read())
-    sharedPreferences.set(storage, preferences)
+    if (shouldShare) sharedPreferences.set(resolvedStorage, preferences)
   }
 
   function update(patch: Partial<WorkspacePreferences>) {

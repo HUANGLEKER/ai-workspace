@@ -80,4 +80,23 @@ describe('workspace preferences', () => {
     expect(workspace.preferences.value.railCollapsed).toBe(true)
     expect(workspace.preferences.value.contextPinned).toBe(true)
   })
+
+  it('isolates default instances when browser storage is unavailable', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get: () => { throw new DOMException('denied', 'SecurityError') }
+    })
+
+    try {
+      const first = useWorkspacePreferences()
+      const second = useWorkspacePreferences()
+
+      first.setRailCollapsed(true)
+
+      expect(second.preferences.value.railCollapsed).toBe(false)
+    } finally {
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor)
+    }
+  })
 })
