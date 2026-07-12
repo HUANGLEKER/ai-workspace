@@ -134,8 +134,8 @@ export const getVisibleDomains = (isAdmin: boolean): NavDomain[] =>
       items: domain.items.filter((item) => !item.admin || isAdmin)
     }))
 
-export const getActiveDomain = (currentPath: string) =>
-  navDomains.find((domain) =>
+export const getActiveDomain = (currentPath: string, isAdmin = false) =>
+  getVisibleDomains(isAdmin).find((domain) =>
     domain.items.some((item) => isNavItemActive(currentPath, item.path))
   )
 

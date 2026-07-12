@@ -38,8 +38,27 @@ describe('layout navigation', () => {
     expect(observability?.items.map((item) => item.path)).not.toContain('/monitor')
   })
 
+  it('keeps administrator items visible to administrators', () => {
+    const paths = getVisibleDomains(true).flatMap((domain) =>
+      domain.items.map((item) => item.path)
+    )
+
+    expect(paths).toContain('/monitor')
+    expect(paths).toContain('/system/user')
+  })
+
   it('resolves nested product paths to their active domain', () => {
     expect(getActiveDomain('/knowledge/document')?.id).toBe('knowledge')
+  })
+
+  it('does not resolve administrator domains or items for regular users', () => {
+    expect(getActiveDomain('/monitor')).toBeUndefined()
+    expect(getActiveDomain('/system/user')).toBeUndefined()
+  })
+
+  it('resolves administrator domains and items for administrators', () => {
+    expect(getActiveDomain('/monitor', true)?.id).toBe('observability')
+    expect(getActiveDomain('/system/user', true)?.id).toBe('system')
   })
 
   it('marks exact and nested routes as active', () => {
