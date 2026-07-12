@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createWorkspacePreferences } from '../useWorkspacePreferences'
+import {
+  createWorkspacePreferences,
+  useWorkspacePreferences
+} from '../useWorkspacePreferences'
 
 function createMemoryStorage() {
   const values = new Map<string, string>()
@@ -53,5 +56,28 @@ describe('workspace preferences', () => {
       contextPinned: false,
       density: 'comfortable'
     })
+  })
+
+  it('keeps composable instances using the same storage in sync', () => {
+    const storage = createMemoryStorage()
+    const first = useWorkspacePreferences(storage)
+    const second = useWorkspacePreferences(storage)
+
+    first.setRailCollapsed(true)
+
+    expect(second.preferences.value.railCollapsed).toBe(true)
+  })
+
+  it('updates preferences when storage access throws', () => {
+    const storage = {
+      getItem: () => { throw new DOMException('denied', 'SecurityError') },
+      setItem: () => { throw new DOMException('full', 'QuotaExceededError') }
+    }
+    const workspace = useWorkspacePreferences(storage)
+
+    workspace.setRailCollapsed(true)
+    expect(() => workspace.setContextPinned(true)).not.toThrow()
+    expect(workspace.preferences.value.railCollapsed).toBe(true)
+    expect(workspace.preferences.value.contextPinned).toBe(true)
   })
 })

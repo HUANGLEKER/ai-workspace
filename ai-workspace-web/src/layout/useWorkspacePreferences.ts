@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
 
 export type WorkspaceDensity = 'comfortable' | 'compact'
 
@@ -53,7 +53,11 @@ export function createWorkspacePreferences(storage: WorkspacePreferencesStorage)
 
   function write(patch: Partial<WorkspacePreferences>): WorkspacePreferences {
     const preferences = validatePreferences({ ...read(), ...patch })
-    storage.setItem(storageKey, JSON.stringify(preferences))
+    try {
+      storage.setItem(storageKey, JSON.stringify(preferences))
+    } catch {
+      // Storage may be unavailable or full. Keep the in-memory preference usable.
+    }
     return preferences
   }
 
@@ -65,13 +69,28 @@ const fallbackStorage: WorkspacePreferencesStorage = {
   setItem: () => undefined
 }
 
-export function useWorkspacePreferences() {
-  const storage = typeof window === 'undefined' ? fallbackStorage : window.localStorage
+const sharedPreferences = new WeakMap<WorkspacePreferencesStorage, Ref<WorkspacePreferences>>()
+
+function getBrowserStorage(): WorkspacePreferencesStorage {
+  try {
+    return typeof window === 'undefined' ? fallbackStorage : window.localStorage
+  } catch {
+    return fallbackStorage
+  }
+}
+
+export function useWorkspacePreferences(
+  storage: WorkspacePreferencesStorage = getBrowserStorage()
+) {
   const persisted = createWorkspacePreferences(storage)
-  const preferences = ref(persisted.read())
+  let preferences = sharedPreferences.get(storage)
+  if (!preferences) {
+    preferences = ref(persisted.read())
+    sharedPreferences.set(storage, preferences)
+  }
 
   function update(patch: Partial<WorkspacePreferences>) {
-    preferences.value = persisted.write(patch)
+    preferences!.value = persisted.write({ ...preferences!.value, ...patch })
   }
 
   return {
