@@ -26,6 +26,24 @@ describe('layout navigation', () => {
     expect(getVisibleDomains(false).map((domain) => domain.id)).not.toContain('system')
   })
 
+  it.each([false, true])('keeps every visible domain and item navigable (isAdmin=%s)', (isAdmin) => {
+    for (const domain of getVisibleDomains(isAdmin)) {
+      expect(domain.label.trim()).not.toBe('')
+      expect(domain.items.length).toBeGreaterThan(0)
+      for (const item of domain.items) {
+        expect(item.title.trim()).not.toBe('')
+        expect(item.path).toMatch(/^\//)
+      }
+    }
+  })
+
+  it('does not leak any administrator domain or item to regular users', () => {
+    const regularDomains = getVisibleDomains(false)
+
+    expect(regularDomains.some((domain) => domain.admin)).toBe(false)
+    expect(regularDomains.flatMap((domain) => domain.items).some((item) => item.admin)).toBe(false)
+  })
+
   it('includes user management in the administrator system domain', () => {
     const system = getVisibleDomains(true).find((domain) => domain.id === 'system')
 
