@@ -1,8 +1,8 @@
 <template>
   <div class="flex h-screen overflow-hidden bg-canvas text-ink">
-    <ProductRail :collapsed="preferences.railCollapsed" :mobile-open="mobileNavOpen" @toggle="setRailCollapsed(!preferences.railCollapsed)" @close-mobile="mobileNavOpen = false" />
+    <ProductRail :collapsed="preferences.railCollapsed" :mobile-open="mobileNavOpen" @toggle="setRailCollapsed(!preferences.railCollapsed)" @close-mobile="closeMobileNav" />
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <GlobalHeader :title="pageTitle" @toggle-nav="mobileNavOpen = !mobileNavOpen" @open-command="openCommand" />
+      <GlobalHeader :title="pageTitle" @toggle-nav="toggleMobileNav" @open-command="openCommand" />
       <DomainNav :domain="activeDomain" />
       <router-view v-slot="{ Component, route: viewRoute }">
         <main class="flex flex-1 flex-col overflow-hidden scroll-smooth" :class="viewRoute.meta.fullPage ? 'bg-surface' : 'overflow-y-auto bg-canvas px-4 py-5 sm:px-6 sm:py-7 xl:px-8'">
@@ -30,9 +30,19 @@ import { useWorkspacePreferences } from './useWorkspacePreferences'
 const route = useRoute()
 const authStore = useAuthStore()
 const mobileNavOpen = ref(false)
+let mobileNavTrigger: HTMLElement | null = null
 const { preferences, setRailCollapsed } = useWorkspacePreferences()
 const activeDomain = computed(() => getActiveDomain(route.path, authStore.isAdmin))
 const pageTitle = computed(() => (route.meta.title as string) || activeDomain.value?.label || '工作台')
 const openCommand = () => window.dispatchEvent(new CustomEvent('workspace:open-command'))
-watch(() => route.path, () => { mobileNavOpen.value = false })
+const toggleMobileNav = () => {
+  if (!mobileNavOpen.value) mobileNavTrigger = document.activeElement as HTMLElement | null
+  mobileNavOpen.value ? closeMobileNav() : (mobileNavOpen.value = true)
+}
+const closeMobileNav = () => {
+  if (!mobileNavOpen.value) return
+  mobileNavOpen.value = false
+  requestAnimationFrame(() => mobileNavTrigger?.focus())
+}
+watch(() => route.path, closeMobileNav)
 </script>

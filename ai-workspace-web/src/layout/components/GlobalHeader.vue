@@ -7,9 +7,9 @@
     <div class="flex items-center gap-2">
       <slot name="actions" />
       <button class="hidden items-center gap-2 rounded-control border border-line bg-surface px-3 py-1.5 text-sm text-ink-muted hover:text-ink sm:flex" @click="$emit('openCommand')"><Search class="h-4 w-4" />命令<span class="rounded border border-line px-1.5 py-0.5 text-[10px]">Ctrl K</span></button>
-      <span class="flex items-center gap-1.5 text-xs text-ink-muted"><span class="h-2 w-2 rounded-full" :class="serviceHealthy === false ? 'bg-danger' : 'bg-success'" />{{ serviceHealthy === false ? '服务异常' : '服务正常' }}</span>
+      <span class="flex items-center gap-1.5 text-xs text-ink-muted"><span class="h-2 w-2 rounded-full" :class="serviceHealthy === true ? 'bg-success' : serviceHealthy === false ? 'bg-danger' : 'bg-ink-muted'" />{{ serviceHealthy === true ? '服务正常' : serviceHealthy === false ? '服务异常' : '状态未知' }}</span>
       <AppDropdown :items="menuItems" @select="handleCommand">
-        <button class="flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-surface"><AppAvatar :icon="User" variant="dark" size="sm" /><span class="hidden max-w-28 truncate text-sm text-ink sm:inline">{{ userName }}</span><ChevronDown class="h-3.5 w-3.5 text-ink-muted" /></button>
+        <button class="flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-surface" aria-label="账户菜单" title="账户菜单"><AppAvatar :icon="User" variant="dark" size="sm" /><span class="hidden max-w-28 truncate text-sm text-ink sm:inline">{{ userName }}</span><ChevronDown class="h-3.5 w-3.5 text-ink-muted" /></button>
       </AppDropdown>
     </div>
   </header>
@@ -28,7 +28,10 @@ import { ChevronDown, Lock, LogOut, Menu, Search, User } from 'lucide-vue-next'
 import { logout, updatePassword } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { AppAvatar, AppButton, AppDialog, AppDropdown, AppFormItem, AppInput, confirm, toast, type DropdownItem } from '@/components/ui'
-defineProps<{ title: string; serviceHealthy?: boolean }>()
+defineProps({
+  title: { type: String, required: true },
+  serviceHealthy: { type: Boolean, default: undefined }
+})
 defineEmits<{ toggleNav: []; openCommand: [] }>()
 const router = useRouter()
 const authStore = useAuthStore()
