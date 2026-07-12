@@ -24,10 +24,15 @@ describe('ContextPanel', () => {
     const host = await mountPanel({ open: true, title: '运行详情' })
     expect(host.querySelector('[role="dialog"]')).toBeNull()
     const dialog = document.body.querySelector('[role="dialog"]')!
-    expect(dialog.getAttribute('aria-label')).toBe('运行详情')
+    const title = dialog.querySelector('h2')!
+    expect(title.id).not.toBe('')
+    expect(dialog.getAttribute('aria-labelledby')).toBe(title.id)
     expect(dialog.getAttribute('aria-modal')).toBe('true')
-    expect(dialog.classList.contains('w-[380px]')).toBe(true)
-    expect(document.body.querySelector('[data-context-panel-backdrop]')).not.toBeNull()
+    expect(dialog.className).toContain('sm:w-[380px]')
+    const backdrop = document.body.querySelector('[data-context-panel-backdrop]')!
+    expect(backdrop.tagName).toBe('DIV')
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true')
+    expect(backdrop.getAttribute('tabindex')).toBeNull()
     expect(dialog.querySelector('[aria-label="关闭运行详情"]')).not.toBeNull()
   })
 
@@ -39,7 +44,7 @@ describe('ContextPanel', () => {
   it('renders pinned mode inline as complementary without a backdrop', async () => {
     const host = await mountPanel({ open: true, title: '运行详情', mode: 'pinned' })
     const panel = host.querySelector('[role="complementary"]')!
-    expect(panel.getAttribute('aria-label')).toBe('运行详情')
+    expect(panel.getAttribute('aria-labelledby')).toBe(panel.querySelector('h2')!.id)
     expect(panel.getAttribute('aria-modal')).toBeNull()
     expect(document.body.querySelector('[data-context-panel-backdrop]')).toBeNull()
   })
@@ -51,6 +56,24 @@ describe('ContextPanel', () => {
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     ;(dialog.querySelector('[aria-label="关闭运行详情"]') as HTMLElement).click()
     expect(closes).toBe(2)
+  })
+
+  it('closes from the non-interactive backdrop', async () => {
+    let closes = 0
+    await mountPanel({ open: true, title: '运行详情', onClose: () => closes++ })
+    ;(document.body.querySelector('[data-context-panel-backdrop]') as HTMLElement).click()
+    expect(closes).toBe(1)
+  })
+
+  it('does not close pinned mode on Escape or steal focus', async () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    let closes = 0
+    const host = await mountPanel({ open: true, title: '详情', mode: 'pinned', onClose: () => closes++ })
+    host.querySelector('[role="complementary"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closes).toBe(0)
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('emits pinChange from the overlay pin control', async () => {
@@ -95,5 +118,39 @@ describe('ContextPanel', () => {
     open.value = false
     await nextTick()
     expect(document.activeElement).toBe(trigger)
+  })
+
+  it('restores modal focus and scroll state when switching to pinned', async () => {
+    document.body.style.overflow = 'scroll'
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const mode = ref<'overlay' | 'pinned'>('overlay')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(ContextPanel, { open: true, title: '详情', mode: mode.value }) })
+    app.mount(host)
+    apps.push(app)
+    await nextTick()
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.body.querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true)
+
+    mode.value = 'pinned'
+    await nextTick()
+    expect(document.body.style.overflow).toBe('scroll')
+    expect(document.activeElement).toBe(trigger)
+    expect(host.querySelector('[role="complementary"]')).not.toBeNull()
+  })
+
+  it('keeps body locked until every modal instance closes and restores on unmount', async () => {
+    document.body.style.overflow = 'auto'
+    await mountPanel({ open: true, title: '一' })
+    const secondHost = await mountPanel({ open: true, title: '二' })
+    expect(document.body.style.overflow).toBe('hidden')
+    apps.pop()!.unmount()
+    secondHost.remove()
+    expect(document.body.style.overflow).toBe('hidden')
+    apps.pop()!.unmount()
+    expect(document.body.style.overflow).toBe('auto')
   })
 })
