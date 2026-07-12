@@ -34,3 +34,4 @@ logs/
 #Codex项目配置
 .codex/config.toml
 .superpowers/
+.worktrees/
