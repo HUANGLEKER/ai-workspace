@@ -174,12 +174,7 @@ const todayText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: '
 const greeting = new Date().getHours() < 12 ? '早上好' : new Date().getHours() < 18 ? '下午好' : '晚上好'
 const displayName = computed(() => authStore.userInfo?.nickname || authStore.userInfo?.username || '欢迎回来')
 const quickActions = computed(() => buildQuickActions(authStore.isAdmin))
-const activityViews = computed(() => activities.value.map((activity) => {
-  const recent = recentWork.value.find((item) =>
-    item.type === activity.type && item.title === activity.title && item.updatedAt === activity.occurredAt
-  )
-  return { ...mapDashboardActivity(activity), resourceId: recent?.id }
-}))
+const activityViews = computed(() => activities.value.map(mapDashboardActivity))
 const serviceViews = computed(() => systemStatus.value.map(mapDashboardService))
 
 const fmtTokens = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}k` : String(value)

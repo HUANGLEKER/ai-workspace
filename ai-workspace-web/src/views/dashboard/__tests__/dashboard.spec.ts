@@ -56,6 +56,10 @@ describe('dashboard view model', () => {
     })
   })
 
+  it('falls back to the knowledge domain when a knowledge-base id is missing', () => {
+    expect(resolveDashboardTarget({ type: 'knowledgeBases' })).toEqual({ path: '/knowledge/base' })
+  })
+
   it('does not trust an API-provided path for unknown resources', () => {
     expect(resolveDashboardTarget({ type: 'unknown', resourceId: 7, path: 'https://evil.example' })).toEqual({
       path: '/dashboard'

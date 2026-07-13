@@ -46,11 +46,23 @@ type DashboardWorkspace struct {
 	SystemStatus []DashboardSystemStatus          `json:"systemStatus"`
 }
 type DashboardActivity struct {
+	ResourceID int64     `json:"resourceId"`
 	Type       string    `json:"type"`
 	Title      string    `json:"title"`
 	OccurredAt time.Time `json:"occurredAt"`
 	Path       string    `json:"path"`
 }
+
+func newDashboardActivity(kind string, item DashboardRecentItem) DashboardActivity {
+	return DashboardActivity{
+		ResourceID: item.ID,
+		Type:       kind,
+		Title:      item.Title,
+		OccurredAt: item.UpdatedAt,
+		Path:       item.Path,
+	}
+}
+
 type DashboardSystemStatus struct {
 	Key    string `json:"key"`
 	Label  string `json:"label"`
@@ -159,7 +171,7 @@ func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error
 	}
 	for kind, items := range workspace.Recent {
 		for _, item := range items {
-			workspace.Activities = append(workspace.Activities, DashboardActivity{Type: kind, Title: item.Title, OccurredAt: item.UpdatedAt, Path: item.Path})
+			workspace.Activities = append(workspace.Activities, newDashboardActivity(kind, item))
 		}
 	}
 	sort.Slice(workspace.Activities, func(i, j int) bool {

@@ -43,7 +43,7 @@ const workspace = {
   recent: {
     knowledgeBases: [{ id: 42, title: '产品知识库', updatedAt: '2026-07-13T10:00:00+08:00', path: 'https://untrusted.example' }]
   },
-  activities: [{ type: 'knowledgeBases', title: '产品知识库', occurredAt: '2026-07-13T10:00:00+08:00', path: 'https://untrusted.example' }],
+  activities: [{ resourceId: 42, type: 'knowledgeBases', title: '产品知识库', occurredAt: '2026-07-13T10:00:00+08:00', path: 'https://untrusted.example' }],
   systemStatus: [{ key: 'mysql', label: 'MySQL', status: 'UP' as const }]
 }
 
@@ -148,6 +148,30 @@ describe('dashboard page data states', () => {
 
     mocks.push.mockClear()
     findButton(host, '知识库 ·')!.click()
+    expect(mocks.push).toHaveBeenCalledWith({ path: '/knowledge/document', query: { kbId: '42' } })
+  })
+
+  it('uses the eighth activity resource id without title/time collisions', async () => {
+    const sharedTime = '2026-07-13T10:00:00+08:00'
+    const activities = [
+      ...Array.from({ length: 6 }, (_, index) => ({
+        resourceId: index + 1,
+        type: 'chats',
+        title: `对话 ${index + 1}`,
+        occurredAt: sharedTime,
+        path: '/untrusted'
+      })),
+      { resourceId: 41, type: 'knowledgeBases', title: '同名知识库', occurredAt: sharedTime, path: '/wrong' },
+      { resourceId: 42, type: 'knowledgeBases', title: '同名知识库', occurredAt: sharedTime, path: '/wrong' }
+    ]
+    mocks.getDashboardStats.mockResolvedValue(stats)
+    mocks.getDashboardWorkspace.mockResolvedValue({ ...workspace, activities })
+    const host = await mountPage()
+    await flush()
+
+    const activityButtons = [...host.querySelectorAll('button')].filter((button) => button.textContent?.includes('同名知识库'))
+    expect(activityButtons).toHaveLength(2)
+    activityButtons[1].click()
     expect(mocks.push).toHaveBeenCalledWith({ path: '/knowledge/document', query: { kbId: '42' } })
   })
 
