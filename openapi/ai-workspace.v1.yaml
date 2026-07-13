@@ -6,6 +6,28 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/dashboard/stats:
+    get:
+      summary: Get current user dashboard statistics
+      tags: [Dashboard]
+      responses:
+        '200':
+          description: Standard result containing dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardStatsResponse'
+  /api/dashboard/workspace:
+    get:
+      summary: Get current user dashboard workspace
+      tags: [Dashboard]
+      responses:
+        '200':
+          description: Standard result containing dashboard workspace data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardWorkspaceResponse'
   /api/chat/session/{id}/preferences:
     put:
       summary: Update Chat session preferences
@@ -147,6 +169,85 @@ components:
       required: true
       schema: { type: integer, format: int64 }
   schemas:
+    DashboardStatsResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: { type: integer, format: int32 }
+        message: { type: string }
+        data:
+          $ref: '#/components/schemas/DashboardStats'
+    DashboardWorkspaceResponse:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: { type: integer, format: int32 }
+        message: { type: string }
+        data:
+          $ref: '#/components/schemas/DashboardWorkspace'
+    DashboardStats:
+      type: object
+      required: [todaySessions, kbCount, docCount, fileCount, tokenTotal, todayTokens]
+      properties:
+        todaySessions: { type: integer, format: int64 }
+        kbCount: { type: integer, format: int64 }
+        docCount: { type: integer, format: int64 }
+        fileCount: { type: integer, format: int64 }
+        tokenTotal: { type: integer, format: int64 }
+        todayTokens: { type: integer, format: int64 }
+    DashboardWorkspace:
+      type: object
+      required: [kpis, recent, activities, systemStatus]
+      properties:
+        kpis:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardKPI'
+        recent:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/DashboardRecentItem'
+        activities:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardActivity'
+        systemStatus:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardSystemStatus'
+    DashboardKPI:
+      type: object
+      required: [key, label, value]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        value: { type: integer, format: int64 }
+    DashboardRecentItem:
+      type: object
+      required: [id, title, updatedAt, path]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        updatedAt: { type: string, format: date-time }
+        path: { type: string }
+    DashboardActivity:
+      type: object
+      required: [resourceId, type, title, occurredAt, path]
+      properties:
+        resourceId: { type: integer, format: int64 }
+        type: { type: string }
+        title: { type: string }
+        occurredAt: { type: string, format: date-time }
+        path: { type: string }
+    DashboardSystemStatus:
+      type: object
+      required: [key, label, status]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        status: { type: string, enum: [UP, DOWN, UNKNOWN] }
     SessionPreferences:
       type: object
       required: [pinned, favorite]

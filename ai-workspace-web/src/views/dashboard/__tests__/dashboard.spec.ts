@@ -27,6 +27,7 @@ describe('dashboard view model', () => {
 
   it('maps missing activity time without emitting an invalid date', () => {
     const activity = mapDashboardActivity({
+      resourceId: 1,
       type: 'chats',
       title: '产品讨论',
       occurredAt: '',
@@ -39,6 +40,7 @@ describe('dashboard view model', () => {
 
   it('maps unknown activity types to a safe neutral presentation', () => {
     const activity = mapDashboardActivity({
+      resourceId: 1,
       type: 'future-resource',
       title: '新资源',
       occurredAt: '2026-07-13T10:00:00+08:00',
