@@ -1,5 +1,5 @@
 <template>
-  <AIWorkspaceLayout>
+  <AIWorkspaceLayout :context-open="inspectorSnapshot.open" :context-pinned="inspectorSnapshot.pinned" :context-title="inspectorTitle" @context-close="closeInspector" @context-pin="inspector.pin">
     <template #sidebar>
       <ConversationSidebar :sessions="sessions" :current-id="currentSession?.id ?? null" @select="selectSession" @rename="onRename" @delete="handleDeleteSession" @preferences="updatePreferences">
         <template #top><AppSelect
@@ -13,8 +13,7 @@
       </ConversationSidebar>
     </template>
     <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="inputText = $event" />
-    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" @share="shareConversation" @export="exportConversation" />
-      <MemoryReferencePanel :memories="memoryRefs" class="mx-5 mt-3" />
+    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" show-retrieval :show-citation="inspectorSources.length > 0" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-retrieval="inspector.open('retrieval')" @open-citation="inspector.open('citation')" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -32,6 +31,7 @@
         @copy="copyMessage"
         @regenerate="regenerateMessage"
         @delete="deleteMessage"
+        @open-artifact="inspector.open('artifact')"
       >
         <template #composer>
           <UnifiedComposer
@@ -50,6 +50,12 @@
           />
         </template>
       </ConversationMessages></template></div></template>
+    <template #context>
+      <ArtifactPanel v-if="inspectorSnapshot.kind === 'artifact'" :artifacts="artifact.artifacts.value" :active-id="artifact.activeId.value" :active="artifact.active.value" :fullscreen="artifact.fullscreen.value" :versions="artifact.versions.value" @select="artifact.select" @close="closeArtifactInspector" @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value" />
+      <MemoryReferencePanel v-else-if="inspectorSnapshot.kind === 'memory'" :memories="memoryRefs" />
+      <CitationPanel v-else-if="inspectorSnapshot.kind === 'citation'" :sources="inspectorSources" />
+      <div v-else-if="inspectorSnapshot.kind === 'retrieval'" class="space-y-4 text-sm"><div><div class="text-xs text-ink-muted">知识空间</div><div class="mt-1 font-medium text-ink">{{ selectedKbName }}</div></div><div><div class="text-xs text-ink-muted">检索设置</div><dl class="mt-2 space-y-2"><div class="flex justify-between"><dt>模型</dt><dd>{{ selectedModel || '默认模型' }}</dd></div><div class="flex justify-between"><dt>联网检索</dt><dd>{{ webSearch ? '开启' : '关闭' }}</dd></div><div class="flex justify-between"><dt>长期记忆</dt><dd>{{ useMemory ? '开启' : '关闭' }}</dd></div></dl></div></div>
+    </template>
   </AIWorkspaceLayout>
 </template>
 
@@ -71,6 +77,9 @@ import type { RagSession, ChatMessage, RagSource, TokenUsage } from '@/types'
 import { ragChatStream, clearRagMessages, updateRagSessionPrompt } from '@/api/kb'
 import { extractMemory, type MemoryReference } from '@/api/memory'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
+import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
+import CitationPanel from '@/components/chat/CitationPanel.vue'
+import { createInspectorState } from '@/components/chat/workspace'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
 import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
@@ -100,6 +109,12 @@ const liveSources = ref<RagSource[]>([])
 const messagesRef = ref<InstanceType<typeof ConversationMessages> | null>(null)
 const thinkingState = useThinkingPhases()
 const artifact = useArtifactPanel()
+const inspector = createInspectorState()
+const inspectorSnapshot = inspector.snapshot
+const inspectorSources = computed(() => liveSources.value.length ? liveSources.value : [...messages.value].reverse().find((message) => message.sources?.length)?.sources ?? [])
+const inspectorTitle = computed(() => ({ citation: '引用来源', artifact: 'Artifact', memory: '记忆摘要', retrieval: '检索上下文' }[inspectorSnapshot.value.kind ?? 'retrieval']))
+function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
+function closeArtifactInspector() { artifact.close(); inspector.close() }
 
 const usage = ref<TokenUsage | null>(null)
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
@@ -176,16 +191,18 @@ onMounted(async () => {
 function onKbChange(id: unknown) {
   cancelFade()
   memoryRefs.value = []
-  artifact.close()
-  artifact.clearVersions()
+  liveSources.value = []
+  artifact.reset()
+  inspector.reset()
   ragStore.selectKb(id as number | undefined)
 }
 
 async function selectSession(session: RagSession) {
   cancelFade()
   memoryRefs.value = []
-  artifact.close()
-  artifact.clearVersions()
+  liveSources.value = []
+  artifact.reset()
+  inspector.reset()
   await ragStore.selectSession(session)
   scrollToBottom()
 }

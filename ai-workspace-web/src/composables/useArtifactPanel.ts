@@ -75,9 +75,16 @@ export function useArtifactPanel() {
     fullscreen.value = false
   }
 
+  function reset() {
+    close()
+    artifacts.value = []
+    activeId.value = ''
+    versions.value = {}
+  }
+
   function select(id: string) {
     activeId.value = id
   }
 
-  return { open, fullscreen, artifacts, activeId, active, versions, show, sync, newTurn, clearVersions, close, select }
+  return { open, fullscreen, artifacts, activeId, active, versions, show, sync, newTurn, clearVersions, close, reset, select }
 }

@@ -1,5 +1,5 @@
 <template>
-  <AIWorkspaceLayout>
+  <AIWorkspaceLayout :context-open="inspectorSnapshot.open" :context-pinned="inspectorSnapshot.pinned" :context-title="inspectorTitle" @context-close="closeInspector" @context-pin="inspector.pin">
     <template #sidebar>
       <ConversationSidebar
         :sessions="sessions"
@@ -12,7 +12,7 @@
     </template>
     <template #workspace>
       <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="inputText = $event" />
-      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" @share="shareConversation" @export="exportConversation" />
+      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -29,6 +29,7 @@
         @copy="copyMessage"
         @regenerate="regenerateMessage"
         @delete="deleteMessage"
+        @open-artifact="inspector.open('artifact')"
       >
         <template #composer>
           <UnifiedComposer
@@ -47,6 +48,10 @@
           />
         </template>
       </ConversationMessages></template></div>
+    </template>
+    <template #context>
+      <ArtifactPanel v-if="inspectorSnapshot.kind === 'artifact'" :artifacts="artifact.artifacts.value" :active-id="artifact.activeId.value" :active="artifact.active.value" :fullscreen="artifact.fullscreen.value" :versions="artifact.versions.value" @select="artifact.select" @close="closeArtifactInspector" @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value" />
+      <MemoryReferencePanel v-else-if="inspectorSnapshot.kind === 'memory'" :memories="memoryRefs" />
     </template>
   </AIWorkspaceLayout>
 </template>
@@ -79,6 +84,9 @@ import ConversationSidebar from '@/components/chat/ConversationSidebar.vue'
 import ConversationHeader from '@/components/chat/ConversationHeader.vue'
 import WelcomeWorkspace from '@/components/chat/WelcomeWorkspace.vue'
 import ConversationMessages from '@/components/chat/ConversationMessages.vue'
+import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
+import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
+import { createInspectorState } from '@/components/chat/workspace'
 import UnifiedComposer from '@/components/chat/UnifiedComposer.vue'
 import { useStreamingMarkdown } from '@/composables/useStreamingMarkdown'
 import { useThinkingPhases } from '@/composables/useThinkingPhases'
@@ -98,6 +106,11 @@ const noAnimateIdx = ref(-1)
 const messagesRef = ref<InstanceType<typeof ConversationMessages> | null>(null)
 const thinkingState = useThinkingPhases()
 const artifact = useArtifactPanel()
+const inspector = createInspectorState()
+const inspectorSnapshot = inspector.snapshot
+const inspectorTitle = computed(() => inspectorSnapshot.value.kind === 'artifact' ? 'Artifact' : '记忆摘要')
+function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
+function closeArtifactInspector() { artifact.close(); inspector.close() }
 
 const usage = ref<TokenUsage | null>(null)
 // 流式 Markdown：display 每帧至多刷新一次；onUpdate 同步驱动 Artifact 实时预览
@@ -166,8 +179,8 @@ onMounted(async () => {
 async function selectSession(session: ChatSession) {
   cancelFade()
   memoryRefs.value = []
-  artifact.close()
-  artifact.clearVersions() // 切换会话清空 Artifact 版本链，避免跨会话串味
+  artifact.reset()
+  inspector.reset()
   await chatStore.selectSession(session)
   scrollToBottom()
 }

@@ -1,3 +1,5 @@
+import { computed, ref } from 'vue'
+
 export type ConversationLike = { id: number; title: string; updateTime: string }
 export type ConversationGroup<T extends ConversationLike> = { key: 'today' | 'yesterday' | 'last7Days' | 'last30Days'; label: string; sessions: T[] }
 
@@ -13,4 +15,32 @@ export function groupConversations<T extends ConversationLike>(sessions: T[], no
     groups[index].sessions.push(session)
   })
   return groups.filter((group) => group.sessions.length)
+}
+
+export type InspectorKind = 'citation' | 'artifact' | 'memory' | 'retrieval'
+
+export function createInspectorState() {
+  const activeKind = ref<InspectorKind | null>(null)
+  const opened = ref(false)
+  const pinned = ref(false)
+  const snapshot = computed(() => ({ open: opened.value, kind: activeKind.value, pinned: pinned.value }))
+
+  return {
+    snapshot,
+    open(kind: InspectorKind) {
+      activeKind.value = kind
+      opened.value = true
+    },
+    pin(value = true) {
+      pinned.value = value
+    },
+    close() {
+      opened.value = false
+    },
+    reset() {
+      activeKind.value = null
+      opened.value = false
+      pinned.value = false
+    }
+  }
 }

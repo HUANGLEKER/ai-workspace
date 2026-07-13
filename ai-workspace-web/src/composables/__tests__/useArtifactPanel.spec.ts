@@ -56,4 +56,20 @@ describe('useArtifactPanel 版本链', () => {
     expect(p.artifacts.value).toHaveLength(1)
     expect(p.open.value).toBe(false)
   })
+
+  it('reset 清空会话级 Artifact、版本和展示状态', () => {
+    const p = useArtifactPanel()
+    p.sync(htmlDoc('old session'))
+    p.show(p.artifacts.value)
+    p.fullscreen.value = true
+    p.newTurn()
+
+    p.reset()
+
+    expect(p.artifacts.value).toEqual([])
+    expect(p.activeId.value).toBe('')
+    expect(p.versions.value).toEqual({})
+    expect(p.open.value).toBe(false)
+    expect(p.fullscreen.value).toBe(false)
+  })
 })
