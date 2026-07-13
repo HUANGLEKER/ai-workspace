@@ -79,7 +79,7 @@ import { extractMemory, type MemoryReference } from '@/api/memory'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
 import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
 import CitationPanel from '@/components/chat/CitationPanel.vue'
-import { createInspectorState } from '@/components/chat/workspace'
+import { createInspectorState, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '@/components/chat/workspace'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
 import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
@@ -111,10 +111,11 @@ const thinkingState = useThinkingPhases()
 const artifact = useArtifactPanel()
 const inspector = createInspectorState()
 const inspectorSnapshot = inspector.snapshot
-const inspectorSources = computed(() => liveSources.value.length ? liveSources.value : [...messages.value].reverse().find((message) => message.sources?.length)?.sources ?? [])
+const inspectorSources = computed(() => selectInspectorSources(liveSources.value, messages.value))
 const inspectorTitle = computed(() => ({ citation: '引用来源', artifact: 'Artifact', memory: '记忆摘要', retrieval: '检索上下文' }[inspectorSnapshot.value.kind ?? 'retrieval']))
 function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
 function closeArtifactInspector() { artifact.close(); inspector.close() }
+function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => { liveSources.value = [] }, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }
 
 const usage = ref<TokenUsage | null>(null)
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
@@ -190,19 +191,13 @@ onMounted(async () => {
 
 function onKbChange(id: unknown) {
   cancelFade()
-  memoryRefs.value = []
-  liveSources.value = []
-  artifact.reset()
-  inspector.reset()
+  resetContext()
   ragStore.selectKb(id as number | undefined)
 }
 
 async function selectSession(session: RagSession) {
   cancelFade()
-  memoryRefs.value = []
-  liveSources.value = []
-  artifact.reset()
-  inspector.reset()
+  resetContext()
   await ragStore.selectSession(session)
   scrollToBottom()
 }
@@ -227,8 +222,10 @@ async function onRename(session: RagSession, title: string) {
 async function handleDeleteSession(id: number) {
   const ok = await confirm({ title: '删除确认', message: '确定删除该问答会话吗？', confirmText: '确定删除', danger: true })
   if (!ok) return
+  const resetCurrent = shouldResetDeletedSession(currentSession.value?.id, id)
   try {
     await ragStore.removeSession(id)
+    if (resetCurrent) resetContext()
     toast.success('删除成功')
   } catch {
     toast.error('删除失败')
@@ -241,8 +238,7 @@ async function clearMessages() {
   if (!ok) return
   try {
     cancelFade()
-    memoryRefs.value = []
-    artifact.close()
+    resetContext()
     await clearRagMessages(currentSession.value.id)
     ragStore.clearMessages()
   } catch {

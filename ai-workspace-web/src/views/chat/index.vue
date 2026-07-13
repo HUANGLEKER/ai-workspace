@@ -86,7 +86,7 @@ import WelcomeWorkspace from '@/components/chat/WelcomeWorkspace.vue'
 import ConversationMessages from '@/components/chat/ConversationMessages.vue'
 import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
-import { createInspectorState } from '@/components/chat/workspace'
+import { createInspectorState, resetConversationContext, shouldResetDeletedSession } from '@/components/chat/workspace'
 import UnifiedComposer from '@/components/chat/UnifiedComposer.vue'
 import { useStreamingMarkdown } from '@/composables/useStreamingMarkdown'
 import { useThinkingPhases } from '@/composables/useThinkingPhases'
@@ -111,6 +111,7 @@ const inspectorSnapshot = inspector.snapshot
 const inspectorTitle = computed(() => inspectorSnapshot.value.kind === 'artifact' ? 'Artifact' : '记忆摘要')
 function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
 function closeArtifactInspector() { artifact.close(); inspector.close() }
+function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => {}, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }
 
 const usage = ref<TokenUsage | null>(null)
 // 流式 Markdown：display 每帧至多刷新一次；onUpdate 同步驱动 Artifact 实时预览
@@ -205,8 +206,10 @@ async function onRename(session: ChatSession, title: string) {
 async function handleDeleteSession(id: number) {
   const ok = await confirm({ title: '删除确认', message: '确定删除该对话吗？', confirmText: '确定删除', danger: true })
   if (!ok) return
+  const resetCurrent = shouldResetDeletedSession(currentSession.value?.id, id)
   try {
     await chatStore.removeSession(id)
+    if (resetCurrent) resetContext()
     toast.success('删除成功')
   } catch {
     toast.error('删除失败')
@@ -217,8 +220,7 @@ async function clearMessages() {
   const ok = await confirm({ title: '清空确认', message: '确定清空当前对话记录吗？', confirmText: '确定清空', danger: true })
   if (ok) {
     cancelFade()
-    memoryRefs.value = []
-    artifact.close()
+    resetContext()
     chatStore.clearMessages()
   }
 }

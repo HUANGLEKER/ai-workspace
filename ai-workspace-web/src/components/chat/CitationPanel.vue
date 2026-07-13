@@ -8,9 +8,13 @@
         <AppTag v-if="src.source_kind === 'table'" variant="warning">表格</AppTag><AppTag v-if="src.source_kind === 'ocr'" variant="info">OCR</AppTag>
         <ChevronDown class="h-4 w-4 shrink-0 text-ink-muted transition-all duration-200 ease-out" />
       </CollapsibleTrigger>
-      <CollapsibleContent class="mt-1 max-h-[200px] overflow-y-auto whitespace-pre-wrap rounded-xl bg-canvas px-3 py-2 text-sm leading-relaxed text-ink-muted">
+      <CollapsibleContent force-mount class="mt-1 max-h-[200px] overflow-y-auto whitespace-pre-wrap rounded-xl bg-canvas px-3 py-2 text-sm leading-relaxed text-ink-muted data-[state=closed]:hidden">
+        <div class="mb-2 flex flex-wrap gap-1"><AppTag v-if="src.section_title" variant="info">{{ src.section_title }}</AppTag><AppTag v-if="src.cited" variant="success">已引用</AppTag><AppTag v-if="src.score != null" variant="default">Score {{ src.score }}</AppTag><AppTag v-if="src.rerank_score != null" variant="default">Rerank {{ src.rerank_score }}</AppTag><AppTag v-if="src.token_count != null" variant="default">{{ src.token_count }} tokens</AppTag></div>
         <div v-if="src.quote" class="mb-2 border-l-2 border-primary pl-2 text-ink">{{ src.quote }}</div>
-        <div v-if="src.entities?.length" class="mb-2 flex flex-wrap gap-1"><AppTag v-for="entity in src.entities.slice(0, 6)" :key="entity" variant="info">{{ entity }}</AppTag></div>{{ src.content }}
+        <div v-if="src.entities?.length" class="mb-2 flex flex-wrap gap-1"><AppTag v-for="entity in src.entities" :key="entity" variant="info">{{ entity }}</AppTag></div>
+        <div class="mb-2">{{ src.content }}</div>
+        <details v-if="src.relations?.length" class="mb-2"><summary class="cursor-pointer">实体关系（{{ src.relations.length }}）</summary><JsonViewer :value="src.relations" /></details>
+        <details v-if="extraMetadata(src)" class="mb-2"><summary class="cursor-pointer">更多元数据</summary><JsonViewer :value="extraMetadata(src)" /></details>
       </CollapsibleContent>
     </CollapsibleRoot>
   </div>
@@ -19,11 +23,17 @@
 <script setup lang="ts">
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'radix-vue'
 import { ChevronDown, FileText } from 'lucide-vue-next'
-import { AppTag } from '@/components/ui'
+import { AppTag, JsonViewer } from '@/components/ui'
 import type { RagSource } from '@/types'
 
 defineProps<{ sources: RagSource[] }>()
 function citationLabel(src: RagSource) {
   return [src.page_no != null ? `p.${src.page_no}` : '', src.sheet_name || '', src.start_offset != null && src.end_offset != null ? `${src.start_offset}-${src.end_offset}` : ''].filter(Boolean).join(' · ')
+}
+const known = new Set(['document_id', 'file_name', 'content', 'score', 'chunk_id', 'page_no', 'sheet_name', 'section_title', 'start_offset', 'end_offset', 'token_count', 'quote', 'source_kind', 'entities', 'relations', 'rerank_score', 'cited'])
+const sensitive = /(?:api[_-]?key|password|secret|authorization|access[_-]?token|credential)/i
+function extraMetadata(src: RagSource) {
+  const entries = Object.entries(src as unknown as Record<string, unknown>).filter(([key]) => !known.has(key) && !sensitive.test(key))
+  return entries.length ? Object.fromEntries(entries) : null
 }
 </script>

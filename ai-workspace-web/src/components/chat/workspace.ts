@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import type { RagSource } from '@/types'
 
 export type ConversationLike = { id: number; title: string; updateTime: string }
 export type ConversationGroup<T extends ConversationLike> = { key: 'today' | 'yesterday' | 'last7Days' | 'last30Days'; label: string; sessions: T[] }
@@ -18,6 +19,22 @@ export function groupConversations<T extends ConversationLike>(sessions: T[], no
 }
 
 export type InspectorKind = 'citation' | 'artifact' | 'memory' | 'retrieval'
+
+export function resetConversationContext(actions: { clearMemory: () => void; clearSources: () => void; resetArtifact: () => void; resetInspector: () => void }) {
+  actions.clearMemory()
+  actions.clearSources()
+  actions.resetArtifact()
+  actions.resetInspector()
+}
+
+export function shouldResetDeletedSession(currentId: number | null | undefined, deletedId: number) {
+  return currentId != null && currentId === deletedId
+}
+
+export function selectInspectorSources(live: RagSource[], messages: Array<{ sources?: RagSource[] }>) {
+  if (live.length) return live
+  return [...messages].reverse().find((message) => message.sources?.length)?.sources ?? []
+}
 
 export function createInspectorState() {
   const activeKind = ref<InspectorKind | null>(null)
