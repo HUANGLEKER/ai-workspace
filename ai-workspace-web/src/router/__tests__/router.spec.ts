@@ -8,7 +8,7 @@ vi.hoisted(() => {
   })
 })
 
-import { installAccessGuard } from '../index'
+import productionRouter, { installAccessGuard } from '../index'
 
 const View = { template: '<div />' }
 const adminPaths = ['/monitor', '/system/user', '/system/model', '/system/job']
@@ -46,6 +46,17 @@ function authStore(overrides: Partial<MockAuthStore> = {}): MockAuthStore {
 beforeEach(() => vi.restoreAllMocks())
 
 describe('router access guard', () => {
+  it.each([
+    ['/monitor', 'observability'],
+    ['/system/user', 'system'],
+    ['/system/model', 'system'],
+    ['/system/job', 'system']
+  ])('marks production route %s as admin-only in the %s domain', (path, domain) => {
+    const resolved = productionRouter.resolve(path)
+    expect(resolved.meta.requiresAdmin).toBe(true)
+    expect(resolved.meta.domain).toBe(domain)
+  })
+
   it('keeps an unauthenticated login request on the login page without fetching user info', async () => {
     const auth = authStore({ isLoggedIn: false, userInfo: null })
     const router = setup(auth)
