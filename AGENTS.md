@@ -22,6 +22,14 @@ AI Workspace 是三服务单体仓库：
 4. 涉及行为变更时先写测试；涉及跨服务变更时先列出所有消费者。
 5. 不修改或清理任务范围外文件，不使用破坏性 Git 命令。
 
+## Web 工作台边界
+
+- `ai-workspace-web/src/layout/index.vue` 组合全局工作台壳层；`ProductRail`、`GlobalHeader`、`DomainNav` 和 `ContextPanel` 分别负责产品域主导航、全局页头、域内导航与上下文详情。
+- 产品域导航只在 `ai-workspace-web/src/layout/navigation.ts` 定义，页面和壳层不得维护第二份入口配置。
+- 布局偏好由 `useWorkspacePreferences.ts` 统一读取、校验和持久化；新增偏好必须提供安全默认值并覆盖无效存储数据。
+- 页面迁移优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar`，并保持响应式、键盘操作、焦点管理与语义化标签。
+- 现代工作台当前只覆盖基础设施和全局壳层；不要据此假定所有业务页面已经迁移。
+
 ## 跨服务契约
 
 ### REST 与响应

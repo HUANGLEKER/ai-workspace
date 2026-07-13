@@ -29,14 +29,23 @@ pnpm build
 | `src/components/workflow/` | Workflow 画布与审批组件 |
 | `src/stores/` | Pinia 会话和全局状态 |
 | `src/composables/` | 可复用交互与流式渲染逻辑 |
+| `src/layout/index.vue` | 组合现代工作台全局壳层 |
+| `src/layout/components/` | `ProductRail`、`GlobalHeader`、`DomainNav` 和 `ContextPanel` |
 | `src/layout/navigation.ts` | 产品域导航的唯一配置入口 |
+| `src/layout/useWorkspacePreferences.ts` | 布局偏好校验、持久化与同步 |
 | `src/router/` | 路由和权限守卫 |
 | `src/utils/markdown*` | Markdown/Mermaid/高亮与 Worker 解析 |
 | `src/types/` | 全局类型和自动生成声明 |
 
 ## 页面与组件约定
 
-- 普通页面使用 `PageShell`、`PageHeader`、`PageToolbar` 组织结构。
+- 全局壳层由 `src/layout/index.vue` 组合，不在业务页面重复实现产品栏、全局页头或域内导航。
+- `ProductRail` 是产品域导航入口，`GlobalHeader` 展示全局页面上下文，`DomainNav` 展示当前产品域入口，`ContextPanel` 承载补充详情和操作。
+- 产品域导航只在 `src/layout/navigation.ts` 定义；新增、重命名或调整入口时同步导航测试和路由权限测试。
+- 布局偏好通过 `useWorkspacePreferences.ts` 管理；新增字段必须有安全默认值、无效值回退和持久化测试。
+- 普通页面使用 `PageShell`、`PageHeader`、`PageToolbar` 组织结构；数据概览和分栏场景优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 与 `MobileActionBar`。
+- 壳层和工作区原语必须保持桌面与移动端响应式行为、键盘操作、焦点管理、ARIA 语义和 reduced-motion 兼容。
+- 当前现代工作台阶段只完成基础设施与全局壳层；迁移页面时逐页验证，不得假定全部业务页面已经采用新原语。
 - 优先复用 `src/components/ui/` 并从 `index.ts` 导出；不要在业务页复制按钮、弹窗、表格、分页和反馈样式。
 - 跨模块展示优先复用：
   - `RunTimeline`：Agent Team / Workflow 步骤
