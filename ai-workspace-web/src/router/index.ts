@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationRaw, type RouteMeta } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import Layout from '@/layout/index.vue'
 
@@ -163,17 +163,37 @@ const router = createRouter({
   ]
 })
 
+export interface RouteAccessState {
+  isLoggedIn: boolean
+  hasUserInfo: boolean
+  isAdmin: boolean
+}
+
+interface RouteAccessTarget {
+  path: string
+  fullPath: string
+  meta: RouteMeta
+}
+
+export function resolveRouteAccess(to: RouteAccessTarget, state: RouteAccessState): RouteLocationRaw | undefined {
+  if (to.meta.requiresAuth === false) {
+    return to.path === '/login' && state.isLoggedIn ? '/' : undefined
+  }
+  if (!state.isLoggedIn) return { path: '/login', query: { redirect: to.fullPath } }
+  if (to.meta.requiresAdmin && !state.isAdmin) return '/dashboard'
+}
+
 router.beforeEach(async (to, _from, next) => {
   const authStore = useAuthStore()
 
-  if (to.meta.requiresAuth === false) {
-    if (to.path === '/login' && authStore.isLoggedIn) next('/')
+  if (to.meta.requiresAuth === false || !authStore.isLoggedIn) {
+    const decision = resolveRouteAccess(to, {
+      isLoggedIn: authStore.isLoggedIn,
+      hasUserInfo: Boolean(authStore.userInfo),
+      isAdmin: authStore.isAdmin
+    })
+    if (decision) next(decision)
     else next()
-    return
-  }
-
-  if (!authStore.isLoggedIn) {
-    next({ path: '/login', query: { redirect: to.fullPath } })
     return
   }
 
@@ -185,8 +205,13 @@ router.beforeEach(async (to, _from, next) => {
     }
   }
 
-  if (to.meta.requiresAdmin && !authStore.isAdmin) {
-    next('/dashboard')
+  const decision = resolveRouteAccess(to, {
+    isLoggedIn: authStore.isLoggedIn,
+    hasUserInfo: Boolean(authStore.userInfo),
+    isAdmin: authStore.isAdmin
+  })
+  if (decision) {
+    next(decision)
     return
   }
 

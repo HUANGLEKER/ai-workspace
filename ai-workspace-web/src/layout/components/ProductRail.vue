@@ -59,7 +59,7 @@ const handleDrawerKeydown = (event: KeyboardEvent) => {
 
 const RailBrand = defineComponent({
   props: { showLabel: { type: Boolean, default: true } },
-  setup: (componentProps) => () => h('div', { class: 'flex h-16 items-center gap-2.5 border-b border-line px-4' }, [h('div', { class: 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary' }, [h(ProductIcon, { class: 'h-5 w-5 text-primary-fg' })]), componentProps.showLabel ? h('span', { class: 'truncate text-sm font-semibold text-ink' }, 'AI Workspace') : null])
+  setup: (componentProps) => () => h('div', { class: 'flex h-[72px] items-center gap-2.5 border-b border-line px-4' }, [h('div', { class: 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary' }, [h(ProductIcon, { class: 'h-5 w-5 text-primary-fg' })]), componentProps.showLabel ? h('span', { class: 'truncate text-sm font-semibold text-ink' }, 'AI Workspace') : null])
 })
 const RailFooter = defineComponent({
   props: { showLabels: Boolean },

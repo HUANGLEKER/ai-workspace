@@ -59,7 +59,7 @@ pnpm build
   - `EvalMetricCard`：评测指标
 - 图标使用 `lucide-vue-next`，不要引入另一套图标库。
 - 新增全局组件后同步 `components/ui/index.ts`；仅在自动组件机制需要时更新 `src/types/components.d.ts`。
-- 导航按 Chat、Knowledge、Memory、Agent、Workflow、Evaluation、Plugin、Observability、System 产品域维护；管理员项同时受导航可见性与路由守卫保护。
+- 导航按 Home、Chat、Knowledge、Memory、Agent、Workflow、Evaluation、Extensions、Observability、System 产品域维护；管理员项同时受导航可见性与路由守卫保护。
 
 ## API 规则
 

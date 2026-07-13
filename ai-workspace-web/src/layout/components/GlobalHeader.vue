@@ -1,5 +1,5 @@
 <template>
-  <header class="flex h-16 shrink-0 items-center justify-between border-b border-line bg-surface-raised/95 px-4 backdrop-blur-xl sm:px-6">
+  <header class="flex h-[72px] shrink-0 items-center justify-between border-b border-line bg-surface-raised/95 px-4 backdrop-blur-xl sm:px-6">
     <div class="flex min-w-0 items-center gap-3">
       <button class="rounded-control p-2 text-ink-muted hover:bg-surface hover:text-ink md:hidden" aria-label="打开导航菜单" @click="$emit('toggleNav')"><Menu class="h-5 w-5" /></button>
       <h1 class="truncate text-sm font-semibold text-ink">{{ title }}</h1>

@@ -32,6 +32,15 @@ afterEach(() => {
 })
 
 describe('workspace shell accessibility', () => {
+  it('keeps the global header and product brand aligned at 72 pixels', async () => {
+    const headerHost = await mount(GlobalHeader, { title: '工作台' })
+    expect(headerHost.querySelector('header')?.classList.contains('h-[72px]')).toBe(true)
+
+    const railHost = await mount(ProductRail, { collapsed: false, mobileOpen: false })
+    const desktopRail = railHost.querySelector('aside.hidden')!
+    expect(desktopRail.firstElementChild?.classList.contains('h-[72px]')).toBe(true)
+  })
+
   it('keeps mobile labels visible when desktop rail is collapsed', async () => {
     const host = await mount(ProductRail, { collapsed: true, mobileOpen: true })
     const drawer = host.querySelector('[data-mobile-rail]')!
