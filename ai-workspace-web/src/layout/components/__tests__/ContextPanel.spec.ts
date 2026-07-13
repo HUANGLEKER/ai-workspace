@@ -153,4 +153,40 @@ describe('ContextPanel', () => {
     apps.pop()!.unmount()
     expect(document.body.style.overflow).toBe('auto')
   })
+
+  it('does not focus a modal that closes before its deferred focus runs', async () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const open = ref(false)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(ContextPanel, { open: open.value, title: '详情' }) })
+    app.mount(host)
+    apps.push(app)
+
+    open.value = true
+    await nextTick()
+    open.value = false
+    await nextTick()
+    expect(document.activeElement).toBe(trigger)
+    expect(document.body.style.overflow).not.toBe('hidden')
+  })
+
+  it('does not focus pinned content when overlay switches mode before deferred focus runs', async () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const mode = ref<'overlay' | 'pinned'>('overlay')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({ render: () => h(ContextPanel, { open: true, title: '详情', mode: mode.value }) })
+    app.mount(host)
+    apps.push(app)
+    mode.value = 'pinned'
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement).toBe(trigger)
+    expect(host.querySelector('[role="complementary"]')).not.toBeNull()
+  })
 })

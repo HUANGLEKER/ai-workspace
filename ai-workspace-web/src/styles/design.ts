@@ -21,7 +21,7 @@ export const pageWidths = {
 export const appShell = {
   rail: { desktop: 'w-[76px]', compact: 'w-[64px]' },
   topbar: 'h-[72px]',
-  contextPanel: { desktop: 'w-[380px]', wide: 'w-[440px]' }
+  contextPanel: { desktop: 'w-[380px]', responsive: 'w-full sm:w-[380px]', wide: 'w-[440px]' }
 } as const
 
 export const workspaceDensity = {

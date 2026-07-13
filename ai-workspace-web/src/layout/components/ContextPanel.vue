@@ -45,7 +45,7 @@ const titleId = `context-panel-title-${useId()}`
 const panel = ref<HTMLElement>()
 const previousFocus = ref<HTMLElement | null>(null)
 const teleported = computed(() => props.mode !== 'pinned')
-const panelWidth = `w-full sm:${appShell.contextPanel.desktop}`
+const panelWidth = appShell.contextPanel.responsive
 const focusableSelector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const focusable = () => Array.from(panel.value?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
 
@@ -58,7 +58,9 @@ function leaveModal() {
   previousFocus.value = null
 }
 
-watch(() => [props.open, props.mode] as const, async ([open, mode], previous) => {
+watch(() => [props.open, props.mode] as const, async ([open, mode], previous, onCleanup) => {
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
   const [wasOpen, wasMode] = previous ?? [false, 'pinned'] as const
   const isModal = modal(open, mode)
   const wasModal = modal(wasOpen, wasMode)
@@ -66,7 +68,8 @@ watch(() => [props.open, props.mode] as const, async ([open, mode], previous) =>
     previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
     lockBody(lockHolder)
     await nextTick()
-    ;(focusable()[0] ?? panel.value)?.focus()
+    if (cancelled || !modal(props.open, props.mode) || !panel.value?.isConnected) return
+    ;(focusable()[0] ?? panel.value).focus()
   } else if (!isModal && wasModal) {
     leaveModal()
   }

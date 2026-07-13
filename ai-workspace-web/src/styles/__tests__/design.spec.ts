@@ -17,6 +17,7 @@ describe('design system contract', () => {
     expect(appShell.rail.desktop).toBe('w-[76px]')
     expect(appShell.topbar).toBe('h-[72px]')
     expect(appShell.contextPanel.desktop).toBe('w-[380px]')
+    expect(appShell.contextPanel.responsive).toBe('w-full sm:w-[380px]')
     expect(workspaceDensity.comfortable).toBe('gap-6')
   })
 })
