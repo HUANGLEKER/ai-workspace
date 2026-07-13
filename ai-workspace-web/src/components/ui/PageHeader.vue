@@ -18,7 +18,7 @@
       </div>
     </div>
 
-    <div v-if="$slots.actions" data-page-header-actions class="flex shrink-0 flex-wrap items-center gap-2">
+    <div v-if="$slots.actions" role="group" data-page-header-actions aria-label="页面操作" class="flex shrink-0 flex-wrap items-center gap-2">
       <slot name="actions" />
     </div>
   </div>

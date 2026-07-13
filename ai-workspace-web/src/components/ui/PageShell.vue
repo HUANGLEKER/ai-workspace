@@ -27,8 +27,7 @@ const props = withDefaults(
   {
     maxWidth: 'wide',
     gap: 'md',
-    variant: 'standard',
-    density: 'comfortable'
+    variant: 'standard'
   }
 )
 
@@ -60,10 +59,12 @@ const variantClass = computed(
 )
 
 const densityClass = computed(
-  () =>
-    ({
+  () => {
+    if (!props.density) return ''
+    return ({
       compact: 'py-3',
       comfortable: 'py-6'
     })[props.density]
+  }
 )
 </script>
