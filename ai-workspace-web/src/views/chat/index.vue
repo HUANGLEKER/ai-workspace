@@ -179,9 +179,7 @@ onMounted(async () => {
 
 async function selectSession(session: ChatSession) {
   cancelFade()
-  memoryRefs.value = []
-  artifact.reset()
-  inspector.reset()
+  resetContext()
   await chatStore.selectSession(session)
   scrollToBottom()
 }

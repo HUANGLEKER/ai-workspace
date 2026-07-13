@@ -3,7 +3,7 @@
   <div
     data-artifact-panel
     class="flex h-full flex-col bg-white dark:bg-zinc-900"
-    :class="fullscreen ? 'fixed inset-0 z-50' : ''"
+    :class="fullscreen ? 'fixed inset-0 z-[7200]' : ''"
   >
     <!-- 顶栏：标题 + 标签页 + 操作（Copy / Download / 全屏 / 关闭） -->
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200/80 px-3 dark:border-zinc-800">
