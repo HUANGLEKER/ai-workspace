@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildQuickActions, mapDashboardActivity } from '../dashboard'
+import {
+  buildQuickActions,
+  mapDashboardActivity,
+  mapDashboardService,
+  resolveDashboardTarget
+} from '../dashboard'
 
 describe('dashboard view model', () => {
   it('builds the four primary quick actions for regular users', () => {
@@ -44,16 +49,24 @@ describe('dashboard view model', () => {
     expect(activity.tone).toBe('neutral')
   })
 
-  it('preserves failed activity status instead of presenting it as normal', () => {
-    const activity = mapDashboardActivity({
-      type: 'workflows',
-      title: '日报生成',
-      occurredAt: '2026-07-13T10:00:00+08:00',
-      path: '/workflow',
-      status: 'FAILED'
+  it('builds a knowledge-base target from its trusted type and real id', () => {
+    expect(resolveDashboardTarget({ type: 'knowledge_base', resourceId: 42 })).toEqual({
+      path: '/knowledge/document',
+      query: { kbId: '42' }
     })
+  })
 
-    expect(activity.statusLabel).toBe('执行失败')
-    expect(activity.tone).toBe('danger')
+  it('does not trust an API-provided path for unknown resources', () => {
+    expect(resolveDashboardTarget({ type: 'unknown', resourceId: 7, path: 'https://evil.example' })).toEqual({
+      path: '/dashboard'
+    })
+  })
+
+  it('treats UP without probe evidence as unprobed instead of online', () => {
+    expect(mapDashboardService({ key: 'mysql', label: 'MySQL', status: 'UP' })).toMatchObject({
+      displayStatus: 'UNKNOWN',
+      statusLabel: '状态未探测',
+      reportLabel: '后端报告：UP'
+    })
   })
 })

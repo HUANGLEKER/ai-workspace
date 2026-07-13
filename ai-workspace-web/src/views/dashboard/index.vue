@@ -51,7 +51,7 @@
             :icon="Clock3"
           >
             <template #actions>
-              <AppButton size="sm" :icon="ArrowRight" @click="router.push(item.path)">继续</AppButton>
+              <AppButton size="sm" :icon="ArrowRight" @click="router.push(resolveDashboardTarget({ type: item.type, resourceId: item.id }))">继续</AppButton>
             </template>
           </ResourceCard>
         </div>
@@ -89,7 +89,7 @@
           v-for="item in activityViews"
           :key="`${item.type}-${item.title}-${item.occurredAt}`"
           class="flex w-full items-center gap-4 border-b border-line px-5 py-4 text-left last:border-b-0 hover:bg-accent/50"
-          @click="router.push(item.path)"
+          @click="router.push(resolveDashboardTarget({ type: item.type, resourceId: item.resourceId }))"
         >
           <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control" :class="activityToneClass(item.tone)">
             <component :is="item.icon" class="h-4 w-4" />
@@ -98,23 +98,23 @@
             <span class="block truncate text-sm font-medium text-ink">{{ item.title || '未命名活动' }}</span>
             <span class="mt-0.5 block text-xs text-ink-muted">{{ item.kindLabel }} · {{ item.timeLabel }}</span>
           </span>
-          <AppTag v-if="item.statusLabel" variant="danger">{{ item.statusLabel }}</AppTag>
           <ArrowRight class="h-4 w-4 shrink-0 text-ink-muted" />
         </button>
       </AppCard>
     </ContentSection>
 
-    <ContentSection title="服务与用量" description="真实展示当前服务信号与个人资源用量；未知状态不会视为在线。">
+    <ContentSection title="服务与用量" description="展示后端返回的服务报告与个人资源用量。">
       <div class="grid gap-4 lg:grid-cols-2">
         <AppCard title="服务状态">
           <AppLoading v-if="loading" />
           <AppEmpty v-else-if="systemStatus.length === 0" description="暂未获取服务状态。" />
           <div v-else class="space-y-3">
-            <div v-for="service in systemStatus" :key="service.key" class="flex items-center justify-between gap-4 text-sm">
-              <span class="text-ink-muted">{{ service.label }}</span>
-              <AppTag :variant="service.status === 'UP' ? 'success' : service.status === 'DOWN' ? 'danger' : 'warning'">
-                {{ service.status === 'UP' ? '在线' : service.status === 'DOWN' ? '异常' : '未知' }}
-              </AppTag>
+            <div v-for="service in serviceViews" :key="service.key" class="flex items-center justify-between gap-4 text-sm">
+              <span>
+                <span class="block text-ink-muted">{{ service.label }}</span>
+                <span class="mt-0.5 block text-xs text-ink-muted">{{ service.reportLabel }}</span>
+              </span>
+              <AppTag :variant="service.displayStatus === 'DOWN' ? 'danger' : 'warning'">{{ service.statusLabel }}</AppTag>
             </div>
           </div>
         </AppCard>
@@ -157,14 +157,15 @@ import {
   StatStrip
 } from '@/components/ui'
 import { useAuthStore } from '@/stores/auth'
-import { buildQuickActions, mapDashboardActivity, type ActivityTone } from './dashboard'
+import { buildQuickActions, mapDashboardActivity, mapDashboardService, resolveDashboardTarget, type ActivityTone } from './dashboard'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const loading = ref(true)
 const errorMessage = ref('')
 const dashboardStats = ref<DashboardStats | null>(null)
-const recentWork = ref<DashboardRecentItem[]>([])
+type RecentWorkView = DashboardRecentItem & { type: string }
+const recentWork = ref<RecentWorkView[]>([])
 const activities = ref<DashboardActivity[]>([])
 const systemStatus = ref<DashboardSystemStatus[]>([])
 const agentCount = ref<number | null>(null)
@@ -173,7 +174,13 @@ const todayText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: '
 const greeting = new Date().getHours() < 12 ? '早上好' : new Date().getHours() < 18 ? '下午好' : '晚上好'
 const displayName = computed(() => authStore.userInfo?.nickname || authStore.userInfo?.username || '欢迎回来')
 const quickActions = computed(() => buildQuickActions(authStore.isAdmin))
-const activityViews = computed(() => activities.value.map(mapDashboardActivity))
+const activityViews = computed(() => activities.value.map((activity) => {
+  const recent = recentWork.value.find((item) =>
+    item.type === activity.type && item.title === activity.title && item.updatedAt === activity.occurredAt
+  )
+  return { ...mapDashboardActivity(activity), resourceId: recent?.id }
+}))
+const serviceViews = computed(() => systemStatus.value.map(mapDashboardService))
 
 const fmtTokens = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}k` : String(value)
 const knownValue = (value?: number | null) => value == null ? '—' : value
@@ -196,7 +203,6 @@ function formatRelative(value: string): string {
 }
 
 function activityToneClass(tone: ActivityTone): string {
-  if (tone === 'danger') return 'bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-300'
   if (tone === 'primary') return 'bg-violet-50 text-violet-600 dark:bg-violet-950/50 dark:text-violet-300'
   return 'bg-accent text-ink-muted'
 }
@@ -210,7 +216,10 @@ async function loadDashboard() {
   if (workspaceResult.status === 'fulfilled') {
     const workspace = workspaceResult.value
     agentCount.value = workspace.kpis.find((item) => item.key === 'agents')?.value ?? null
-    recentWork.value = Object.values(workspace.recent).flat().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 6)
+    recentWork.value = Object.entries(workspace.recent)
+      .flatMap(([type, items]) => items.map((item) => ({ ...item, type })))
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, 6)
     activities.value = workspace.activities ?? []
     systemStatus.value = workspace.systemStatus ?? []
   }
