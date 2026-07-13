@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory, type RouteLocationRaw, type RouteMeta } from 'vue-router'
+import { createRouter, createWebHistory, type Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import Layout from '@/layout/index.vue'
 
@@ -163,59 +163,38 @@ const router = createRouter({
   ]
 })
 
-export interface RouteAccessState {
+interface AccessAuthStore {
   isLoggedIn: boolean
-  hasUserInfo: boolean
+  userInfo: unknown
   isAdmin: boolean
+  fetchUserInfo: () => Promise<void>
 }
 
-interface RouteAccessTarget {
-  path: string
-  fullPath: string
-  meta: RouteMeta
-}
+export function installAccessGuard(targetRouter: Router, getAuthStore: () => AccessAuthStore = useAuthStore) {
+  targetRouter.beforeEach(async (to) => {
+    const authStore = getAuthStore()
 
-export function resolveRouteAccess(to: RouteAccessTarget, state: RouteAccessState): RouteLocationRaw | undefined {
-  if (to.meta.requiresAuth === false) {
-    return to.path === '/login' && state.isLoggedIn ? '/' : undefined
-  }
-  if (!state.isLoggedIn) return { path: '/login', query: { redirect: to.fullPath } }
-  if (to.meta.requiresAdmin && !state.isAdmin) return '/dashboard'
-}
-
-router.beforeEach(async (to, _from, next) => {
-  const authStore = useAuthStore()
-
-  if (to.meta.requiresAuth === false || !authStore.isLoggedIn) {
-    const decision = resolveRouteAccess(to, {
-      isLoggedIn: authStore.isLoggedIn,
-      hasUserInfo: Boolean(authStore.userInfo),
-      isAdmin: authStore.isAdmin
-    })
-    if (decision) next(decision)
-    else next()
-    return
-  }
-
-  if (!authStore.userInfo) {
-    try {
-      await authStore.fetchUserInfo()
-    } catch (err) {
-      console.warn('[router] failed to fetch user info', err)
+    if (to.meta.requiresAuth === false) {
+      return to.path === '/login' && authStore.isLoggedIn ? '/' : true
     }
-  }
 
-  const decision = resolveRouteAccess(to, {
-    isLoggedIn: authStore.isLoggedIn,
-    hasUserInfo: Boolean(authStore.userInfo),
-    isAdmin: authStore.isAdmin
+    if (!authStore.isLoggedIn) {
+      return { path: '/login', query: { redirect: to.fullPath } }
+    }
+
+    if (!authStore.userInfo) {
+      try {
+        await authStore.fetchUserInfo()
+      } catch (err) {
+        console.warn('[router] failed to fetch user info', err)
+      }
+    }
+
+    if (to.meta.requiresAdmin && !authStore.isAdmin) return '/dashboard'
+    return true
   })
-  if (decision) {
-    next(decision)
-    return
-  }
+}
 
-  next()
-})
+installAccessGuard(router)
 
 export default router
