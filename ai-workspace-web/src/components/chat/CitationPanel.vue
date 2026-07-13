@@ -11,9 +11,9 @@
       <CollapsibleContent force-mount class="mt-1 max-h-[200px] overflow-y-auto whitespace-pre-wrap rounded-xl bg-canvas px-3 py-2 text-sm leading-relaxed text-ink-muted data-[state=closed]:hidden">
         <div class="mb-2 flex flex-wrap gap-1"><AppTag v-if="src.section_title" variant="info">{{ src.section_title }}</AppTag><AppTag v-if="src.cited" variant="success">已引用</AppTag><AppTag v-if="src.score != null" variant="default">Score {{ src.score }}</AppTag><AppTag v-if="src.rerank_score != null" variant="default">Rerank {{ src.rerank_score }}</AppTag><AppTag v-if="src.token_count != null" variant="default">{{ src.token_count }} tokens</AppTag></div>
         <div v-if="src.quote" class="mb-2 border-l-2 border-primary pl-2 text-ink">{{ src.quote }}</div>
-        <div v-if="src.entities?.length" class="mb-2 flex flex-wrap gap-1"><AppTag v-for="entity in src.entities" :key="entity" variant="info">{{ entity }}</AppTag></div>
+        <div v-if="src.entities?.length" class="mb-2 flex flex-wrap gap-1"><template v-for="(entity, entityIndex) in sanitizedEntities(src)" :key="entityIndex"><AppTag v-if="typeof entity === 'string'" variant="info">{{ entity }}</AppTag><JsonViewer v-else :value="entity" /></template></div>
         <div class="mb-2">{{ src.content }}</div>
-        <details v-if="src.relations?.length" class="mb-2"><summary class="cursor-pointer">实体关系（{{ src.relations.length }}）</summary><JsonViewer :value="src.relations" /></details>
+        <details v-if="src.relations?.length" class="mb-2"><summary class="cursor-pointer">实体关系（{{ src.relations.length }}）</summary><JsonViewer :value="sanitizedRelations(src)" /></details>
         <details v-if="extraMetadata(src)" class="mb-2"><summary class="cursor-pointer">更多元数据</summary><JsonViewer :value="extraMetadata(src)" /></details>
       </CollapsibleContent>
     </CollapsibleRoot>
@@ -44,6 +44,12 @@ function sanitizeMetadata(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .filter(([key]) => !isSensitiveMetadataKey(key))
     .map(([key, nested]) => [key, sanitizeMetadata(nested)]))
+}
+function sanitizedRelations(src: RagSource) {
+  return sanitizeMetadata(src.relations) as Array<Record<string, unknown>>
+}
+function sanitizedEntities(src: RagSource) {
+  return sanitizeMetadata(src.entities) as unknown[]
 }
 function extraMetadata(src: RagSource) {
   const entries = Object.entries(src as unknown as Record<string, unknown>).filter(([key]) => !known.has(key))

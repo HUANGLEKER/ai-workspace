@@ -27,7 +27,7 @@ describe('context content', () => {
 
   it('renders complete citation metadata, entities and relations', async () => {
     const host = document.createElement('div'); document.body.appendChild(host)
-    const source = { document_id: 'd1', file_name: 'guide.pdf', content: 'content', score: 0.8, rerank_score: 0.9, section_title: 'Intro', token_count: 42, cited: true, source_kind: 'ocr', page_no: 2, quote: 'quote', entities: Array.from({ length: 8 }, (_, i) => `entity-${i}`), relations: [{ from: 'A', to: 'B', type: 'uses' }], tokenizer: 'visible-tokenizer', tokenCount: 17, safe_meta: { label: 'visible-meta', apiKey: 'hidden-api-key', nested: { access_token: 'hidden-token', cookie: 'hidden-cookie', client_secret: 'hidden-client-secret', private_key: 'hidden-private-key', 'x-api-key': 'hidden-x-api-key', clientCredential: 'hidden-client-credential' } }, refreshToken: 'hidden-refresh' }
+    const source = { document_id: 'd1', file_name: 'guide.pdf', content: 'content', score: 0.8, rerank_score: 0.9, section_title: 'Intro', token_count: 42, cited: true, source_kind: 'ocr', page_no: 2, quote: 'quote', entities: Array.from({ length: 8 }, (_, i) => `entity-${i}`), relations: [{ from: 'A', to: 'B', type: 'uses', apiKey: 'relation-api-key', nested: { access_token: 'relation-token', children: [{ password: 'relation-password', credential: 'relation-credential', client_secret: 'relation-secret' }] } }], tokenizer: 'visible-tokenizer', tokenCount: 17, safe_meta: { label: 'visible-meta', apiKey: 'hidden-api-key', nested: { access_token: 'hidden-token', cookie: 'hidden-cookie', client_secret: 'hidden-client-secret', private_key: 'hidden-private-key', 'x-api-key': 'hidden-x-api-key', clientCredential: 'hidden-client-credential' } }, refreshToken: 'hidden-refresh' }
     const app = createApp({ render: () => h(CitationPanel, { sources: [source] }) }); app.mount(host); apps.push(app)
     ;(host.querySelector('button') as HTMLElement).click(); await nextTick(); await nextTick()
     expect(host.textContent).toContain('Intro'); expect(host.textContent).toContain('0.9'); expect(host.textContent).toContain('42'); expect(host.textContent).toContain('已引用'); expect(host.textContent).toContain('entity-7'); expect(host.textContent).toContain('uses')
@@ -42,5 +42,10 @@ describe('context content', () => {
     expect(host.textContent).not.toContain('hidden-private-key')
     expect(host.textContent).not.toContain('hidden-x-api-key')
     expect(host.textContent).not.toContain('hidden-client-credential')
+    expect(host.textContent).not.toContain('relation-api-key')
+    expect(host.textContent).not.toContain('relation-token')
+    expect(host.textContent).not.toContain('relation-password')
+    expect(host.textContent).not.toContain('relation-credential')
+    expect(host.textContent).not.toContain('relation-secret')
   })
 })
