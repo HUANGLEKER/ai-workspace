@@ -44,7 +44,7 @@ flowchart LR
 
 ### 现代工作台基础
 
-Web 端已建立统一的现代工作台壳层。`ProductRail` 提供产品域主导航，`GlobalHeader` 与 `DomainNav` 展示当前页面和域内入口，`ContextPanel` 承载可访问的上下文详情；`ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar` 为后续页面迁移提供响应式内容原语。产品域导航集中维护，布局偏好可在本地持久化，并覆盖桌面折叠、移动抽屉、键盘操作和焦点管理等适配。
+Web 端已建立统一的现代工作台壳层，当前集成 `ProductRail`、`GlobalHeader` 与 `DomainNav`，分别提供产品域主导航、全局页面上下文和域内入口。`ContextPanel` 已作为可访问的上下文详情基础组件提供，但尚未接入业务页面，将在后续逐域迁移时使用；`ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar` 同样为后续页面迁移提供响应式内容原语。产品域导航集中维护，布局偏好可在本地持久化，并覆盖桌面折叠、移动抽屉、键盘操作和焦点管理等适配。
 
 当前阶段完成的是工作台基础设施与全局壳层，并不表示所有业务页面都已迁移到新原语。
 

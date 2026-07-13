@@ -24,7 +24,8 @@ AI Workspace 是三服务单体仓库：
 
 ## Web 工作台边界
 
-- `ai-workspace-web/src/layout/index.vue` 组合全局工作台壳层；`ProductRail`、`GlobalHeader`、`DomainNav` 和 `ContextPanel` 分别负责产品域主导航、全局页头、域内导航与上下文详情。
+- `ai-workspace-web/src/layout/index.vue` 当前组合 `ProductRail`、`GlobalHeader` 和 `DomainNav`，分别负责产品域主导航、全局页头与域内导航。
+- `ContextPanel` 是已提供的可复用上下文详情基础组件，尚未接入业务页面；后续逐域迁移时再按页面需求接入。
 - 产品域导航只在 `ai-workspace-web/src/layout/navigation.ts` 定义，页面和壳层不得维护第二份入口配置。
 - 布局偏好由 `useWorkspacePreferences.ts` 统一读取、校验和持久化；新增偏好必须提供安全默认值并覆盖无效存储数据。
 - 页面迁移优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar`，并保持响应式、键盘操作、焦点管理与语义化标签。

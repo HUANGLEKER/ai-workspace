@@ -40,7 +40,8 @@ pnpm build
 ## 页面与组件约定
 
 - 全局壳层由 `src/layout/index.vue` 组合，不在业务页面重复实现产品栏、全局页头或域内导航。
-- `ProductRail` 是产品域导航入口，`GlobalHeader` 展示全局页面上下文，`DomainNav` 展示当前产品域入口，`ContextPanel` 承载补充详情和操作。
+- `src/layout/index.vue` 当前集成 `ProductRail`、`GlobalHeader` 和 `DomainNav`，分别提供产品域导航、全局页面上下文与当前产品域入口。
+- `ContextPanel` 是已提供的可复用上下文详情基础组件，尚未接入业务页面；后续逐域迁移时再按页面需求接入。
 - 产品域导航只在 `src/layout/navigation.ts` 定义；新增、重命名或调整入口时同步导航测试和路由权限测试。
 - 布局偏好通过 `useWorkspacePreferences.ts` 管理；新增字段必须有安全默认值、无效值回退和持久化测试。
 - 普通页面使用 `PageShell`、`PageHeader`、`PageToolbar` 组织结构；数据概览和分栏场景优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 与 `MobileActionBar`。
