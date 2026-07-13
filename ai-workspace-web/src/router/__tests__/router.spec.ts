@@ -46,6 +46,14 @@ function authStore(overrides: Partial<MockAuthStore> = {}): MockAuthStore {
 beforeEach(() => vi.restoreAllMocks())
 
 describe('router access guard', () => {
+  it('keeps an unauthenticated login request on the login page without fetching user info', async () => {
+    const auth = authStore({ isLoggedIn: false, userInfo: null })
+    const router = setup(auth)
+    await router.push('/login')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(auth.fetchUserInfo).not.toHaveBeenCalled()
+  })
+
   it('redirects an unauthenticated protected request to login with its full path', async () => {
     const router = setup(authStore({ isLoggedIn: false, userInfo: null }))
     await router.push('/dashboard?tab=recent')
