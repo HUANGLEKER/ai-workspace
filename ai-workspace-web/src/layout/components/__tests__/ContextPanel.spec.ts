@@ -154,6 +154,42 @@ describe('ContextPanel', () => {
     expect(document.body.style.overflow).toBe('auto')
   })
 
+  it('keeps focus in the top modal when an underlying modal closes first', async () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const firstOpen = ref(true)
+    const secondOpen = ref(false)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp({
+      render: () => h('div', [
+        h(ContextPanel, { open: firstOpen.value, title: '一' }, { default: () => h('button', '一的操作') }),
+        h(ContextPanel, { open: secondOpen.value, title: '二' }, { default: () => h('button', '二的操作') })
+      ])
+    })
+    app.mount(host)
+    apps.push(app)
+    await nextTick()
+
+    secondOpen.value = true
+    await nextTick()
+    await nextTick()
+    const dialogs = document.body.querySelectorAll<HTMLElement>('[role="dialog"]')
+    const topDialog = dialogs[1]
+    expect(topDialog.contains(document.activeElement)).toBe(true)
+
+    firstOpen.value = false
+    await nextTick()
+    expect(topDialog.contains(document.activeElement)).toBe(true)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    secondOpen.value = false
+    await nextTick()
+    expect(document.activeElement).toBe(trigger)
+    expect(document.body.style.overflow).not.toBe('hidden')
+  })
+
   it('does not focus a modal that closes before its deferred focus runs', async () => {
     const trigger = document.createElement('button')
     document.body.appendChild(trigger)

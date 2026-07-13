@@ -43,7 +43,6 @@ const props = withDefaults(defineProps<{ open: boolean; title: string; mode?: Pa
 const emit = defineEmits<{ close: []; pinChange: [value: boolean] }>()
 const titleId = `context-panel-title-${useId()}`
 const panel = ref<HTMLElement>()
-const previousFocus = ref<HTMLElement | null>(null)
 const teleported = computed(() => props.mode !== 'pinned')
 const panelWidth = appShell.contextPanel.responsive
 const focusableSelector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -51,11 +50,11 @@ const focusable = () => Array.from(panel.value?.querySelectorAll<HTMLElement>(fo
 
 const modal = (open: boolean, mode: PanelMode) => open && mode !== 'pinned'
 const lockHolder = Symbol('context-panel')
+const modalToken = Symbol('context-panel-modal')
 
 function leaveModal() {
   unlockBody(lockHolder)
-  previousFocus.value?.focus()
-  previousFocus.value = null
+  leaveModalFocus(modalToken)
 }
 
 watch(() => [props.open, props.mode] as const, async ([open, mode], previous, onCleanup) => {
@@ -65,10 +64,11 @@ watch(() => [props.open, props.mode] as const, async ([open, mode], previous, on
   const isModal = modal(open, mode)
   const wasModal = modal(wasOpen, wasMode)
   if (isModal && !wasModal) {
-    previousFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    enterModalFocus(modalToken, document.activeElement instanceof HTMLElement ? document.activeElement : null)
     lockBody(lockHolder)
     await nextTick()
     if (cancelled || !modal(props.open, props.mode) || !panel.value?.isConnected) return
+    setModalPanel(modalToken, panel.value)
     ;(focusable()[0] ?? panel.value).focus()
   } else if (!isModal && wasModal) {
     leaveModal()
@@ -124,6 +124,44 @@ const PanelHeader = defineComponent({
 <script lang="ts">
 const scrollLockHolders = new Set<symbol>()
 let previousBodyOverflow = ''
+
+type ModalFocusEntry = {
+  token: symbol
+  previousFocus: HTMLElement | null
+  panel: HTMLElement | null
+}
+
+const modalFocusStack: ModalFocusEntry[] = []
+
+function enterModalFocus(token: symbol, previousFocus: HTMLElement | null) {
+  const existing = modalFocusStack.findIndex((entry) => entry.token === token)
+  if (existing !== -1) modalFocusStack.splice(existing, 1)
+  modalFocusStack.push({ token, previousFocus, panel: null })
+}
+
+function setModalPanel(token: symbol, panel: HTMLElement) {
+  const entry = modalFocusStack.find((candidate) => candidate.token === token)
+  if (entry) entry.panel = panel
+}
+
+function leaveModalFocus(token: symbol) {
+  const index = modalFocusStack.findIndex((entry) => entry.token === token)
+  if (index === -1) return
+  const wasTop = index === modalFocusStack.length - 1
+  const [entry] = modalFocusStack.splice(index, 1)
+
+  for (const candidate of modalFocusStack) {
+    if (candidate.previousFocus && entry.panel?.contains(candidate.previousFocus)) {
+      candidate.previousFocus = entry.previousFocus
+    }
+  }
+
+  if (!wasTop) return
+  const restoreTarget = entry.previousFocus?.isConnected
+    ? entry.previousFocus
+    : modalFocusStack.at(-1)?.panel
+  restoreTarget?.focus()
+}
 
 function lockBody(holder: symbol) {
   if (scrollLockHolders.has(holder)) return
