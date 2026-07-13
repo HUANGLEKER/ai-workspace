@@ -31,12 +31,18 @@ function citationLabel(src: RagSource) {
   return [src.page_no != null ? `p.${src.page_no}` : '', src.sheet_name || '', src.start_offset != null && src.end_offset != null ? `${src.start_offset}-${src.end_offset}` : ''].filter(Boolean).join(' · ')
 }
 const known = new Set(['document_id', 'file_name', 'content', 'score', 'chunk_id', 'page_no', 'sheet_name', 'section_title', 'start_offset', 'end_offset', 'token_count', 'quote', 'source_kind', 'entities', 'relations', 'rerank_score', 'cited'])
-const sensitiveKeys = new Set(['apikey', 'accesstoken', 'refreshtoken', 'idtoken', 'authorization', 'password', 'secret', 'cookie', 'setcookie', 'credential', 'credentials'])
+const safeMetadataKeys = new Set(['tokencount'])
+const sensitiveKeySuffixes = ['apikey', 'token', 'password', 'secret', 'authorization', 'cookie', 'credential', 'credentials', 'privatekey', 'encryptionkey', 'clientkey']
+function isSensitiveMetadataKey(key: string) {
+  const normalized = key.replace(/[-_]/g, '').toLowerCase()
+  if (safeMetadataKeys.has(normalized)) return false
+  return sensitiveKeySuffixes.some((suffix) => normalized === suffix || normalized.endsWith(suffix))
+}
 function sanitizeMetadata(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeMetadata)
   if (!value || typeof value !== 'object') return value
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key]) => !sensitiveKeys.has(key.replace(/[-_]/g, '').toLowerCase()))
+    .filter(([key]) => !isSensitiveMetadataKey(key))
     .map(([key, nested]) => [key, sanitizeMetadata(nested)]))
 }
 function extraMetadata(src: RagSource) {
