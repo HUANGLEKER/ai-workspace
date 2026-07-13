@@ -23,3 +23,13 @@ export function summarizeDocumentStatuses(documents: Array<{ status?: string | n
 export function resolveKnowledgeDocumentTarget(kb: { id: number; kbName: string }): RouteLocationRaw {
   return { path: '/knowledge/document', query: { kbId: String(kb.id), kbName: kb.kbName } }
 }
+
+export function getKnowledgeBaseSelectionLabel(kbName: string) {
+  return `选择${kbName}并查看文档`
+}
+
+export const KNOWLEDGE_REBUILD_CONFIRMATION = {
+  title: '重建全部文档',
+  message: '将重新处理当前知识库的所有文档，可能耗时较长，确认继续？',
+  confirmText: '确认重建全部'
+} as const

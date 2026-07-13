@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { mapDocumentStatus, resolveKnowledgeDocumentTarget, summarizeDocumentStatuses } from '../workspace'
+import {
+  KNOWLEDGE_REBUILD_CONFIRMATION,
+  getKnowledgeBaseSelectionLabel,
+  mapDocumentStatus,
+  resolveKnowledgeDocumentTarget,
+  summarizeDocumentStatuses
+} from '../workspace'
 
 describe('knowledge workspace helpers', () => {
   it.each([
@@ -26,5 +32,16 @@ describe('knowledge workspace helpers', () => {
       path: '/knowledge/document',
       query: { kbId: '42', kbName: '产品知识库' }
     })
+  })
+
+  it('describes selection as an explicit accessible document action', () => {
+    expect(getKnowledgeBaseSelectionLabel('产品知识库')).toBe('选择产品知识库并查看文档')
+  })
+
+  it('states that rebuild is a confirmed whole-knowledge-base operation', () => {
+    expect(KNOWLEDGE_REBUILD_CONFIRMATION.title).toBe('重建全部文档')
+    expect(KNOWLEDGE_REBUILD_CONFIRMATION.message).toContain('所有文档')
+    expect(KNOWLEDGE_REBUILD_CONFIRMATION.message).toContain('重新处理')
+    expect(KNOWLEDGE_REBUILD_CONFIRMATION.confirmText).toBe('确认重建全部')
   })
 })

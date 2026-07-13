@@ -21,9 +21,10 @@
       <template #main>
         <ContentSection title="知识库与文档" description="减少列表到详情的往返，文档状态在选择后直接呈现。">
           <div v-if="filteredKnowledgeBases.length" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <ResourceCard v-for="kb in filteredKnowledgeBases" :key="kb.id" :title="kb.kbName" :description="kb.description || '暂无描述'" :icon="BookOpen" :class="selectedKb?.id === kb.id ? 'ring-2 ring-accent' : ''" @click="selectKnowledgeBase(kb)">
+            <ResourceCard v-for="kb in filteredKnowledgeBases" :key="kb.id" :title="kb.kbName" :description="kb.description || '暂无描述'" :icon="BookOpen" :class="selectedKb?.id === kb.id ? 'ring-2 ring-accent' : ''">
               <template #meta><span>{{ kb.documentCount ?? '—' }} 个文档</span><span>{{ formatDate(kb.createTime) }}</span></template>
               <template #actions>
+                <AppButton size="sm" variant="primary" :icon="ScanSearch" :aria-label="getKnowledgeBaseSelectionLabel(kb.kbName)" @click="selectKnowledgeBase(kb)">选择查看文档</AppButton>
                 <AppButton size="sm" :icon="FileText" @click.stop="goDocuments(kb)">管理文档</AppButton>
                 <AppButton size="sm" :icon="Pencil" @click.stop="openEditDialog(kb)">编辑</AppButton>
                 <AppButton size="sm" variant="danger-ghost" :icon="Trash2" @click.stop="handleDelete(kb.id)">删除</AppButton>
@@ -65,11 +66,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, BookOpen, CircleCheckBig, Clock3, Files, FileText, Library, PanelRight, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, BookOpen, CircleCheckBig, Clock3, Files, FileText, Library, PanelRight, Pencil, Plus, RefreshCcw, ScanSearch, Trash2 } from 'lucide-vue-next'
 import type { KbDocument, KnowledgeBase } from '@/types'
 import { createKnowledgeBase, deleteKnowledgeBase, listDocuments, listKnowledgeBases, updateKnowledgeBase } from '@/api/kb'
 import { AppButton, AppCard, AppDialog, AppEmpty, AppFormItem, AppInput, AppLoading, AppTable, AppTag, AppTextarea, ContentSection, MetricCard, PageHeader, PageShell, PageToolbar, ResourceCard, SplitWorkspace, StatStrip, confirm, toast, type TableColumn } from '@/components/ui'
-import { mapDocumentStatus, resolveKnowledgeDocumentTarget, summarizeDocumentStatuses } from '../workspace'
+import { getKnowledgeBaseSelectionLabel, mapDocumentStatus, resolveKnowledgeDocumentTarget, summarizeDocumentStatuses } from '../workspace'
 
 const router = useRouter()
 const loading = ref(false), documentsLoading = ref(false), submitting = ref(false), dialogVisible = ref(false)
