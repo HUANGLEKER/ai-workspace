@@ -17,13 +17,14 @@ export function createEvaluationWorkspace() {
     return !disposed && generations.get(ticket.channel) === ticket.generation
   }
   function dispose() { disposed = true; generations.clear() }
+  function isAlive() { return !disposed }
   function isSubmitting(key: string) { return mutations.has(key) }
   function runMutation<T>(key: string, action: () => Promise<T>): Promise<T> | null {
     if (mutations.has(key)) return null
     mutations.add(key)
     return action().finally(() => mutations.delete(key))
   }
-  return { begin, isCurrent, dispose, isSubmitting, runMutation }
+  return { begin, isCurrent, dispose, isAlive, isSubmitting, runMutation }
 }
 
 const optional = (value: string | undefined) => value?.trim() || undefined

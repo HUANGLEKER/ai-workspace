@@ -9,9 +9,13 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.hoisted(() => Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }))
 vi.mock('@/api/eval', () => mocks)
-vi.mock('@/components/ui', async (original) => ({ ...await original<typeof import('@/components/ui')>(), toast: mocks.toast }))
+vi.mock('@/components/ui', async (original) => {
+  const actual = await original<typeof import('@/components/ui')>(), { defineComponent, h } = await import('vue')
+  return { ...actual, toast: mocks.toast, AppSelect: defineComponent({ props: ['modelValue', 'options', 'numeric'], emits: ['update:modelValue', 'change'], setup(props, { emit }) { return () => h('select', { value: props.modelValue, onChange: (event: Event) => { const raw = (event.target as HTMLSelectElement).value; const value = props.numeric ? Number(raw) : raw; emit('update:modelValue', value); emit('change', value) } }, props.options?.map((option: any) => h('option', { value: option.value }, option.label))) } }) }
+})
 
 import DatasetList from '../DatasetList.vue'
+import ExperimentList from '../ExperimentList.vue'
 import ExperimentReport from '../ExperimentReport.vue'
 
 const apps: ReturnType<typeof createApp>[] = []
@@ -47,6 +51,53 @@ describe('evaluation dataset page', () => {
     expect(mocks.getEvalCases.mock.calls.map((call: unknown[]) => call[0])).toEqual([1, 2])
     expect(document.body.textContent).toContain('B · 用例')
   })
+
+  it.each(['resolve', 'reject'] as const)('does not settle dataset creation after unmount when it later %s', async outcome => {
+    const pending = deferred<any>(); mocks.addEvalDataset.mockReturnValue(pending.promise)
+    const { host } = await mount(DatasetList, '/evaluation/dataset')
+    clickByText(host, '创建数据集'); await flush()
+    const input = document.body.querySelector<HTMLInputElement>('input')!; input.value = 'New'; input.dispatchEvent(new Event('input', { bubbles: true }))
+    clickByText(document.body, '保存'); await flush()
+    apps.pop()!.unmount(); host.remove()
+    outcome === 'resolve' ? pending.resolve({}) : pending.reject(new Error('late'))
+    await flush(); await flush()
+    expect(mocks.toast.success).not.toHaveBeenCalled(); expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.getEvalDatasets).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the dataset form on mutation failure without reporting success', async () => {
+    mocks.addEvalDataset.mockRejectedValue(new Error('offline'))
+    const { host } = await mount(DatasetList, '/evaluation/dataset')
+    clickByText(host, '创建数据集'); await flush()
+    const input = document.body.querySelector<HTMLInputElement>('input')!; input.value = 'Keep me'; input.dispatchEvent(new Event('input', { bubbles: true }))
+    clickByText(document.body, '保存'); await flush(); await flush()
+    expect(document.body.textContent).toContain('创建数据集'); expect(input.value).toBe('Keep me')
+    expect(mocks.toast.success).not.toHaveBeenCalled(); expect(mocks.toast.error).toHaveBeenCalledWith('创建失败，请重试')
+  })
+
+  it('restores focus to the dialog opener after cancellation', async () => {
+    const { host } = await mount(DatasetList, '/evaluation/dataset')
+    const opener = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === '创建数据集') as HTMLButtonElement
+    opener.focus(); opener.click(); await flush(); clickByText(document.body, '取消'); await flush()
+    expect(document.activeElement).toBe(opener)
+  })
+})
+
+describe('evaluation experiment page', () => {
+  beforeEach(() => { mocks.getEvalExperiments.mockResolvedValue({ records: [], total: 0 }); mocks.getEvalDatasets.mockResolvedValue({ records: [{ id: 1, name: 'A', datasetType: 'rag' }], total: 1 }) })
+  it.each(['resolve', 'reject'] as const)('does not settle experiment run after unmount when it later %s', async outcome => {
+    const pending = deferred<any>(); mocks.runEvalExperiment.mockReturnValue(pending.promise)
+    const { host } = await mount(ExperimentList, '/evaluation/experiment')
+    clickByText(host, '运行实验'); await flush()
+    const selects = document.body.querySelectorAll<HTMLSelectElement>('select'); selects[1].value = '1'; selects[1].dispatchEvent(new Event('change', { bubbles: true }))
+    const input = document.body.querySelector<HTMLInputElement>('input[type="number"]')!; input.value = '9'; input.dispatchEvent(new Event('input', { bubbles: true }))
+    clickByText(document.body, '启动实验'); await flush()
+    apps.pop()!.unmount(); host.remove()
+    outcome === 'resolve' ? pending.resolve({}) : pending.reject(new Error('late'))
+    await flush(); await flush()
+    expect(mocks.toast.success).not.toHaveBeenCalled(); expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.getEvalExperiments).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('evaluation report page', () => {
@@ -65,5 +116,17 @@ describe('evaluation report page', () => {
     expect(document.body.textContent).toContain('评测报告 #8')
     expect(document.body.textContent).not.toContain('9.0000')
     expect(document.body.textContent).not.toContain('old failure')
+  })
+
+  it.each(['resolve', 'reject'] as const)('restores compare loading after a same-baseline fast double click later %s', async outcome => {
+    const pending = deferred<any>(); mocks.compareEvalExperiments.mockReturnValue(pending.promise)
+    await mount(ExperimentReport, '/evaluation/experiment/7', '/evaluation/experiment/:id')
+    const input = document.body.querySelector<HTMLInputElement>('input[placeholder="基线实验 ID"]')!; input.value = '2'; input.dispatchEvent(new Event('input', { bubbles: true }))
+    const button = [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === '对比') as HTMLButtonElement
+    button.click(); button.click(); await flush()
+    expect(mocks.compareEvalExperiments).toHaveBeenCalledTimes(1)
+    outcome === 'resolve' ? pending.resolve({ scoreDelta: 1, latencyDeltaMs: 0, betterExperimentId: 7 }) : pending.reject(new Error('failed'))
+    await flush(); await flush()
+    expect(button.disabled).toBe(false)
   })
 })
