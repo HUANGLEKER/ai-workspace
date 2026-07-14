@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createImmersiveDialogController, createWorkflowWorkspaceState, submitWorkflowMutation, toWorkflowMutationPayload } from '../workspace'
+import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, submitWorkflowMutation, toWorkflowMutationPayload } from '../workspace'
+
+describe('immersive canvas viewport', () => {
+  it('allows both horizontal and vertical scrolling on short mobile viewports', () => {
+    expect(immersiveCanvasViewportClass).toContain('overflow-auto')
+    expect(immersiveCanvasViewportClass).not.toContain('overflow-x-auto')
+    expect(immersiveCanvasViewportClass).toContain('min-h-0')
+  })
+})
 
 describe('createWorkflowWorkspaceState', () => {
   it('opens each workflow context without coupling panel visibility to its content', () => {

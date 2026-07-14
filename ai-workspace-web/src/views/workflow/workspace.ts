@@ -6,6 +6,7 @@ export type WorkflowRunToken = { workflowId: number; generation: number }
 export type WorkflowRequestChannel = 'workflows' | 'runs' | 'approvals' | 'steps' | 'models'
 export type WorkflowRequestTicket = { channel: WorkflowRequestChannel; generation: number; contextGeneration: number; id: number | null }
 export type WorkflowMutationPayload = Pick<Workflow, 'name' | 'description' | 'definition' | 'model' | 'enabled'>
+export const immersiveCanvasViewportClass = 'min-h-0 flex-1 overflow-auto overscroll-contain'
 
 export function toWorkflowMutationPayload(source: Workflow): WorkflowMutationPayload {
   return {

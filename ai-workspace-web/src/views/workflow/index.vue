@@ -18,7 +18,7 @@
         <div><h2 id="workflow-canvas-title" class="text-lg font-semibold text-ink">工作流编排画布</h2><p class="text-sm text-ink-muted">画布草稿会持续保留，完成后返回表单保存。</p></div>
         <AppButton variant="primary" @click="closeCanvas">完成编排</AppButton>
       </header>
-      <div class="min-h-0 flex-1 overflow-x-auto"><WorkflowCanvas v-model="formDefinition" immersive /></div>
+      <div :class="immersiveCanvasViewportClass"><WorkflowCanvas v-model="formDefinition" immersive /></div>
     </div>
 
     <SplitWorkspace aside-width="lg">
@@ -108,7 +108,7 @@ import { normalizeTimelineStep } from '@/components/ui/display'
 import { AppButton, AppDialog, AppEmpty, AppFormItem, AppInput, AppLoading, AppRadioGroup, AppSelect, AppSwitch, AppTabs, AppTag, AppTextarea, ContentSection, PageHeader, PageShell, SplitWorkspace, confirm, toast } from '@/components/ui'
 import { addWorkflow, approveWorkflowApproval, cancelWorkflowRun, deleteWorkflow, listWorkflowApprovals, listWorkflowRunSteps, listWorkflows, pageWorkflowRuns, rejectWorkflowApproval, retryWorkflowRun, runWorkflow, updateWorkflow, type Workflow as WorkflowType, type WorkflowApproval, type WorkflowRunRecord } from '@/api/workflow'
 import { listModels } from '@/api/chat'
-import { createImmersiveDialogController, createWorkflowWorkspaceState, submitWorkflowMutation, toWorkflowMutationPayload } from './workspace'
+import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, submitWorkflowMutation, toWorkflowMutationPayload } from './workspace'
 
 const panel = createWorkflowWorkspaceState()
 const activeTab = ref('workflows')
