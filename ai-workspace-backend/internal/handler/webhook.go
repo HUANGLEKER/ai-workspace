@@ -17,7 +17,7 @@ func ListWebhookEndpoints(c *gin.Context) {
 		common.ServerError(c, err.Error())
 		return
 	}
-	common.OK(c, items)
+	common.OK(c, newWebhookEndpointResponses(items))
 }
 
 func AddWebhookEndpoint(c *gin.Context) {
@@ -30,7 +30,7 @@ func AddWebhookEndpoint(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
-	common.OK(c, endpoint)
+	common.OK(c, newWebhookEndpointResponse(endpoint))
 }
 
 func DeleteWebhookEndpoint(c *gin.Context) {
