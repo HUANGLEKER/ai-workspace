@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, submitWorkflowMutation, toWorkflowMutationPayload } from '../workspace'
+import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, settleWorkflowMutation, submitWorkflowMutation, toWorkflowMutationPayload } from '../workspace'
 
 describe('immersive canvas viewport', () => {
   it('allows both horizontal and vertical scrolling on short mobile viewports', () => {
@@ -62,7 +62,7 @@ describe('createWorkflowWorkspaceState', () => {
     expect(workspace.runOutput.value).toBe('current B')
   })
 
-  it('invalidates runs and request tickets on context changes and disposal', () => {
+  it('keeps the active run across panel changes while invalidating request tickets', () => {
     const workspace = createWorkflowWorkspaceState()
     workspace.open('run', 7)
     const run = workspace.beginRun(7)
@@ -72,12 +72,22 @@ describe('createWorkflowWorkspaceState', () => {
     workspace.open('steps', 31)
     expect(workspace.acceptRequest(listTicket, 'workflows')).toBe(false)
     expect(workspace.acceptRequest(stepsTicket, 'steps', 31)).toBe(false)
-    workspace.failRun(run, 'late failure')
-    expect(workspace.runError.value).toBe('')
+    workspace.completeRun(run, 'completed', 'finished in background')
+    expect(workspace.runOutput.value).toBe('finished in background')
+    expect(workspace.running.value).toBe(false)
 
     const nextTicket = workspace.issueRequest('steps', 31)
     workspace.dispose()
     expect(workspace.acceptRequest(nextTicket, 'steps', 31)).toBe(false)
+  })
+
+  it('ignores a running response only after disposal', () => {
+    const workspace = createWorkflowWorkspaceState()
+    workspace.open('run', 7)
+    const run = workspace.beginRun(7)
+    workspace.dispose()
+    workspace.completeRun(run, 'completed', 'late')
+    expect(workspace.runOutput.value).toBe('')
   })
 
   it('clears prior success when a new attempt starts and reports current failure honestly', () => {
@@ -121,6 +131,10 @@ describe('workflow mutation payload', () => {
 
     expect(update).toHaveBeenCalledWith({ id: 9, name: 'Edited', description: undefined, definition: undefined, model: undefined, enabled: 1 })
     expect(add).toHaveBeenCalledWith({ name: 'New', description: undefined, definition: undefined, model: undefined, enabled: 1 })
+  })
+
+  it('settles rejected mutations without leaking an unhandled rejection', async () => {
+    await expect(settleWorkflowMutation(() => Promise.reject(new Error('denied')))).resolves.toBe(false)
   })
 })
 

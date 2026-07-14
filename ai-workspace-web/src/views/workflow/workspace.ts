@@ -28,6 +28,15 @@ export async function submitWorkflowMutation(
   return api.update({ id: editingId, ...payload })
 }
 
+export async function settleWorkflowMutation(action: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await action()
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function createWorkflowWorkspaceState() {
   const openState = ref(false)
   const kind = ref<WorkflowPanelKind>('definition')
@@ -53,7 +62,6 @@ export function createWorkflowWorkspaceState() {
   function open(nextKind: WorkflowPanelKind, nextId: number | null = null) {
     if (kind.value !== nextKind || id.value !== nextId) {
       contextGeneration++
-      invalidateRun()
     }
     kind.value = nextKind
     id.value = nextId
