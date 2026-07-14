@@ -29,7 +29,7 @@
           {{ s.transport === 'sse' ? s.url : s.command }}
         </p>
         <div class="mt-4 flex gap-1 border-t border-zinc-200/80 dark:border-zinc-800 pt-3">
-          <AppButton size="sm" variant="ghost" :icon="Zap" :loading="testingId === s.id" @click="handleTest(s.id!)">测试</AppButton>
+          <AppButton size="sm" variant="ghost" :icon="Zap" :loading="testingIds.has(s.id!)" @click="handleTest(s.id!)">测试</AppButton>
           <AppButton size="sm" variant="ghost" :icon="Pencil" @click="openDialog(s)">编辑</AppButton>
           <AppButton size="sm" variant="danger-ghost" :icon="Trash2" @click="handleDelete(s.id!)">删除</AppButton>
         </div>
@@ -105,7 +105,7 @@ const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', la
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
 const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
-const testingId = ref<number | null>(null)
+const testingIds = ref(new Set<number>())
 const servers = ref<McpServer[]>([])
 const dialogVisible = ref(false)
 const editing = ref<McpServer | null>(null)
@@ -154,7 +154,9 @@ async function handleSubmit() {
     else { await addMcpServer(payload); toast.success('创建成功') }
     dialogVisible.value = false
     load()
-    } catch { } finally { submitting.value = false }
+    } catch (error) {
+      if (error instanceof Error) toast.warning(error.message)
+    } finally { submitting.value = false }
   })
 }
 
@@ -168,7 +170,7 @@ async function handleDelete(id: number) {
 
 async function handleTest(id: number) {
   await mutations.run(`mcp:test:${id}`, async () => {
-    testingId.value = id
+    testingIds.value = new Set(testingIds.value).add(id)
     try {
     const res = await testMcpServer(id)
     if (res.reachable) {
@@ -176,7 +178,11 @@ async function handleTest(id: number) {
     } else {
       toast.warning(`连通失败：${res.message}`)
     }
-    } catch { } finally { testingId.value = null }
+    } catch { } finally {
+      const next = new Set(testingIds.value)
+      next.delete(id)
+      testingIds.value = next
+    }
   })
 }
 </script>

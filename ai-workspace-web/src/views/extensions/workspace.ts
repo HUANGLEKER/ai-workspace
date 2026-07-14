@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import type { McpServer } from '@/api/mcp'
 import type { PluginManifest } from '@/api/plugin'
 import type { Tool } from '@/api/tool'
-import type { WebhookEndpoint } from '@/api/webhook'
+import type { WebhookEndpointInput } from '@/api/webhook'
 
 export function createLatestRequest<T>() {
   const loading = ref(false)
@@ -46,11 +46,33 @@ export function toToolPayload(tool: Tool): Tool {
 
 export function toMcpPayload(server: McpServer): McpServer {
   const transport = server.transport === 'stdio' ? 'stdio' : 'sse'
-  const config = transport === 'sse' && /"env"|"args"/.test(server.config ?? '') ? '' : (server.config ?? '')
+  const config = parseMcpConfig(transport, server.config ?? '')
   return { ...(server.id == null ? {} : { id: server.id }), name: server.name.trim(), description: server.description ?? '', transport, url: transport === 'sse' ? (server.url ?? '') : '', command: transport === 'stdio' ? (server.command ?? '') : '', config, enabled: server.enabled ?? 1 }
 }
 
-export function toWebhookPayload(endpoint: WebhookEndpoint): WebhookEndpoint {
+export function parseMcpConfig(transport: 'sse' | 'stdio', text: string): string {
+  if (!text.trim()) return ''
+  let raw: unknown
+  try { raw = JSON.parse(text) } catch { throw new Error('配置必须是合法 JSON') }
+  if (!isRecord(raw)) throw new Error('配置必须是 JSON 对象')
+  if (transport === 'sse') {
+    if (raw.headers == null) return '{}'
+    if (!isRecord(raw.headers) || Object.values(raw.headers).some(value => typeof value !== 'string')) throw new Error('SSE headers 必须是字符串键值对象')
+    return JSON.stringify({ headers: raw.headers })
+  }
+  const result: Record<string, unknown> = {}
+  if (raw.args != null) {
+    if (!Array.isArray(raw.args) || raw.args.some(value => typeof value !== 'string')) throw new Error('stdio args 必须是字符串数组')
+    result.args = raw.args
+  }
+  if (raw.env != null) {
+    if (!isRecord(raw.env) || Object.values(raw.env).some(value => typeof value !== 'string')) throw new Error('stdio env 必须是字符串键值对象')
+    result.env = raw.env
+  }
+  return JSON.stringify(result)
+}
+
+export function toWebhookPayload(endpoint: WebhookEndpointInput): WebhookEndpointInput {
   return { name: endpoint.name.trim(), path: endpoint.path.trim(), eventType: endpoint.eventType.trim(), secret: endpoint.secret, targetType: 'workflow', targetId: endpoint.targetId, status: endpoint.status ?? 1 }
 }
 
@@ -99,17 +121,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-const SECRET_KEYS = /secret|authorization|token|api[_-]?key|password/i
-function stripSecrets(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripSecrets)
-  if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([key]) => !SECRET_KEYS.test(key)).map(([key, item]) => [key, stripSecrets(item)]))
-}
-
 export function sanitizeWebhookEvent<T extends { payload?: string; errorMsg?: string }>(event: T): T {
-  let payload = event.payload
-  if (payload) {
-    try { payload = JSON.stringify(stripSecrets(JSON.parse(payload)), null, 2) } catch { if (SECRET_KEYS.test(payload)) payload = '敏感载荷已隐藏' }
-  }
-  return { ...event, payload, errorMsg: event.errorMsg && SECRET_KEYS.test(event.errorMsg) ? '敏感错误信息已隐藏' : event.errorMsg }
+  return { ...event, payload: event.payload ? '已隐藏' : event.payload, errorMsg: event.errorMsg ? '已隐藏' : event.errorMsg }
 }

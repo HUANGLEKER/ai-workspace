@@ -3,6 +3,7 @@ import {
   createLatestRequest,
   createMutationGuard,
   parsePluginManifest,
+  parseMcpConfig,
   sanitizeWebhookEvent,
   toMcpPayload,
   toToolPayload,
@@ -38,11 +39,11 @@ describe('extensions workspace contracts', () => {
   it('whitelists tool, mcp and webhook mutation DTOs', () => {
     expect(toToolPayload({ id: 1, name: 't', toolType: 'http', endpoint: '/x', config: '{}', enabled: 1, createTime: 'private' })).toEqual({ id: 1, name: 't', description: '', toolType: 'http', endpoint: '/x', config: '{}', enabled: 1 })
     expect(toMcpPayload({ id: 2, name: 'm', transport: 'sse', url: '/sse', command: 'leak', config: '{"headers":{}}', enabled: 1, createTime: 'private' })).toEqual({ id: 2, name: 'm', description: '', transport: 'sse', url: '/sse', command: '', config: '{"headers":{}}', enabled: 1 })
-    expect(toWebhookPayload({ id: 3, name: 'w', path: 'hook', eventType: 'push', secret: 'secret', targetType: 'workflow', targetId: 9, status: 1, createTime: 'private' })).toEqual({ name: 'w', path: 'hook', eventType: 'push', secret: 'secret', targetType: 'workflow', targetId: 9, status: 1 })
+    expect(toWebhookPayload({ name: 'w', path: 'hook', eventType: 'push', secret: 'secret', targetType: 'workflow', targetId: 9, status: 1 })).toEqual({ name: 'w', path: 'hook', eventType: 'push', secret: 'secret', targetType: 'workflow', targetId: 9, status: 1 })
   })
 
   it('clears transport-inapplicable MCP fields', () => {
-    expect(toMcpPayload({ name: 'sse', transport: 'sse', url: '/sse', command: 'npx', config: '{"env":{"TOKEN":"x"}}' })).toMatchObject({ command: '', config: '' })
+    expect(toMcpPayload({ name: 'sse', transport: 'sse', url: '/sse', command: 'npx', config: '{"env":{"TOKEN":"x"}}' })).toMatchObject({ command: '', config: '{}' })
     expect(toMcpPayload({ name: 'stdio', transport: 'stdio', url: '/secret-url', command: 'npx', config: '{"args":[]}' })).toMatchObject({ url: '' })
   })
 
@@ -56,6 +57,14 @@ describe('extensions workspace contracts', () => {
   })
 
   it('removes webhook secrets recursively before event display', () => {
-    expect(sanitizeWebhookEvent({ payload: '{"secret":"x","nested":{"authorization":"Bearer x","ok":1}}', errorMsg: 'failed secret=x' })).toEqual({ payload: '{\n  "nested": {\n    "ok": 1\n  }\n}', errorMsg: '敏感错误信息已隐藏' })
+    expect(sanitizeWebhookEvent({ payload: '{"ok":1,"note":"Bearer abc.def.ghi"}', errorMsg: 'plain unkeyed token abc.def.ghi' })).toEqual({ payload: '已隐藏', errorMsg: '已隐藏' })
+  })
+
+  it('parses MCP config by transport without dropping valid headers', () => {
+    expect(parseMcpConfig('sse', '{"headers":{"Authorization":"Bearer {{token}}"},"env":{"BAD":"x"}}')).toBe('{"headers":{"Authorization":"Bearer {{token}}"}}')
+    expect(parseMcpConfig('stdio', '{"args":["serve"],"env":{"MODE":"safe"},"headers":{"BAD":"x"}}')).toBe('{"args":["serve"],"env":{"MODE":"safe"}}')
+    expect(() => parseMcpConfig('sse', '{bad')).toThrow(/JSON/)
+    expect(() => parseMcpConfig('sse', '{"headers":[]}')).toThrow(/headers/)
+    expect(() => parseMcpConfig('stdio', '{"args":[1]}')).toThrow(/args/)
   })
 })

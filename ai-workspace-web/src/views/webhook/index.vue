@@ -56,7 +56,7 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Trash2 } from 'lucide-vue-next'
-import { addWebhookEndpoint, deleteWebhookEndpoint, getWebhookEvents, listWebhookEndpoints, type WebhookEndpoint, type WebhookEvent } from '@/api/webhook'
+import { addWebhookEndpoint, deleteWebhookEndpoint, getWebhookEvents, listWebhookEndpoints, type WebhookEndpoint, type WebhookEndpointInput, type WebhookEvent } from '@/api/webhook'
 import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTable, AppTag, AppPagination, PageShell, PageHeader, AppTabs, ContentSection,
   confirm, toast, type TableColumn
@@ -78,7 +78,7 @@ const endpoints = ref<WebhookEndpoint[]>([])
 const events = ref<WebhookEvent[]>([])
 const eventPage = reactive({ page: 1, size: 20 })
 const eventTotal = ref(0)
-const form = reactive<WebhookEndpoint>({ name: '', path: '', eventType: '', secret: '', targetType: 'workflow', targetId: 0, status: 1 })
+const form = reactive<WebhookEndpointInput>({ name: '', path: '', eventType: '', secret: '', targetType: 'workflow', targetId: 0, status: 1 })
 
 const endpointColumns: TableColumn[] = [
   { key: 'name', label: '名称', width: '160px' },
@@ -105,7 +105,7 @@ onMounted(() => {
 onBeforeUnmount(() => { endpointRequest.invalidate(); eventRequest.invalidate() })
 
 async function load() {
-  await endpointRequest.run(listWebhookEndpoints, value => { endpoints.value = value.map(({ secret: _secret, ...endpoint }) => ({ ...endpoint, secret: '' })) as WebhookEndpoint[] })
+  await endpointRequest.run(listWebhookEndpoints, value => { endpoints.value = value })
 }
 
 async function loadEvents() {
