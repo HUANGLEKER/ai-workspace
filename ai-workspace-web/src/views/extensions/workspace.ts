@@ -29,13 +29,13 @@ export function createLatestRequest<T>() {
 }
 
 export function createMutationGuard() {
-  const busy = ref(false)
+  const busyKeys = new Set<string>()
   return {
-    busy,
-    async run<T>(mutation: () => Promise<T>): Promise<boolean> {
-      if (busy.value) return false
-      busy.value = true
-      try { await mutation(); return true } finally { busy.value = false }
+    isBusy: (key: string) => busyKeys.has(key),
+    async run<T>(key: string, mutation: () => Promise<T>): Promise<boolean> {
+      if (busyKeys.has(key)) return false
+      busyKeys.add(key)
+      try { await mutation(); return true } finally { busyKeys.delete(key) }
     },
   }
 }
@@ -62,11 +62,41 @@ export function parsePluginManifest(text: string): PluginManifest {
   if (typeof manifest.name !== 'string' || !manifest.name.trim()) throw new Error('Manifest 缺少 name')
   if (typeof manifest.version !== 'string' || !manifest.version.trim()) throw new Error('Manifest 缺少 version')
   if (!Array.isArray(manifest.tools) || manifest.tools.length === 0) throw new Error('Manifest 至少需要一个 tool')
-  manifest.tools.forEach((tool, index) => {
-    if (!tool || typeof tool !== 'object' || typeof (tool as Record<string, unknown>).name !== 'string') throw new Error(`tools[${index}] 缺少 name`)
-    if (typeof (tool as Record<string, unknown>).url !== 'string') throw new Error(`tools[${index}] 缺少 url`)
+  if (manifest.description != null && typeof manifest.description !== 'string') throw new Error('description 类型错误')
+  if (manifest.auth != null) {
+    if (!isRecord(manifest.auth)) throw new Error('auth 类型错误')
+    if (manifest.auth.type != null && typeof manifest.auth.type !== 'string') throw new Error('auth.type 类型错误')
+    if (manifest.auth.fields != null && (!Array.isArray(manifest.auth.fields) || manifest.auth.fields.some(field => typeof field !== 'string'))) throw new Error('auth.fields 类型错误')
+  }
+  manifest.tools.forEach((rawTool, index) => {
+    if (!isRecord(rawTool)) throw new Error(`tools[${index}] 类型错误`)
+    if (typeof rawTool.name !== 'string' || !rawTool.name.trim()) throw new Error(`tools[${index}].name 不能为空`)
+    if (typeof rawTool.url !== 'string' || !rawTool.url.trim()) throw new Error(`tools[${index}].url 不能为空`)
+    if (rawTool.description != null && typeof rawTool.description !== 'string') throw new Error(`tools[${index}].description 类型错误`)
+    if (rawTool.method != null && typeof rawTool.method !== 'string') throw new Error(`tools[${index}].method 类型错误`)
+    if (rawTool.headers != null && (!isRecord(rawTool.headers) || Object.values(rawTool.headers).some(value => typeof value !== 'string'))) throw new Error(`tools[${index}].headers 类型错误`)
+    if (rawTool.body != null && !isRecord(rawTool.body)) throw new Error(`tools[${index}].body 类型错误`)
+    if (rawTool.params != null) {
+      if (!Array.isArray(rawTool.params)) throw new Error(`tools[${index}].params 类型错误`)
+      rawTool.params.forEach((rawParam, paramIndex) => {
+        if (!isRecord(rawParam) || typeof rawParam.name !== 'string' || !rawParam.name.trim()) throw new Error(`tools[${index}].params[${paramIndex}].name 类型错误`)
+        if (rawParam.type != null && typeof rawParam.type !== 'string') throw new Error(`tools[${index}].params[${paramIndex}].type 类型错误`)
+        if (rawParam.required != null && typeof rawParam.required !== 'boolean') throw new Error(`tools[${index}].params[${paramIndex}].required 类型错误`)
+        if (rawParam.description != null && typeof rawParam.description !== 'string') throw new Error(`tools[${index}].params[${paramIndex}].description 类型错误`)
+      })
+    }
   })
+  if (manifest.webhooks != null) {
+    if (!Array.isArray(manifest.webhooks)) throw new Error('webhooks 类型错误')
+    manifest.webhooks.forEach((hook, index) => {
+      if (!isRecord(hook) || typeof hook.event !== 'string' || !hook.event.trim() || typeof hook.path !== 'string' || !hook.path.trim()) throw new Error(`webhooks[${index}] 类型错误`)
+    })
+  }
   return value as PluginManifest
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 const SECRET_KEYS = /secret|authorization|token|api[_-]?key|password/i

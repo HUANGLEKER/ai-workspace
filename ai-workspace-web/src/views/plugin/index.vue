@@ -41,10 +41,11 @@ import {
   AppButton, AppDialog, AppFormItem, AppTable, AppTag, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
   confirm, toast, type TableColumn
 } from '@/components/ui'
-import { createLatestRequest, parsePluginManifest } from '@/views/extensions/workspace'
+import { createLatestRequest, createMutationGuard, parsePluginManifest } from '@/views/extensions/workspace'
 
 const router = useRouter()
 const requestState = createLatestRequest<Plugin[]>()
+const mutations = createMutationGuard()
 const loading = requestState.loading
 const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
@@ -89,7 +90,6 @@ function openImport() {
 }
 
 async function handleImport() {
-  if (submitting.value) return
   let manifest: PluginManifest
   try {
     manifest = parsePluginManifest(manifestText.value)
@@ -97,18 +97,22 @@ async function handleImport() {
     toast.warning(error instanceof Error ? error.message : 'Manifest 校验失败')
     return
   }
-  submitting.value = true
-  try {
+  await mutations.run('plugin:import', async () => {
+    submitting.value = true
+    try {
     await importPluginManifest(manifest)
     toast.success('导入成功，已生成工具')
     dialogVisible.value = false
     load()
-  } catch { } finally { submitting.value = false }
+    } catch { } finally { submitting.value = false }
+  })
 }
 
 async function handleDelete(id: number) {
-  const ok = await confirm({ title: '删除确认', message: '确定删除该插件吗？已生成的工具不会自动删除。', confirmText: '确定删除', danger: true })
-  if (!ok) return
-  try { await deletePlugin(id); toast.success('删除成功'); load() } catch { }
+  await mutations.run(`plugin:delete:${id}`, async () => {
+    const ok = await confirm({ title: '删除确认', message: '确定删除该插件吗？已生成的工具不会自动删除。', confirmText: '确定删除', danger: true })
+    if (!ok) return
+    try { await deletePlugin(id); toast.success('删除成功'); await load() } catch { }
+  })
 }
 </script>

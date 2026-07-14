@@ -39,7 +39,7 @@
         <AppInput v-model="form.eventType" placeholder="github.push" />
       </AppFormItem>
       <AppFormItem label="Secret" required>
-        <AppInput v-model="form.secret" placeholder="用于 HMAC-SHA256 签名" />
+        <AppInput v-model="form.secret" type="password" autocomplete="new-password" placeholder="用于 HMAC-SHA256 签名" />
       </AppFormItem>
       <AppFormItem label="Workflow ID" required>
         <AppInput :model-value="String(form.targetId || '')" type="number" placeholder="要触发的工作流 ID" @update:model-value="form.targetId = Number($event || 0)" />
@@ -61,11 +61,12 @@ import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTable, AppTag, AppPagination, PageShell, PageHeader, AppTabs, ContentSection,
   confirm, toast, type TableColumn
 } from '@/components/ui'
-import { createLatestRequest, sanitizeWebhookEvent, toWebhookPayload } from '@/views/extensions/workspace'
+import { createLatestRequest, createMutationGuard, sanitizeWebhookEvent, toWebhookPayload } from '@/views/extensions/workspace'
 
 const router = useRouter()
 const endpointRequest = createLatestRequest<WebhookEndpoint[]>()
 const eventRequest = createLatestRequest<{ records: WebhookEvent[]; total: number }>()
+const mutations = createMutationGuard()
 const loading = endpointRequest.loading
 const eventsLoading = eventRequest.loading
 const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
@@ -120,23 +121,26 @@ function openDialog() {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
   if (!form.name || !form.path || !form.eventType || !form.secret || !form.targetId) {
     toast.warning('请填写完整端点信息')
     return
   }
-  submitting.value = true
-  try {
+  await mutations.run('webhook:create', async () => {
+    submitting.value = true
+    try {
     await addWebhookEndpoint(toWebhookPayload(form))
     toast.success('创建成功')
     dialogVisible.value = false
     load()
-  } catch { } finally { submitting.value = false }
+    } catch { } finally { submitting.value = false }
+  })
 }
 
 async function handleDelete(id: number) {
-  const ok = await confirm({ title: '删除确认', message: '确定删除该 Webhook 端点吗？', confirmText: '确定删除', danger: true })
-  if (!ok) return
-  try { await deleteWebhookEndpoint(id); toast.success('删除成功'); load() } catch { }
+  await mutations.run(`webhook:delete:${id}`, async () => {
+    const ok = await confirm({ title: '删除确认', message: '确定删除该 Webhook 端点吗？', confirmText: '确定删除', danger: true })
+    if (!ok) return
+    try { await deleteWebhookEndpoint(id); toast.success('删除成功'); await load() } catch { }
+  })
 }
 </script>

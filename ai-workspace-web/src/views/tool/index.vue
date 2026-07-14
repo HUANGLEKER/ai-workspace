@@ -66,10 +66,11 @@ import {
   AppButton, AppTable, AppTag, AppDialog, AppFormItem, AppInput, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
   AppRadioGroup, toast, confirm, type TableColumn
 } from '@/components/ui'
-import { createLatestRequest, toToolPayload } from '@/views/extensions/workspace'
+import { createLatestRequest, createMutationGuard, toToolPayload } from '@/views/extensions/workspace'
 
 const router = useRouter()
 const requestState = createLatestRequest<Tool[]>()
+const mutations = createMutationGuard()
 const loading = requestState.loading
 const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
@@ -109,24 +110,27 @@ function resetForm() {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
   if (!form.name.trim()) {
     toast.warning('请输入名称')
     return
   }
-  submitting.value = true
-  try {
+  await mutations.run('tool:save', async () => {
+    submitting.value = true
+    try {
     const payload = toToolPayload({ ...form, id: editing.value?.id })
     if (editing.value) { await updateTool(payload); toast.success('修改成功') }
     else { await addTool(payload); toast.success('创建成功') }
     dialogVisible.value = false
     load()
-  } catch { } finally { submitting.value = false }
+    } catch { } finally { submitting.value = false }
+  })
 }
 
 async function handleDelete(id: number) {
-  const ok = await confirm({ title: '删除确认', message: '确定删除该工具吗？', confirmText: '确定删除', danger: true })
-  if (!ok) return
-  try { await deleteTool(id); toast.success('删除成功'); load() } catch { }
+  await mutations.run(`tool:delete:${id}`, async () => {
+    const ok = await confirm({ title: '删除确认', message: '确定删除该工具吗？', confirmText: '确定删除', danger: true })
+    if (!ok) return
+    try { await deleteTool(id); toast.success('删除成功'); await load() } catch { }
+  })
 }
 </script>

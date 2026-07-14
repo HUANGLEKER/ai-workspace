@@ -95,10 +95,11 @@ import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTextarea, AppRadioGroup, AppTag,
   AppEmpty, AppLoading, PageShell, PageHeader, AppTabs, ContentSection, toast, confirm
 } from '@/components/ui'
-import { createLatestRequest, toMcpPayload } from '@/views/extensions/workspace'
+import { createLatestRequest, createMutationGuard, toMcpPayload } from '@/views/extensions/workspace'
 
 const router = useRouter()
 const requestState = createLatestRequest<McpServer[]>()
+const mutations = createMutationGuard()
 const loading = requestState.loading
 const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
@@ -137,7 +138,6 @@ function resetForm() {
 }
 
 async function handleSubmit() {
-  if (submitting.value) return
   if (form.transport === 'stdio' && !isAdmin.value) {
     toast.warning('仅管理员可注册 stdio MCP 服务')
     return
@@ -146,31 +146,37 @@ async function handleSubmit() {
     toast.warning('请输入名称')
     return
   }
-  submitting.value = true
-  try {
+  await mutations.run('mcp:save', async () => {
+    submitting.value = true
+    try {
     const payload = toMcpPayload({ ...form, id: editing.value?.id })
     if (editing.value) { await updateMcpServer(payload); toast.success('修改成功') }
     else { await addMcpServer(payload); toast.success('创建成功') }
     dialogVisible.value = false
     load()
-  } catch { } finally { submitting.value = false }
+    } catch { } finally { submitting.value = false }
+  })
 }
 
 async function handleDelete(id: number) {
-  const ok = await confirm({ title: '删除确认', message: '确定删除该 MCP 服务器吗？', confirmText: '确定删除', danger: true })
-  if (!ok) return
-  try { await deleteMcpServer(id); toast.success('删除成功'); load() } catch { }
+  await mutations.run(`mcp:delete:${id}`, async () => {
+    const ok = await confirm({ title: '删除确认', message: '确定删除该 MCP 服务器吗？', confirmText: '确定删除', danger: true })
+    if (!ok) return
+    try { await deleteMcpServer(id); toast.success('删除成功'); await load() } catch { }
+  })
 }
 
 async function handleTest(id: number) {
-  testingId.value = id
-  try {
+  await mutations.run(`mcp:test:${id}`, async () => {
+    testingId.value = id
+    try {
     const res = await testMcpServer(id)
     if (res.reachable) {
       toast.success(`连通正常（${res.latency}ms）：${res.message}`)
     } else {
       toast.warning(`连通失败：${res.message}`)
     }
-  } catch { } finally { testingId.value = null }
+    } catch { } finally { testingId.value = null }
+  })
 }
 </script>

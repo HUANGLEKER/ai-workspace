@@ -26,12 +26,13 @@ describe('extensions workspace contracts', () => {
   it('prevents duplicate mutations and keeps failure observable', async () => {
     let release!: () => void
     const guard = createMutationGuard()
-    const pending = guard.run(() => new Promise<void>((resolve) => { release = resolve }))
-    expect(await guard.run(async () => undefined)).toBe(false)
+    const pending = guard.run('delete:1', () => new Promise<void>((resolve) => { release = resolve }))
+    expect(await guard.run('delete:1', async () => undefined)).toBe(false)
+    expect(await guard.run('delete:2', async () => undefined)).toBe(true)
     release()
     expect(await pending).toBe(true)
-    await expect(guard.run(async () => { throw new Error('save failed') })).rejects.toThrow('save failed')
-    expect(guard.busy.value).toBe(false)
+    await expect(guard.run('save', async () => { throw new Error('save failed') })).rejects.toThrow('save failed')
+    expect(guard.isBusy('save')).toBe(false)
   })
 
   it('whitelists tool, mcp and webhook mutation DTOs', () => {
@@ -47,6 +48,10 @@ describe('extensions workspace contracts', () => {
 
   it('validates plugin manifest shape, not JSON syntax alone', () => {
     expect(() => parsePluginManifest('{"name":"x","version":"1","tools":[{"name":"t"}]}')).toThrow(/url/)
+    expect(() => parsePluginManifest('{"name":"x","version":"1","tools":[{"name":" ","url":"  "}]}')).toThrow()
+    expect(() => parsePluginManifest('{"name":"x","version":"1","tools":[{"name":"t","url":"https://x","method":1}]}')).toThrow(/method/)
+    expect(() => parsePluginManifest('{"name":"x","version":"1","tools":[{"name":"t","url":"https://x","headers":[]}]}')).toThrow(/headers/)
+    expect(() => parsePluginManifest('{"name":"x","version":"1","tools":[{"name":"t","url":"https://x","params":[{"name":1}]}]}')).toThrow(/params/)
     expect(parsePluginManifest('{"name":"x","version":"1","tools":[{"name":"t","url":"https://example.com"}]}').name).toBe('x')
   })
 
