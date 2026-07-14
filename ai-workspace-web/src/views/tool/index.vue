@@ -1,11 +1,12 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">工具中心</h2>
-      <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建工具</AppButton>
-    </div>
+  <PageShell>
+    <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。">
+      <template #actions><AppButton variant="primary" :icon="Plus" @click="openDialog()">新建工具</AppButton></template>
+    </PageHeader>
+    <AppTabs model-value="tools" :tabs="extensionTabs" @change="navigateExtension" />
 
-    <AppCard>
+    <ContentSection title="工具" description="为 Agent 提供 HTTP 与内置能力。">
+      <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
       <AppTable :columns="columns" :data="tools" :loading="loading" empty-text="还没有工具，点击右上角新建">
         <template #cell-toolType="{ row }">
           <AppTag :variant="row.toolType === 'http' ? 'info' : 'success'">{{ row.toolType }}</AppTag>
@@ -20,7 +21,7 @@
           </div>
         </template>
       </AppTable>
-    </AppCard>
+    </ContentSection>
 
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑工具' : '新建工具'" width="560px" @close="resetForm">
       <AppFormItem label="名称" required>
@@ -48,7 +49,7 @@
         </AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
@@ -57,15 +58,22 @@
  * config 字段为 JSON：{method, params:[{name,type,description,required}], headers}，
  * http 工具在 Agent 运行时通过 httpx 按该 Schema 调用。
  */
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onBeforeUnmount, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { Plus, Pencil, Trash2 } from 'lucide-vue-next'
 import { listTools, addTool, updateTool, deleteTool, type Tool } from '@/api/tool'
 import {
-  AppButton, AppCard, AppTable, AppTag, AppDialog, AppFormItem, AppInput, AppTextarea,
+  AppButton, AppTable, AppTag, AppDialog, AppFormItem, AppInput, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
   AppRadioGroup, toast, confirm, type TableColumn
 } from '@/components/ui'
+import { createLatestRequest, toToolPayload } from '@/views/extensions/workspace'
 
-const loading = ref(false)
+const router = useRouter()
+const requestState = createLatestRequest<Tool[]>()
+const loading = requestState.loading
+const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
+const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
+const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
 const tools = ref<Tool[]>([])
 const dialogVisible = ref(false)
@@ -84,10 +92,10 @@ const columns: TableColumn[] = [
 const form = reactive<Tool>({ name: '', description: '', toolType: 'http', endpoint: '', config: '', enabled: 1 })
 
 onMounted(load)
+onBeforeUnmount(requestState.invalidate)
 
 async function load() {
-  loading.value = true
-  try { tools.value = await listTools() } catch { tools.value = [] } finally { loading.value = false }
+  await requestState.run(listTools, value => { tools.value = value })
 }
 
 function openDialog(row?: Tool) {
@@ -101,14 +109,16 @@ function resetForm() {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
   if (!form.name.trim()) {
     toast.warning('请输入名称')
     return
   }
   submitting.value = true
   try {
-    if (editing.value) { await updateTool({ ...form, id: editing.value.id }); toast.success('修改成功') }
-    else { await addTool(form); toast.success('创建成功') }
+    const payload = toToolPayload({ ...form, id: editing.value?.id })
+    if (editing.value) { await updateTool(payload); toast.success('修改成功') }
+    else { await addTool(payload); toast.success('创建成功') }
     dialogVisible.value = false
     load()
   } catch { } finally { submitting.value = false }

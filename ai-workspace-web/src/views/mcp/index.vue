@@ -1,9 +1,9 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">MCP 服务器</h2>
-      <AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 MCP 服务器</AppButton>
-    </div>
+  <PageShell>
+    <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 MCP 服务器</AppButton></template></PageHeader>
+    <AppTabs model-value="mcp" :tabs="extensionTabs" @change="navigateExtension" />
+    <ContentSection title="MCP 服务器" description="管理 SSE 与受限的 stdio 服务。">
+      <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
 
     <!-- MCP 服务器卡片网格 -->
     <div class="relative grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -38,6 +38,7 @@
       <AppEmpty v-if="!loading && servers.length === 0" class="col-span-full py-16" description="还没有 MCP 服务器，点击右上角新建" :icon="Plug" />
       <AppLoading v-if="loading" overlay />
     </div>
+    </ContentSection>
 
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑 MCP 服务器' : '新建 MCP 服务器'" width="560px" @close="resetForm">
       <AppFormItem label="名称" required>
@@ -74,7 +75,7 @@
         </AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
@@ -82,7 +83,8 @@
  * MCP 服务器注册表页：Card Layout 展示，CRUD（sse/stdio 两种传输方式），
  * 连通性测试（仅 sse 类型可与 Agent 集成）。
  */
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { Plus, Plug, Zap, Pencil, Trash2 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -91,10 +93,16 @@ import {
 } from '@/api/mcp'
 import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTextarea, AppRadioGroup, AppTag,
-  AppEmpty, AppLoading, toast, confirm
+  AppEmpty, AppLoading, PageShell, PageHeader, AppTabs, ContentSection, toast, confirm
 } from '@/components/ui'
+import { createLatestRequest, toMcpPayload } from '@/views/extensions/workspace'
 
-const loading = ref(false)
+const router = useRouter()
+const requestState = createLatestRequest<McpServer[]>()
+const loading = requestState.loading
+const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
+const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
+const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
 const testingId = ref<number | null>(null)
 const servers = ref<McpServer[]>([])
@@ -112,10 +120,10 @@ const transportOptions = computed(() => {
 const form = reactive<McpServer>({ name: '', description: '', transport: 'sse', url: '', command: '', config: '', enabled: 1 })
 
 onMounted(load)
+onBeforeUnmount(requestState.invalidate)
 
 async function load() {
-  loading.value = true
-  try { servers.value = await listMcpServers() } catch { servers.value = [] } finally { loading.value = false }
+  await requestState.run(listMcpServers, value => { servers.value = value })
 }
 
 function openDialog(row?: McpServer) {
@@ -129,14 +137,20 @@ function resetForm() {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
+  if (form.transport === 'stdio' && !isAdmin.value) {
+    toast.warning('仅管理员可注册 stdio MCP 服务')
+    return
+  }
   if (!form.name.trim()) {
     toast.warning('请输入名称')
     return
   }
   submitting.value = true
   try {
-    if (editing.value) { await updateMcpServer({ ...form, id: editing.value.id }); toast.success('修改成功') }
-    else { await addMcpServer(form); toast.success('创建成功') }
+    const payload = toMcpPayload({ ...form, id: editing.value?.id })
+    if (editing.value) { await updateMcpServer(payload); toast.success('修改成功') }
+    else { await addMcpServer(payload); toast.success('创建成功') }
     dialogVisible.value = false
     load()
   } catch { } finally { submitting.value = false }

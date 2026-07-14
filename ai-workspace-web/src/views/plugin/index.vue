@@ -1,11 +1,10 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">插件平台</h2>
-      <AppButton variant="primary" :icon="Upload" @click="openImport">导入 Manifest</AppButton>
-    </div>
+  <PageShell>
+    <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Upload" @click="openImport">导入 Manifest</AppButton></template></PageHeader>
+    <AppTabs model-value="plugins" :tabs="extensionTabs" @change="navigateExtension" />
 
-    <AppCard>
+    <ContentSection title="Plugin" description="导入经过校验的 Manifest 并生成工具。">
+      <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
       <AppTable :columns="columns" :data="plugins" :loading="loading" empty-text="还没有插件，点击右上角导入 Manifest">
         <template #cell-status="{ row }">
           <AppTag :variant="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '禁用' }}</AppTag>
@@ -19,7 +18,7 @@
           </div>
         </template>
       </AppTable>
-    </AppCard>
+    </ContentSection>
 
     <AppDialog v-model="dialogVisible" title="导入 Plugin Manifest" width="720px">
       <AppFormItem label="Manifest JSON" required>
@@ -30,19 +29,26 @@
         <AppButton variant="primary" :loading="submitting" @click="handleImport">导入并生成工具</AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { Trash2, Upload } from 'lucide-vue-next'
 import { deletePlugin, importPluginManifest, listPlugins, type Plugin, type PluginManifest } from '@/api/plugin'
 import {
-  AppButton, AppCard, AppDialog, AppFormItem, AppTable, AppTag, AppTextarea,
+  AppButton, AppDialog, AppFormItem, AppTable, AppTag, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
   confirm, toast, type TableColumn
 } from '@/components/ui'
+import { createLatestRequest, parsePluginManifest } from '@/views/extensions/workspace'
 
-const loading = ref(false)
+const router = useRouter()
+const requestState = createLatestRequest<Plugin[]>()
+const loading = requestState.loading
+const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
+const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
+const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const manifestText = ref('')
@@ -59,10 +65,10 @@ const columns: TableColumn[] = [
 ]
 
 onMounted(load)
+onBeforeUnmount(requestState.invalidate)
 
 async function load() {
-  loading.value = true
-  try { plugins.value = await listPlugins() } catch { plugins.value = [] } finally { loading.value = false }
+  await requestState.run(listPlugins, value => { plugins.value = value })
 }
 
 function openImport() {
@@ -83,15 +89,12 @@ function openImport() {
 }
 
 async function handleImport() {
+  if (submitting.value) return
   let manifest: PluginManifest
   try {
-    manifest = JSON.parse(manifestText.value)
-  } catch {
-    toast.warning('Manifest 必须是合法 JSON')
-    return
-  }
-  if (!manifest.name || !manifest.version || !manifest.tools?.length) {
-    toast.warning('Manifest 需要包含 name、version 和 tools')
+    manifest = parsePluginManifest(manifestText.value)
+  } catch (error) {
+    toast.warning(error instanceof Error ? error.message : 'Manifest 校验失败')
     return
   }
   submitting.value = true
