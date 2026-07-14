@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   pageMemories: vi.fn(), getMemory: vi.fn(), addMemory: vi.fn(), updateMemory: vi.fn(),
-  disableMemory: vi.fn(), deleteMemory: vi.fn(), mobile: false
+  disableMemory: vi.fn(), deleteMemory: vi.fn(), mobile: false, confirm: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 }))
 
 vi.hoisted(() => Object.defineProperty(window, 'matchMedia', {
@@ -12,6 +13,23 @@ vi.hoisted(() => Object.defineProperty(window, 'matchMedia', {
 }))
 
 vi.mock('@/api/memory', () => mocks)
+vi.mock('@/components/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui')>()
+  const { defineComponent, h } = await import('vue')
+  return {
+    ...actual,
+    confirm: mocks.confirm,
+    toast: mocks.toast,
+    AppSelect: defineComponent({
+      props: ['modelValue', 'options'], emits: ['update:modelValue', 'change'],
+      setup(props, { emit }) { return () => h('select', { value: props.modelValue, onChange: (event: Event) => { const value = (event.target as HTMLSelectElement).value; emit('update:modelValue', value); emit('change', value) } }, props.options.map((option: { label: string; value: string | number }) => h('option', { value: option.value }, option.label))) }
+    }),
+    AppPagination: defineComponent({
+      props: ['page', 'size', 'total'], emits: ['update:page', 'update:size', 'change'],
+      setup(_props, { emit }) { return () => h('button', { 'data-set-page': '3', onClick: () => { emit('update:page', 3); emit('change') } }, '第 3 页') }
+    })
+  }
+})
 import MemoryPage from '../index.vue'
 
 const apps: Array<ReturnType<typeof createApp>> = []
@@ -20,7 +38,7 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 async function flush() { await Promise.resolve(); await Promise.resolve(); await nextTick() }
 async function mountPage() { const host = document.createElement('div'); document.body.appendChild(host); const app = createApp(MemoryPage); app.mount(host); apps.push(app); await flush(); return host }
 
-beforeEach(() => { vi.clearAllMocks(); mocks.mobile = false; mocks.pageMemories.mockResolvedValue({ records: [first], total: 1 }); mocks.getMemory.mockResolvedValue(first) })
+beforeEach(() => { vi.clearAllMocks(); mocks.mobile = false; mocks.confirm.mockResolvedValue(true); mocks.pageMemories.mockResolvedValue({ records: [first], total: 1 }); mocks.getMemory.mockResolvedValue(first) })
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = '' })
 
 describe('memory page', () => {
@@ -111,5 +129,77 @@ describe('memory page', () => {
     apps.pop()!.unmount(); host.remove()
     pending.resolve(first); await flush()
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('creates with a strict payload, closes the panel, reloads and reports success', async () => {
+    mocks.addMemory.mockResolvedValue(undefined)
+    const host = await mountPage()
+    ;[...host.querySelectorAll('button')].find(button => button.textContent?.includes('新建记忆'))!.click(); await flush()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const title = dialog.querySelector<HTMLInputElement>('input[placeholder="一句话标题"]')!
+    const content = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    title.value = '新记忆'; title.dispatchEvent(new Event('input', { bubbles: true }))
+    content.value = '新内容'; content.dispatchEvent(new Event('input', { bubbles: true }))
+    ;[...dialog.querySelectorAll('button')].find(button => button.textContent?.includes('确认创建'))!.click(); await flush()
+    expect(mocks.addMemory).toHaveBeenCalledWith({ title: '新记忆', content: '新内容', memoryType: 'preference', scopeType: 'global' })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(2)
+    expect(mocks.toast.success).toHaveBeenCalledWith('创建成功')
+  })
+
+  it('keeps create open and does not reload or report success when create fails', async () => {
+    mocks.addMemory.mockRejectedValue(new Error('offline'))
+    const host = await mountPage()
+    ;[...host.querySelectorAll('button')].find(button => button.textContent?.includes('新建记忆'))!.click(); await flush()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const content = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    content.value = '新内容'; content.dispatchEvent(new Event('input', { bubbles: true }))
+    ;[...dialog.querySelectorAll('button')].find(button => button.textContent?.includes('确认创建'))!.click(); await flush()
+    expect(document.body.textContent).toContain('新建记忆')
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+    expect(mocks.toast.error).toHaveBeenCalledWith('创建失败，请重试')
+  })
+
+  it('disables under the enabled filter, closes and reloads on success', async () => {
+    mocks.disableMemory.mockResolvedValue(undefined)
+    mocks.pageMemories
+      .mockResolvedValueOnce({ records: [first], total: 1 })
+      .mockResolvedValueOnce({ records: [first], total: 1 })
+      .mockResolvedValueOnce({ records: [], total: 0 })
+    const host = await mountPage()
+    const status = host.querySelectorAll('select')[1] as HTMLSelectElement
+    status.value = '1'; status.dispatchEvent(new Event('change', { bubbles: true })); await flush()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '禁用')!.click(); await flush(); await flush()
+    expect(mocks.disableMemory).toHaveBeenCalledWith(1)
+    expect(mocks.pageMemories).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, size: 12, status: 1 }))
+    expect(host.textContent).toContain('当前结果')
+    expect(host.textContent).toContain('没有符合条件的记忆')
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(mocks.toast.success).toHaveBeenCalledWith('已禁用')
+  })
+
+  it('keeps detail open and does not reload or report success when disable fails', async () => {
+    mocks.disableMemory.mockRejectedValue(new Error('offline'))
+    const host = await mountPage()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '禁用')!.click(); await flush()
+    expect(document.body.textContent).toContain('记忆详情')
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+    expect(mocks.toast.error).toHaveBeenCalledWith('禁用失败，请重试')
+  })
+
+  it('converges from page 3 to page 2 after deleting the last record', async () => {
+    mocks.pageMemories.mockResolvedValue({ records: [first], total: 25 })
+    mocks.deleteMemory.mockResolvedValue(undefined)
+    const host = await mountPage()
+    host.querySelector<HTMLButtonElement>('[data-set-page="3"]')!.click(); await flush()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')!.click(); await flush()
+    expect(mocks.deleteMemory).toHaveBeenCalledWith(1)
+    expect(mocks.pageMemories).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, size: 12 }))
+    expect(mocks.toast.success).toHaveBeenCalledWith('删除成功')
   })
 })
