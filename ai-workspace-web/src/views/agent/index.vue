@@ -21,7 +21,7 @@
           <div class="flex items-start justify-between gap-2"><div><h3 class="text-sm font-semibold text-ink">{{ tpl.name }}</h3><p class="text-xs text-ink-muted">{{ tpl.role }}</p></div><AppButton size="sm" variant="ghost" @click="handleImportTemplate(tpl.id)">导入</AppButton></div>
           <p class="mt-2 line-clamp-2 text-xs text-ink-muted">{{ tpl.description || tpl.systemPrompt }}</p>
         </article>
-        <p v-if="templateError" role="alert" class="text-sm text-red-600">{{ templateError }}</p>
+        <div v-if="templateError" role="alert" class="flex items-center gap-2 text-sm text-red-600"><span>{{ templateError }}</span><AppButton size="sm" variant="ghost" @click="templateLoader.load()">重试</AppButton></div>
         <AppEmpty v-else-if="!templates.length" description="暂无模板" :icon="Bot" />
       </div>
     </section>
@@ -66,7 +66,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue'
+import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Bot, Pencil, Play, Plus, Trash2 } from 'lucide-vue-next'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import RunTimeline from '@/components/RunTimeline.vue'
@@ -77,14 +77,24 @@ import { listTools, type Tool } from '@/api/tool'
 import { listMcpServers, type McpServer } from '@/api/mcp'
 import { AppButton, AppDialog, AppEmpty, AppFormItem, AppInput, AppMultiSelect, AppRadioGroup, AppSelect, AppSwitch, AppTabs, AppTag, AppTextarea, PageHeader, PageShell, SplitWorkspace, confirm, toast } from '@/components/ui'
 import { createRunWorkspaceState, type RunWorkspaceTab } from './workspace'
+import { createResourceLoader } from './resourceLoader'
 
-const loading = ref(false), agentError = ref(''), teamError = ref(''), templateError = ref(''), optionsError = ref(''), submitting = ref(false), teamSubmitting = ref(false)
-const agents = ref<Agent[]>([]), teams = ref<AgentTeam[]>([]), templates = ref<AgentTemplate[]>([])
-const models = ref<{ modelName?: string }[]>([]), toolOptions = ref<Tool[]>([]), mcpOptions = ref<McpServer[]>([])
+const submitting = ref(false), teamSubmitting = ref(false)
+const agentLoader = createResourceLoader(listAgents, [] as Agent[])
+const teamLoader = createResourceLoader(async () => ((await pageAgentTeams({ page: 1, size: 20 }) as unknown as { list?: AgentTeam[] }).list ?? []), [] as AgentTeam[])
+const templateLoader = createResourceLoader(listAgentTemplates, [] as AgentTemplate[])
+const modelLoader = createResourceLoader(listModels, [] as { modelName?: string }[])
+const toolLoader = createResourceLoader(listTools, [] as Tool[])
+const mcpLoader = createResourceLoader(listMcpServers, [] as McpServer[])
+const agents = agentLoader.data, teams = teamLoader.data, templates = templateLoader.data
+const models = modelLoader.data, toolOptions = toolLoader.data, mcpOptions = mcpLoader.data
+const templateError = templateLoader.error
+const optionsError = computed(() => [modelLoader, toolLoader, mcpLoader].filter(loader => loader.error.value).length ? '模型、工具或 MCP 配置加载失败，编辑选项可能不完整' : '')
 const resourceTab = ref('agent'), selectedAgentId = ref<number | null>(null), selectedTeamId = ref<number | null>(null)
 const resourceTabs = [{ name: 'agent', label: 'Agent' }, { name: 'team', label: 'Team' }]
 const runTabs = [{ name: 'timeline', label: '轨迹' }, { name: 'output', label: '输出' }, { name: 'context', label: '上下文' }]
 const runWorkspace = createRunWorkspaceState(), runInput = ref(''), runUseMemory = ref(false)
+let runController: AbortController | null = null
 const dialogVisible = ref(false), editing = ref<Agent | null>(null), selectedTools = ref<string[]>([]), selectedMcp = ref<string[]>([])
 const form = reactive<Agent>({ name: '', description: '', systemPrompt: '', model: '', enabled: 1 })
 const teamDialogVisible = ref(false), editingTeam = ref<AgentTeam | null>(null), selectedTeamAgents = ref<string[]>([]), teamMaxSteps = ref('20')
@@ -96,15 +106,15 @@ const runPanelTitle = computed(() => runWorkspace.snapshot.value.type === 'agent
 
 const ResourceWorkspace = defineComponent({ props: { type: { type: String, required: true } }, setup(props) { return () => {
   const isAgent = props.type === 'agent', items = isAgent ? agents.value : teams.value, selected = isAgent ? selectedAgent.value : selectedTeam.value
-  const error = isAgent ? agentError.value : teamError.value, selectedId = isAgent ? selectedAgentId.value : selectedTeamId.value
+  const loader = isAgent ? agentLoader : teamLoader, error = loader.error.value, selectedId = isAgent ? selectedAgentId.value : selectedTeamId.value
   return h(SplitWorkspace, { asideOpen: true, asideWidth: 'lg' }, { main: () => h('section', { class: 'relative rounded-panel border border-line bg-surface-raised p-4 shadow-panel' }, [
-    loading.value ? h('p', { role: 'status', 'aria-live': 'polite', class: 'py-12 text-center text-sm text-ink-muted' }, '加载中…') : error ? h('p', { role: 'alert', class: 'py-12 text-center text-sm text-red-600' }, error) : !items.length ? h(AppEmpty, { description: `还没有 ${isAgent ? 'Agent' : 'Team'}`, icon: Bot }) : h('ul', { class: 'space-y-2' }, items.map((item: any) => h('li', { key: item.id }, h('button', { type: 'button', 'aria-pressed': selectedId === item.id, class: `w-full rounded-control border p-4 text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedId === item.id ? 'border-primary bg-primary/5' : 'border-line hover:bg-surface'}`, onClick: () => isAgent ? selectedAgentId.value = item.id : selectedTeamId.value = item.id }, [h('span', { class: 'font-semibold text-ink' }, item.name), h('p', { class: 'mt-1 text-sm text-ink-muted' }, item.description || '暂无描述')]))))
+    loader.loading.value ? h('p', { role: 'status', 'aria-live': 'polite', class: 'py-12 text-center text-sm text-ink-muted' }, '加载中…') : error ? h('div', { role: 'alert', class: 'flex flex-col items-center gap-2 py-12 text-sm text-red-600' }, [h('span', error), h(AppButton, { size: 'sm', variant: 'ghost', onClick: () => loader.load() }, () => '重试')]) : !items.length ? h(AppEmpty, { description: `还没有 ${isAgent ? 'Agent' : 'Team'}`, icon: Bot }) : h('ul', { class: 'space-y-2' }, items.map((item: any) => h('li', { key: item.id }, h('button', { type: 'button', 'aria-pressed': selectedId === item.id, class: `w-full rounded-control border p-4 text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedId === item.id ? 'border-primary bg-primary/5' : 'border-line hover:bg-surface'}`, onClick: () => isAgent ? selectedAgentId.value = item.id : selectedTeamId.value = item.id }, [h('span', { class: 'font-semibold text-ink' }, item.name), h('p', { class: 'mt-1 text-sm text-ink-muted' }, item.description || '暂无描述')]))))
   ]), aside: () => selected ? h('section', { class: 'rounded-panel border border-line bg-surface-raised p-5' }, [h('div', { class: 'flex items-center justify-between gap-2' }, [h('h2', { class: 'font-semibold text-ink' }, selected.name), isAgent ? h(AppTag, { variant: (selected as Agent).enabled === 1 ? 'success' : 'info' }, () => (selected as Agent).enabled === 1 ? '启用' : '禁用') : null]), h('p', { class: 'mt-3 text-sm text-ink-muted' }, selected.description || '暂无描述'), h('div', { class: 'mt-5 flex flex-wrap gap-2' }, [h(AppButton, { size: 'sm', variant: 'primary', icon: Play, onClick: () => openRun(props.type as 'agent' | 'team', selected.id!) }, () => '运行'), h(AppButton, { size: 'sm', variant: 'ghost', icon: Pencil, onClick: () => isAgent ? openDialog(selected as Agent) : openTeamDialog(selected as AgentTeam) }, () => '编辑'), h(AppButton, { size: 'sm', variant: 'danger-ghost', icon: Trash2, onClick: () => isAgent ? handleDelete(selected.id!) : handleDeleteTeam(selected.id!) }, () => '删除')])]) : h(AppEmpty, { description: `选择一个 ${isAgent ? 'Agent' : 'Team'} 查看详情` }) })
 } } })
 
-onMounted(async () => { await Promise.all([loadResources(), loadOptions()]) })
-async function loadResources() { loading.value = true; agentError.value = ''; teamError.value = ''; templateError.value = ''; const [a, t, tpl] = await Promise.allSettled([listAgents(), pageAgentTeams({ page: 1, size: 20 }), listAgentTemplates()]); if (a.status === 'fulfilled') { agents.value = a.value; selectedAgentId.value ??= a.value[0]?.id ?? null } else agentError.value = 'Agent 加载失败，请稍后重试'; if (t.status === 'fulfilled') { teams.value = ((t.value as unknown as { list?: AgentTeam[] }).list ?? []); selectedTeamId.value ??= teams.value[0]?.id ?? null } else teamError.value = 'Team 加载失败，请稍后重试'; if (tpl.status === 'fulfilled') templates.value = tpl.value; else templateError.value = '模板加载失败，请稍后重试'; loading.value = false }
-async function loadOptions() { optionsError.value = ''; const [m, t, s] = await Promise.allSettled([listModels(), listTools(), listMcpServers()]); if (m.status === 'fulfilled') models.value = m.value; if (t.status === 'fulfilled') toolOptions.value = t.value; if (s.status === 'fulfilled') mcpOptions.value = s.value; const failed = [m, t, s].filter(result => result.status === 'rejected').length; if (failed) optionsError.value = `模型、工具或 MCP 配置有 ${failed} 项加载失败，编辑选项可能不完整` }
+onMounted(async () => { await Promise.all([loadResources(), loadOptions()]); selectedAgentId.value ??= agents.value[0]?.id ?? null; selectedTeamId.value ??= teams.value[0]?.id ?? null })
+async function loadResources() { await Promise.all([agentLoader.load(), teamLoader.load(), templateLoader.load()]) }
+async function loadOptions() { await Promise.all([modelLoader.load(), toolLoader.load(), mcpLoader.load()]) }
 function parseNames(value?: string) { try { const parsed = JSON.parse(value || '[]'); return Array.isArray(parsed) ? parsed : [] } catch { return [] } }
 function openDialog(row?: Agent) { editing.value = row ?? null; Object.assign(form, row ?? { name: '', description: '', systemPrompt: '', model: '', enabled: 1 }); selectedTools.value = parseNames(row?.tools); selectedMcp.value = parseNames(row?.mcpServers); dialogVisible.value = true }
 function resetForm() { editing.value = null; selectedTools.value = []; selectedMcp.value = [] }
@@ -119,5 +129,6 @@ async function handleDeleteTeam(id: number) { if (await confirm({ title: '删除
 function openRun(type: 'agent' | 'team', id: number) { if (!runWorkspace.running.value) { runInput.value = ''; runUseMemory.value = false } runWorkspace.open(type, id) }
 function selectRunTab(tab: string) { runWorkspace.selectTab(tab as RunWorkspaceTab) }
 function closeRunPanel() { const result = runWorkspace.close(); if (result === 'background') toast.info('任务继续在后台运行，可再次打开查看进度') }
-async function doRun() { const { type, id } = runWorkspace.snapshot.value; if (!runInput.value.trim() || !id || runWorkspace.running.value) return; runWorkspace.start(); if (type === 'agent') { await runAgentStream(id, runInput.value, { ...runWorkspace.handlers, onError: (message) => { runWorkspace.handlers.onError(message); toast.error(`运行失败：${message}`) } }, undefined, runUseMemory.value) } else { try { const result = await runAgentTeam(id, runInput.value); result.steps.forEach(step => runWorkspace.handlers.onStep({ type: step.stepType ?? 'step', content: step.output ?? step.errorMsg ?? '' })); runWorkspace.handlers.onAnswer(result.output); runWorkspace.handlers.onDone() } catch { runWorkspace.handlers.onError('Team 运行失败') } } }
+async function doRun() { const { type, id } = runWorkspace.snapshot.value; if (!runInput.value.trim() || !id || runWorkspace.running.value) return; const token = runWorkspace.beginRun(); const handlers = runWorkspace.handlersFor(token); if (type === 'agent') { runController?.abort(); const controller = new AbortController(); runController = controller; await runAgentStream(id, runInput.value, { ...handlers, onError: (message) => { if (!runWorkspace.isActive(token)) return; handlers.onError(message); controller.abort(); toast.error(`运行失败：${message}`) } }, controller.signal, runUseMemory.value); if (runController === controller) runController = null } else { try { const result = await runAgentTeam(id, runInput.value); if (!runWorkspace.isActive(token)) return; result.steps.forEach(step => handlers.onStep({ type: step.stepType ?? 'step', content: step.output ?? step.errorMsg ?? '' })); handlers.onAnswer(result.output); handlers.onDone() } catch { if (runWorkspace.isActive(token)) handlers.onError('Team 运行失败') } } }
+onBeforeUnmount(() => runController?.abort())
 </script>

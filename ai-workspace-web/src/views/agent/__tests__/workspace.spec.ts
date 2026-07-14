@@ -62,4 +62,24 @@ describe('createRunWorkspaceState', () => {
     expect(workspace.steps.value).toEqual([])
     expect(workspace.error.value).toBe('')
   })
+
+  it('ignores late callbacks from a failed previous generation', () => {
+    const workspace = createRunWorkspaceState()
+    workspace.open('agent', 7)
+    const run1 = workspace.beginRun()
+    const oldHandlers = workspace.handlersFor(run1)
+    oldHandlers.onError('failed')
+
+    const run2 = workspace.beginRun()
+    const currentHandlers = workspace.handlersFor(run2)
+    oldHandlers.onStep({ type: 'late' })
+    oldHandlers.onAnswer('late answer')
+    oldHandlers.onDone()
+    currentHandlers.onStep({ type: 'current' })
+
+    expect(run2).toMatchObject({ type: 'agent', id: 7, generation: 2 })
+    expect(workspace.steps.value).toEqual([{ type: 'current' }])
+    expect(workspace.output.value).toBe('')
+    expect(workspace.running.value).toBe(true)
+  })
 })
