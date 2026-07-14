@@ -12,8 +12,6 @@
       <template #team><ResourceWorkspace type="team" /></template>
     </AppTabs>
 
-    <p v-if="optionsError" role="alert" class="rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{{ optionsError }}</p>
-
     <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel" aria-labelledby="marketplace-title">
       <div class="mb-3 flex items-center justify-between"><h2 id="marketplace-title" class="text-sm font-semibold text-ink">Marketplace</h2><span class="text-xs text-ink-muted">{{ templates.length }} 个模板</span></div>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -30,9 +28,9 @@
       <AppFormItem label="名称" required><AppInput v-model="form.name" placeholder="给 Agent 起个名字" /></AppFormItem>
       <AppFormItem label="描述"><AppInput v-model="form.description" placeholder="一句话描述用途" /></AppFormItem>
       <AppFormItem label="系统提示词"><AppTextarea v-model="form.systemPrompt" :rows="4" placeholder="定义 Agent 的角色与行为" /></AppFormItem>
-      <AppFormItem label="模型"><AppSelect v-model="form.model" :options="modelOptions" placeholder="留空使用默认模型" /></AppFormItem>
-      <AppFormItem label="工具"><AppMultiSelect v-model="selectedTools" :options="toolOptions.map(t => t.name)" /></AppFormItem>
-      <AppFormItem label="MCP 服务器"><AppMultiSelect v-model="selectedMcp" :options="mcpOptions.map(s => s.name)" /></AppFormItem>
+      <AppFormItem label="模型"><AppSelect v-model="form.model" :options="modelOptions" :disabled="optionResources.model.loading.value" :placeholder="optionResources.model.loading.value ? '模型加载中…' : '留空使用默认模型'" /><OptionStatus :resource="optionResources.model" /></AppFormItem>
+      <AppFormItem label="工具"><fieldset :disabled="optionResources.tool.loading.value"><AppMultiSelect v-model="selectedTools" :options="toolOptions.map(t => t.name)" :placeholder="optionResources.tool.loading.value ? '工具加载中…' : '选择工具'" /></fieldset><OptionStatus :resource="optionResources.tool" /></AppFormItem>
+      <AppFormItem label="MCP 服务器"><fieldset :disabled="optionResources.mcp.loading.value"><AppMultiSelect v-model="selectedMcp" :options="mcpOptions.map(s => s.name)" :placeholder="optionResources.mcp.loading.value ? 'MCP 加载中…' : '选择 MCP 服务器'" /></fieldset><OptionStatus :resource="optionResources.mcp" /></AppFormItem>
       <AppFormItem label="状态"><AppRadioGroup v-model="form.enabled" numeric :options="[{ label: '启用', value: 1 }, { label: '禁用', value: 0 }]" /></AppFormItem>
       <template #footer><AppButton @click="dialogVisible = false">取消</AppButton><AppButton variant="primary" :loading="submitting" @click="handleSubmit">保存</AppButton></template>
     </AppDialog>
@@ -78,6 +76,7 @@ import { listMcpServers, type McpServer } from '@/api/mcp'
 import { AppButton, AppDialog, AppEmpty, AppFormItem, AppInput, AppMultiSelect, AppRadioGroup, AppSelect, AppSwitch, AppTabs, AppTag, AppTextarea, PageHeader, PageShell, SplitWorkspace, confirm, toast } from '@/components/ui'
 import { createRunWorkspaceState, type RunWorkspaceTab } from './workspace'
 import { createResourceLoader } from './resourceLoader'
+import { createOptionResourcePresenter } from './optionResources'
 
 const submitting = ref(false), teamSubmitting = ref(false)
 const agentLoader = createResourceLoader(listAgents, [] as Agent[])
@@ -89,7 +88,7 @@ const mcpLoader = createResourceLoader(listMcpServers, [] as McpServer[])
 const agents = agentLoader.data, teams = teamLoader.data, templates = templateLoader.data
 const models = modelLoader.data, toolOptions = toolLoader.data, mcpOptions = mcpLoader.data
 const templateError = templateLoader.error
-const optionsError = computed(() => [modelLoader, toolLoader, mcpLoader].filter(loader => loader.error.value).length ? '模型、工具或 MCP 配置加载失败，编辑选项可能不完整' : '')
+const optionResources = createOptionResourcePresenter({ model: modelLoader, tool: toolLoader, mcp: mcpLoader })
 const resourceTab = ref('agent'), selectedAgentId = ref<number | null>(null), selectedTeamId = ref<number | null>(null)
 const resourceTabs = [{ name: 'agent', label: 'Agent' }, { name: 'team', label: 'Team' }]
 const runTabs = [{ name: 'timeline', label: '轨迹' }, { name: 'output', label: '输出' }, { name: 'context', label: '上下文' }]
@@ -103,6 +102,7 @@ const modelOptions = computed(() => models.value.filter(m => m.modelName).map(m 
 const selectedAgent = computed(() => agents.value.find(a => a.id === selectedAgentId.value) ?? null)
 const selectedTeam = computed(() => teams.value.find(t => t.id === selectedTeamId.value) ?? null)
 const runPanelTitle = computed(() => runWorkspace.snapshot.value.type === 'agent' ? `运行 Agent · ${agents.value.find(a => a.id === runWorkspace.snapshot.value.id)?.name ?? ''}` : `运行 Team · ${teams.value.find(t => t.id === runWorkspace.snapshot.value.id)?.name ?? ''}`)
+const OptionStatus = defineComponent({ props: { resource: { type: Object, required: true } }, setup(props) { return () => { const resource = props.resource as typeof optionResources.model; if (resource.loading.value) return h('p', { role: 'status', class: 'mt-1 text-xs text-ink-muted' }, '加载中…'); if (resource.errorMessage.value) return h('div', { role: 'alert', class: 'mt-1 flex items-center gap-2 text-xs text-red-600' }, [h('span', resource.errorMessage.value), h(AppButton, { size: 'sm', variant: 'ghost', onClick: resource.retry }, () => '重试')]); return null } } })
 
 const ResourceWorkspace = defineComponent({ props: { type: { type: String, required: true } }, setup(props) { return () => {
   const isAgent = props.type === 'agent', items = isAgent ? agents.value : teams.value, selected = isAgent ? selectedAgent.value : selectedTeam.value
