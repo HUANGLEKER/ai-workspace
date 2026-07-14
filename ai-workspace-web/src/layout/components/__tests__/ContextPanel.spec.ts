@@ -83,6 +83,13 @@ describe('ContextPanel', () => {
     expect(changes).toEqual([true])
   })
 
+  it('can hide the pin control when the consumer does not support pinned mode', async () => {
+    await mountPanel({ open: true, title: '记忆详情', showPin: false })
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[aria-label="固定记忆详情"]')).toBeNull()
+    expect(dialog.querySelector('[aria-label="关闭记忆详情"]')).not.toBeNull()
+  })
+
   it('uses a full-width translated drawer with modal behavior', async () => {
     await mountPanel({ open: true, title: '筛选', mode: 'drawer' })
     const drawer = document.body.querySelector('[role="dialog"]')!

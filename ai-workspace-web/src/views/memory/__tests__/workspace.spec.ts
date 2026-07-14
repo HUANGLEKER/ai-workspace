@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   convergeMemoryPage,
+  buildMemoryPageParams,
   createMemoryWorkspaceState,
   settleMemoryMutation,
-  toMemoryMutationPayload
+  toMemoryCreatePayload,
+  toMemoryUpdatePayload
 } from '../workspace'
 
 describe('memory workspace', () => {
@@ -41,7 +43,7 @@ describe('memory workspace', () => {
   })
 
   it('creates a strict mutation payload without server-owned fields', () => {
-    expect(toMemoryMutationPayload({
+    expect(toMemoryCreatePayload({
       id: 9,
       userId: 3,
       title: '偏好',
@@ -49,7 +51,6 @@ describe('memory workspace', () => {
       memoryType: 'preference',
       scopeType: 'global',
       scopeId: 12,
-      importance: 0.8,
       confidence: 0.9,
       sourceType: 'manual',
       status: 1,
@@ -60,13 +61,22 @@ describe('memory workspace', () => {
       memoryType: 'preference',
       scopeType: 'global',
       scopeId: 12,
-      importance: 0.8,
       confidence: 0.9
     })
   })
 
+  it('preserves server-owned source identity only for updates', () => {
+    const source = {
+      memoryType: 'session', scopeType: 'chat', content: 'summary',
+      sourceType: 'chat', sourceId: 42, confidence: 0.8
+    }
+    expect(toMemoryCreatePayload(source)).not.toHaveProperty('sourceType')
+    expect(toMemoryCreatePayload(source)).not.toHaveProperty('sourceId')
+    expect(toMemoryUpdatePayload(source)).toEqual(source)
+  })
+
   it('omits undefined optional mutation fields', () => {
-    expect(toMemoryMutationPayload({ memoryType: 'project', scopeType: 'global', content: 'fact' }))
+    expect(toMemoryCreatePayload({ memoryType: 'project', scopeType: 'global', content: 'fact' }))
       .toEqual({ memoryType: 'project', scopeType: 'global', content: 'fact' })
   })
 
@@ -79,5 +89,12 @@ describe('memory workspace', () => {
     expect(convergeMemoryPage(3, 12, 24)).toBe(2)
     expect(convergeMemoryPage(1, 12, 0)).toBe(1)
     expect(convergeMemoryPage(4, 12, 25)).toBe(3)
+  })
+
+  it('builds exact pagination and filter parameters without sentinel values', () => {
+    expect(buildMemoryPageParams({ page: 3, size: 24 }, { keyword: '  fact  ', memoryType: 'all', status: '0' }))
+      .toEqual({ page: 3, size: 24, keyword: 'fact', memoryType: undefined, status: 0 })
+    expect(buildMemoryPageParams({ page: 1, size: 12 }, { keyword: '', memoryType: 'session', status: 'all' }))
+      .toEqual({ page: 1, size: 12, keyword: undefined, memoryType: 'session', status: undefined })
   })
 })

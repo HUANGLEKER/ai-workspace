@@ -39,7 +39,7 @@ import { appShell } from '@/styles/design'
 
 type PanelMode = 'overlay' | 'pinned' | 'drawer'
 
-const props = withDefaults(defineProps<{ open: boolean; title: string; mode?: PanelMode }>(), { mode: 'overlay' })
+const props = withDefaults(defineProps<{ open: boolean; title: string; mode?: PanelMode; showPin?: boolean }>(), { mode: 'overlay', showPin: true })
 const emit = defineEmits<{ close: []; pinChange: [value: boolean] }>()
 const titleId = `context-panel-title-${useId()}`
 const panel = ref<HTMLElement>()
@@ -103,7 +103,7 @@ function handleKeydown(event: KeyboardEvent) {
 const PanelHeader = defineComponent({
   setup: () => () => h('header', { class: 'flex min-h-14 items-center gap-2 border-b border-line px-4' }, [
     h('h2', { id: titleId, class: 'min-w-0 flex-1 truncate text-sm font-semibold text-ink' }, props.title),
-    props.mode !== 'drawer' ? h('button', {
+    props.mode !== 'drawer' && props.showPin ? h('button', {
       type: 'button',
       class: 'rounded-control p-2 text-ink-muted hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
       'aria-label': `${props.mode === 'pinned' ? '取消固定' : '固定'}${props.title}`,

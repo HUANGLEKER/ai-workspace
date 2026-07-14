@@ -50,16 +50,30 @@ export interface MemoryPageParams {
   status?: number
 }
 
+export interface MemoryCreatePayload {
+  memoryType: string
+  scopeType: string
+  content: string
+  title?: string
+  scopeId?: number
+  confidence?: number
+}
+
+export interface MemoryUpdatePayload extends MemoryCreatePayload {
+  sourceType?: string
+  sourceId?: number
+}
+
 export const pageMemories = (params: MemoryPageParams) =>
   request.get<unknown, PageResult<MemoryItem>>('/memory/page', { params })
 
 export const getMemory = (id: number) =>
   request.get<unknown, MemoryItem>(`/memory/${id}`)
 
-export const addMemory = (data: Partial<MemoryItem> & { memoryType: string; scopeType: string; content: string }) =>
+export const addMemory = (data: MemoryCreatePayload) =>
   request.post('/memory/add', data)
 
-export const updateMemory = (id: number, data: Partial<MemoryItem> & { memoryType: string; scopeType: string; content: string }) =>
+export const updateMemory = (id: number, data: MemoryUpdatePayload) =>
   request.put(`/memory/${id}`, data)
 
 export const deleteMemory = (id: number) =>

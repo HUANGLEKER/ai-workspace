@@ -44,7 +44,7 @@
       </template>
     </SplitWorkspace>
 
-    <ContextPanel :open="panel.snapshot.value.open" :title="panelTitle" :mode="isMobile ? 'drawer' : 'overlay'" @close="panel.close">
+    <ContextPanel :open="panel.snapshot.value.open" :title="panelTitle" :mode="isMobile ? 'drawer' : 'overlay'" :show-pin="false" @close="panel.close">
       <div v-if="detailLoading" class="relative min-h-40"><AppLoading overlay /></div>
       <div v-else-if="detailError" class="text-sm text-danger">{{ detailError }}<AppButton class="ml-2" size="sm" @click="retryDetail">重试</AppButton></div>
       <template v-else-if="panel.snapshot.value.kind === 'detail' && selectedMemory">
@@ -71,7 +71,7 @@ import { Ban, Brain, CircleCheck, Files, Pencil, Plus, Search, Trash2 } from 'lu
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import { addMemory, deleteMemory, disableMemory, getMemory, pageMemories, updateMemory, type MemoryItem } from '@/api/memory'
 import { AppButton, AppEmpty, AppFormItem, AppInput, AppLoading, AppPagination, AppSearch, AppSelect, AppTag, AppTextarea, ContentSection, MetricCard, PageHeader, PageShell, PageToolbar, SplitWorkspace, StatStrip, confirm, toast } from '@/components/ui'
-import { convergeMemoryPage, createMemoryWorkspaceState, settleMemoryMutation, toMemoryMutationPayload } from './workspace'
+import { buildMemoryPageParams, convergeMemoryPage, createMemoryWorkspaceState, settleMemoryMutation, toMemoryCreatePayload, toMemoryUpdatePayload } from './workspace'
 
 const memoryTypeOptions = [{ label: '全部类型', value: 'all' }, { label: '偏好', value: 'preference' }, { label: '画像', value: 'profile' }, { label: '项目', value: 'project' }, { label: '技能', value: 'skill' }, { label: '约束', value: 'constraint' }, { label: '决策', value: 'decision' }, { label: '会话', value: 'session' }]
 const scopeTypeOptions = [{ label: '全局', value: 'global' }, { label: 'Chat', value: 'chat' }, { label: 'RAG', value: 'rag' }, { label: 'Agent', value: 'agent' }, { label: 'Workflow', value: 'workflow' }, { label: '项目', value: 'project' }]
@@ -82,7 +82,7 @@ const listError = ref(''), detailError = ref('')
 const memories = ref<MemoryItem[]>([]), selectedMemory = ref<MemoryItem | null>(null), total = ref(0)
 const page = reactive({ page: 1, size: 12 })
 const filters = reactive({ keyword: '', memoryType: 'all', status: 'all' })
-const form = reactive<MemoryItem & { importance?: number }>({ memoryType: 'preference', scopeType: 'global', content: '', title: '' })
+const form = reactive<MemoryItem>({ memoryType: 'preference', scopeType: 'global', content: '', title: '' })
 const mobileQuery = window.matchMedia('(max-width: 767px)')
 const isMobile = ref(mobileQuery.matches)
 const updateMobile = (event: MediaQueryListEvent) => { isMobile.value = event.matches }
@@ -98,7 +98,7 @@ async function load() {
   const ticket = panel.issueRequest('list')
   loading.value = true; listError.value = ''
   try {
-    const result = await pageMemories({ page: page.page, size: page.size, keyword: filters.keyword || undefined, memoryType: filters.memoryType === 'all' ? undefined : filters.memoryType, status: filters.status === 'all' ? undefined : Number(filters.status) })
+    const result = await pageMemories(buildMemoryPageParams(page, filters))
     if (!panel.acceptRequest(ticket, 'list')) return
     memories.value = result.records; total.value = result.total
     const nextPage = convergeMemoryPage(page.page, page.size, result.total)
@@ -110,7 +110,11 @@ async function load() {
 }
 function search() { page.page = 1; load() }
 function reset() { Object.assign(filters, { keyword: '', memoryType: 'all', status: 'all' }); search() }
-function resetForm() { Object.assign(form, { memoryType: 'preference', scopeType: 'global', content: '', title: '' }); delete form.scopeId; delete form.importance; delete form.confidence }
+function resetForm() {
+  Object.assign(form, { memoryType: 'preference', scopeType: 'global', content: '', title: '' })
+  delete form.id; delete form.userId; delete form.scopeId; delete form.sourceType; delete form.sourceId
+  delete form.confidence; delete form.status; delete form.createTime; delete form.updateTime
+}
 function openCreate() { resetForm(); detailLoading.value = false; detailError.value = ''; panel.open('create') }
 async function openDetail(item: MemoryItem) { panel.open('detail', item.id!); selectedMemory.value = item; await loadDetail(item.id!) }
 async function loadDetail(id: number) {
@@ -120,13 +124,12 @@ async function loadDetail(id: number) {
   finally { if (panel.acceptRequest(ticket, 'detail', id)) detailLoading.value = false }
 }
 function retryDetail() { const id = panel.snapshot.value.id; if (id != null) loadDetail(id) }
-function openEdit(item: MemoryItem) { selectedMemory.value = item; detailLoading.value = false; detailError.value = ''; resetForm(); Object.assign(form, toMemoryMutationPayload(item)); panel.open('edit', item.id!) }
+function openEdit(item: MemoryItem) { selectedMemory.value = item; detailLoading.value = false; detailError.value = ''; resetForm(); Object.assign(form, toMemoryUpdatePayload(item)); panel.open('edit', item.id!) }
 async function handleSubmit() {
   if (!form.memoryType || !form.scopeType || !form.content.trim()) { toast.warning('请填写类型、作用域和内容'); return }
   submitting.value = true
   const id = panel.snapshot.value.kind === 'edit' ? panel.snapshot.value.id : null
-  const payload = toMemoryMutationPayload(form)
-  const success = await settleMemoryMutation(() => id == null ? addMemory(payload) : updateMemory(id, payload))
+  const success = await settleMemoryMutation(() => id == null ? addMemory(toMemoryCreatePayload(form)) : updateMemory(id, toMemoryUpdatePayload(form)))
   submitting.value = false
   if (!success) { toast.error(id == null ? '创建失败，请重试' : '更新失败，请重试'); return }
   toast.success(id == null ? '创建成功' : '更新成功'); panel.close(); await load()

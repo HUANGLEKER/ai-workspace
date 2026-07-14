@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { MemoryItem } from '@/api/memory'
+import type { MemoryCreatePayload, MemoryItem, MemoryPageParams, MemoryUpdatePayload } from '@/api/memory'
 
 export type MemoryPanelKind = 'detail' | 'edit' | 'create'
 export type MemoryRequestChannel = 'list' | 'detail'
@@ -10,25 +10,22 @@ export type MemoryRequestTicket = {
   id: number | null
 }
 
-export type MemoryMutationPayload = Pick<MemoryItem, 'memoryType' | 'scopeType' | 'content'> & {
-  title?: string
-  scopeId?: number
-  importance?: number
-  confidence?: number
-}
-
-type MemoryMutationSource = MemoryItem & { importance?: number }
-
-export function toMemoryMutationPayload(source: MemoryMutationSource): MemoryMutationPayload {
-  const payload: MemoryMutationPayload = {
+export function toMemoryCreatePayload(source: MemoryItem): MemoryCreatePayload {
+  const payload: MemoryCreatePayload = {
     memoryType: source.memoryType,
     scopeType: source.scopeType,
     content: source.content
   }
   if (source.title !== undefined) payload.title = source.title
   if (source.scopeId !== undefined) payload.scopeId = source.scopeId
-  if (source.importance !== undefined) payload.importance = source.importance
   if (source.confidence !== undefined) payload.confidence = source.confidence
+  return payload
+}
+
+export function toMemoryUpdatePayload(source: MemoryItem): MemoryUpdatePayload {
+  const payload: MemoryUpdatePayload = toMemoryCreatePayload(source)
+  if (source.sourceType !== undefined) payload.sourceType = source.sourceType
+  if (source.sourceId !== undefined) payload.sourceId = source.sourceId
   return payload
 }
 
@@ -43,6 +40,19 @@ export async function settleMemoryMutation(action: () => Promise<unknown>): Prom
 
 export function convergeMemoryPage(currentPage: number, pageSize: number, total: number) {
   return Math.min(Math.max(1, currentPage), Math.max(1, Math.ceil(total / pageSize)))
+}
+
+export function buildMemoryPageParams(
+  page: { page: number; size: number },
+  filters: { keyword: string; memoryType: string; status: string }
+): MemoryPageParams {
+  return {
+    page: page.page,
+    size: page.size,
+    keyword: filters.keyword.trim() || undefined,
+    memoryType: filters.memoryType === 'all' ? undefined : filters.memoryType,
+    status: filters.status === 'all' ? undefined : Number(filters.status)
+  }
 }
 
 export function createMemoryWorkspaceState() {
