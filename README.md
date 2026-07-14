@@ -42,11 +42,13 @@ flowchart LR
 - 两者只通过 `ai-workspace-backend/pkg/fastapi/` 的内部 HTTP 客户端交互，并传播 `X-Request-ID` 与 W3C `traceparent`。
 - RAG 使用 ChromaDB 向量召回与 MeiliSearch 关键词召回，经 RRF 融合后可选 rerank；Neo4j 是可选增强，不是主数据源。
 
-### 现代工作台基础
+### 现代工作台迁移状态
 
-Web 端已建立统一的现代工作台壳层，当前集成 `ProductRail`、`GlobalHeader` 与 `DomainNav`，分别提供产品域主导航、全局页面上下文和域内入口。`ContextPanel` 已作为可访问的上下文详情基础组件提供，但尚未接入业务页面，将在后续逐域迁移时使用；`ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar` 同样为后续页面迁移提供响应式内容原语。产品域导航集中维护，布局偏好可在本地持久化，并覆盖桌面折叠、移动抽屉、键盘操作和焦点管理等适配。
+Web 端已建立统一的现代工作台壳层，由 `ProductRail`、`GlobalHeader` 与 `DomainNav` 分别提供产品域主导航、全局页面上下文和域内入口。布局偏好集中持久化，并覆盖桌面折叠、移动抽屉、键盘操作和焦点管理等适配。
 
-当前阶段完成的是工作台基础设施与全局壳层，并不表示所有业务页面都已迁移到新原语。
+当前已完成全局 shell 与权限守卫，以及 Dashboard、Chat/RAG、Knowledge、Agent/Team、Workflow 核心 AI 页面迁移。这些页面复用 `ContextPanel`、`ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar` 等响应式工作区原语，同时保持既有 REST、SSE、RAG 引用、Agent 流式运行与 Workflow 运行契约。
+
+这不表示整个前端已全面完成迁移。Memory、Evaluation、Extensions、Observability、System、File、Profile 等资源与管理域仍属于后续阶段。
 
 ## 仓库结构
 
