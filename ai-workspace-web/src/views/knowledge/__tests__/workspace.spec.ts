@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   KNOWLEDGE_REBUILD_CONFIRMATION,
   getKnowledgeBaseSelectionLabel,
+  hasSupportedDocumentExtension,
   mapDocumentStatus,
   resolveKnowledgeDocumentTarget,
   summarizeDocumentStatuses
@@ -43,5 +44,13 @@ describe('knowledge workspace helpers', () => {
     expect(KNOWLEDGE_REBUILD_CONFIRMATION.message).toContain('所有文档')
     expect(KNOWLEDGE_REBUILD_CONFIRMATION.message).toContain('重新处理')
     expect(KNOWLEDGE_REBUILD_CONFIRMATION.confirmText).toBe('确认重建全部')
+  })
+
+  it.each(['file.pdf', 'file.txt', 'file.md', 'file.doc', 'file.docx', 'file.xls', 'file.xlsx', 'file.png', 'file.jpg', 'file.jpeg', 'file.bmp', 'file.tif', 'file.tiff', 'file.webp'])('accepts contract extension %s when MIME is empty', (fileName) => {
+    expect(hasSupportedDocumentExtension(fileName)).toBe(true)
+  })
+
+  it('rejects a suffix that only ends with a supported extension fragment', () => {
+    expect(hasSupportedDocumentExtension('file.pdf.exe')).toBe(false)
   })
 })

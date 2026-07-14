@@ -4,9 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   listDocuments: vi.fn(),
   rebuildRag: vi.fn(),
+  deleteDocument: vi.fn(),
   confirm: vi.fn(),
   replace: vi.fn(),
-  push: vi.fn()
+  push: vi.fn(),
+  routeState: { query: { kbId: '42', kbName: '产品知识库' } },
+  setRouteQuery: undefined as undefined | ((query: { kbId: string, kbName: string }) => void),
+  toastWarning: vi.fn()
 }))
 
 vi.hoisted(() => {
@@ -19,13 +23,16 @@ vi.hoisted(() => {
 vi.mock('@/api/kb', () => ({
   listDocuments: mocks.listDocuments,
   rebuildRag: mocks.rebuildRag,
-  deleteDocument: vi.fn()
+  deleteDocument: mocks.deleteDocument
 }))
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
+  const { reactive } = await import('vue')
+  const route = reactive(mocks.routeState)
+  mocks.setRouteQuery = query => { route.query = query }
   return {
     ...actual,
-    useRoute: () => ({ query: { kbId: '42', kbName: '产品知识库' } }),
+    useRoute: () => route,
     useRouter: () => ({ replace: mocks.replace, push: mocks.push })
   }
 })
@@ -35,6 +42,7 @@ vi.mock('@/components/ui', async (importOriginal) => {
   return {
     ...actual,
     confirm: mocks.confirm,
+    toast: { warning: mocks.toastWarning, success: vi.fn(), error: vi.fn() },
     AppTooltip: defineComponent({ template: '<div><slot /></div>' })
   }
 })
@@ -51,6 +59,7 @@ async function flush() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.setRouteQuery!({ kbId: '42', kbName: '产品知识库' })
   mocks.listDocuments.mockResolvedValue({
     records: [{ id: 7, kbId: 42, fileName: 'failed.pdf', filePath: '', fileSize: 1024, fileType: 'pdf', status: 'FAILED', createTime: '2026-07-13T10:00:00+08:00' }],
     total: 1
@@ -84,5 +93,108 @@ describe('knowledge document rebuild semantics', () => {
       confirmText: '确认重建全部'
     }))
     expect(mocks.rebuildRag).not.toHaveBeenCalled()
+  })
+
+  it('reloads the new knowledge base and ignores the stale route response', async () => {
+    let resolveOld!: (value: { records: never[], total: number }) => void
+    const oldRequest = new Promise<{ records: never[], total: number }>(resolve => { resolveOld = resolve })
+    mocks.listDocuments.mockReturnValueOnce(oldRequest).mockResolvedValueOnce({ records: [], total: 0 })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+
+    mocks.setRouteQuery!({ kbId: '84', kbName: '新知识库' })
+    await flush()
+    expect(mocks.listDocuments).toHaveBeenLastCalledWith({ kbId: 84, page: 1, size: 10 })
+    expect(host.textContent).toContain('知识库：新知识库')
+
+    resolveOld({ records: [], total: 99 })
+    await flush()
+    expect(host.textContent).toContain('全部共 0 篇')
+  })
+
+  it.each(['invalid', '0', '-1', '1.5'])('does not request invalid kbId %s and gives explicit feedback', async (kbId) => {
+    mocks.setRouteQuery!({ kbId, kbName: '' })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    expect(mocks.listDocuments).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('未指定有效知识库')
+    expect(host.textContent).not.toContain('上传文档')
+    const rebuild = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('重建全部文档'))
+    expect((rebuild as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('cancels rebuild when the route changes while confirmation is open', async () => {
+    let resolveConfirm!: (value: boolean) => void
+    mocks.confirm.mockReturnValue(new Promise<boolean>(resolve => { resolveConfirm = resolve }))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    const rebuild = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('重建全部文档'))
+    rebuild!.click()
+    await flush()
+    mocks.setRouteQuery!({ kbId: '84', kbName: '新知识库' })
+    resolveConfirm(true)
+    await flush()
+    expect(mocks.rebuildRag).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledWith('知识库已切换，操作已取消')
+  })
+
+  it('cancels deletion when the route changes while confirmation is open', async () => {
+    let resolveConfirm!: (value: boolean) => void
+    mocks.confirm.mockReturnValue(new Promise<boolean>(resolve => { resolveConfirm = resolve }))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    const remove = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')
+    remove!.click()
+    await flush()
+    mocks.setRouteQuery!({ kbId: '84', kbName: '新知识库' })
+    resolveConfirm(true)
+    await flush()
+    expect(mocks.deleteDocument).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledWith('知识库已切换，操作已取消')
+  })
+
+  it('keeps load errors distinct from an empty current page and retries', async () => {
+    mocks.listDocuments.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ records: [], total: 0 })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    expect(host.textContent).toContain('文档加载失败')
+    expect(host.textContent).not.toContain('当前页暂无匹配文档')
+
+    const retry = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('重试加载'))
+    retry!.click()
+    await flush()
+    expect(mocks.listDocuments).toHaveBeenCalledTimes(2)
+    expect(host.textContent).not.toContain('文档加载失败')
+  })
+
+  it('states that metrics and filters describe only the current page', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    expect(host.textContent).toContain('本页文档')
+    expect(host.textContent).toContain('筛选仅作用于当前页')
   })
 })

@@ -6,9 +6,9 @@
 
     <StatStrip>
       <MetricCard label="知识库" :value="knowledgeBases.length" hint="当前用户可访问" :icon="Library" />
-      <MetricCard label="当前文档" :value="selectedSummary.total" hint="所选知识库" :icon="Files" />
-      <MetricCard label="索引就绪" :value="selectedSummary.ready" :hint="`${selectedSummary.progress}% 已完成`" :icon="CircleCheckBig" />
-      <MetricCard label="待处理 / 失败" :value="`${selectedSummary.processing} / ${selectedSummary.failed}`" hint="可在文档页处理" :icon="Clock3" />
+      <MetricCard label="最近文档样本" :value="selectedSummary.total" hint="最近 10 篇" :icon="Files" />
+      <MetricCard label="样本索引就绪" :value="selectedSummary.ready" :hint="`${selectedSummary.progress}% 样本已完成`" :icon="CircleCheckBig" />
+      <MetricCard label="样本待处理 / 失败" :value="`${selectedSummary.processing} / ${selectedSummary.failed}`" hint="最近 10 篇状态" :icon="Clock3" />
     </StatStrip>
 
     <PageToolbar>
@@ -31,11 +31,13 @@
               </template>
             </ResourceCard>
           </div>
-          <AppEmpty v-if="!loading && !filteredKnowledgeBases.length" class="py-16" :description="keyword ? '没有匹配的知识库' : '暂无知识库'" :icon="BookOpen" />
+          <div v-if="listError" class="py-8 text-center"><p class="text-sm text-danger">{{ listError }}</p><AppButton class="mt-3" :icon="RefreshCcw" @click="loadList">重试加载</AppButton></div>
+          <AppEmpty v-else-if="!loading && !filteredKnowledgeBases.length" class="py-16" :description="keyword ? '没有匹配的知识库' : '暂无知识库'" :icon="BookOpen" />
           <AppLoading v-if="loading" overlay />
 
           <div v-if="selectedKb" class="mt-6">
-            <AppTable :columns="previewColumns" :data="selectedDocuments" :loading="documentsLoading" empty-text="当前知识库暂无文档">
+            <div v-if="previewError" class="mb-4 rounded-panel border border-danger/30 p-4 text-sm text-danger">{{ previewError }}<AppButton class="ml-3" size="sm" @click="selectKnowledgeBase(selectedKb)">重试</AppButton></div>
+            <AppTable v-else :columns="previewColumns" :data="selectedDocuments" :loading="documentsLoading" empty-text="当前知识库暂无文档">
               <template #cell-status="{ row }"><AppTag :variant="tagVariant(row.status)">{{ mapDocumentStatus(row.status).label }}</AppTag></template>
               <template #cell-createTime="{ row }">{{ formatDate(row.createTime) }}</template>
             </AppTable>
@@ -74,6 +76,8 @@ import { getKnowledgeBaseSelectionLabel, mapDocumentStatus, resolveKnowledgeDocu
 
 const router = useRouter()
 const loading = ref(false), documentsLoading = ref(false), submitting = ref(false), dialogVisible = ref(false)
+const listError = ref(''), previewError = ref('')
+let previewRequestSequence = 0
 const knowledgeBases = ref<KnowledgeBase[]>([]), selectedDocuments = ref<KbDocument[]>([]), selectedKb = ref<KnowledgeBase | null>(null), editingKb = ref<KnowledgeBase | null>(null), keyword = ref('')
 const form = reactive({ kbName: '', description: '' })
 const previewColumns: TableColumn[] = [{ key: 'fileName', label: '文档' }, { key: 'status', label: '索引状态', width: '120px' }, { key: 'createTime', label: '上传时间', width: '150px' }]
@@ -82,12 +86,12 @@ const selectedSummary = computed(() => summarizeDocumentStatuses(selectedDocumen
 const tagVariant = (status: string) => { const tone = mapDocumentStatus(status).tone; return tone === 'neutral' ? 'default' : tone }
 const formatDate = (date: string) => date ? new Date(date).toLocaleDateString('zh-CN') : '—'
 onMounted(loadList)
-async function loadList() { loading.value = true; try { knowledgeBases.value = await listKnowledgeBases(); if (selectedKb.value) selectedKb.value = knowledgeBases.value.find(kb => kb.id === selectedKb.value?.id) || null } catch { knowledgeBases.value = [] } finally { loading.value = false } }
-async function selectKnowledgeBase(kb: KnowledgeBase) { selectedKb.value = kb; documentsLoading.value = true; try { const result = await listDocuments({ kbId: kb.id, page: 1, size: 10 }); selectedDocuments.value = result.records } catch { selectedDocuments.value = [] } finally { documentsLoading.value = false } }
+async function loadList() { loading.value = true; listError.value = ''; try { knowledgeBases.value = await listKnowledgeBases(); if (selectedKb.value) { const refreshedSelection = knowledgeBases.value.find(kb => kb.id === selectedKb.value?.id) || null; selectedKb.value = refreshedSelection; if (!refreshedSelection) { ++previewRequestSequence; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = false } } } catch { listError.value = '知识库加载失败'; } finally { loading.value = false } }
+async function selectKnowledgeBase(kb: KnowledgeBase) { const requestSequence = ++previewRequestSequence; selectedKb.value = kb; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = true; try { const result = await listDocuments({ kbId: kb.id, page: 1, size: 10 }); if (requestSequence === previewRequestSequence) selectedDocuments.value = result.records } catch { if (requestSequence === previewRequestSequence) previewError.value = '文档预览加载失败' } finally { if (requestSequence === previewRequestSequence) documentsLoading.value = false } }
 function openCreateDialog() { editingKb.value = null; dialogVisible.value = true }
 function openEditDialog(kb: KnowledgeBase) { editingKb.value = kb; Object.assign(form, { kbName: kb.kbName, description: kb.description || '' }); dialogVisible.value = true }
 function resetForm() { Object.assign(form, { kbName: '', description: '' }); editingKb.value = null }
 async function handleSubmit() { if (!form.kbName.trim()) return toast.warning('请输入知识库名称'); submitting.value = true; try { editingKb.value ? await updateKnowledgeBase({ ...editingKb.value, ...form }) : await createKnowledgeBase(form); toast.success(editingKb.value ? '修改成功' : '创建成功'); dialogVisible.value = false; await loadList() } finally { submitting.value = false } }
-async function handleDelete(id: number) { if (!await confirm({ title: '删除确认', message: '确定删除该知识库吗？相关文档、向量与关键词索引将一并清理。', confirmText: '确定删除', danger: true })) return; try { await deleteKnowledgeBase(id); if (selectedKb.value?.id === id) { selectedKb.value = null; selectedDocuments.value = [] }; toast.success('删除成功'); await loadList() } catch { toast.error('删除失败') } }
+async function handleDelete(id: number) { if (!await confirm({ title: '删除确认', message: '确定删除该知识库吗？相关文档、向量与关键词索引将一并清理。', confirmText: '确定删除', danger: true })) return; try { await deleteKnowledgeBase(id); if (selectedKb.value?.id === id) { ++previewRequestSequence; selectedKb.value = null; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = false }; toast.success('删除成功'); await loadList() } catch { toast.error('删除失败') } }
 function goDocuments(kb: KnowledgeBase) { router.push(resolveKnowledgeDocumentTarget(kb)) }
 </script>

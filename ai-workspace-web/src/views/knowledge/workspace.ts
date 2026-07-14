@@ -33,3 +33,9 @@ export const KNOWLEDGE_REBUILD_CONFIRMATION = {
   message: '将重新处理当前知识库的所有文档，可能耗时较长，确认继续？',
   confirmText: '确认重建全部'
 } as const
+
+const supportedDocumentExtension = /\.(pdf|txt|md|doc|docx|xls|xlsx|png|jpg|jpeg|bmp|tif|tiff|webp)$/i
+
+export function hasSupportedDocumentExtension(fileName: string) {
+  return supportedDocumentExtension.test(fileName)
+}
