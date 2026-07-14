@@ -39,3 +39,7 @@ const supportedDocumentExtension = /\.(pdf|txt|md|doc|docx|xls|xlsx|png|jpg|jpeg
 export function hasSupportedDocumentExtension(fileName: string) {
   return supportedDocumentExtension.test(fileName)
 }
+
+export function isSupportedKnowledgeUpload(file: Pick<File, 'name' | 'type'>) {
+  return hasSupportedDocumentExtension(file.name)
+}

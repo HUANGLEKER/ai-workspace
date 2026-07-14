@@ -3,6 +3,7 @@ import {
   KNOWLEDGE_REBUILD_CONFIRMATION,
   getKnowledgeBaseSelectionLabel,
   hasSupportedDocumentExtension,
+  isSupportedKnowledgeUpload,
   mapDocumentStatus,
   resolveKnowledgeDocumentTarget,
   summarizeDocumentStatuses
@@ -52,5 +53,13 @@ describe('knowledge workspace helpers', () => {
 
   it('rejects a suffix that only ends with a supported extension fragment', () => {
     expect(hasSupportedDocumentExtension('file.pdf.exe')).toBe(false)
+  })
+
+  it('rejects a disallowed extension even when MIME claims PDF', () => {
+    expect(isSupportedKnowledgeUpload({ name: 'file.exe', type: 'application/pdf' })).toBe(false)
+  })
+
+  it.each(['pdf', 'txt', 'md', 'doc', 'docx', 'xls', 'xlsx', 'png', 'jpg', 'jpeg', 'bmp', 'tif', 'tiff', 'webp'])('accepts .%s with empty MIME', (extension) => {
+    expect(isSupportedKnowledgeUpload({ name: `file.${extension}`, type: '' })).toBe(true)
   })
 })

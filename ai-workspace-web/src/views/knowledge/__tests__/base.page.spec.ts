@@ -129,4 +129,30 @@ describe('knowledge base preview consistency', () => {
     await flush()
     expect(host.textContent).not.toContain('removed-kb.pdf')
   })
+
+  it('keeps only the latest list when an older refresh resolves last', async () => {
+    const oldList = deferred<typeof knowledgeBases>()
+    const latestList = deferred<typeof knowledgeBases>()
+    const host = await mountPage()
+    mocks.listKnowledgeBases.mockReturnValueOnce(oldList.promise).mockReturnValueOnce(latestList.promise)
+    const refresh = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '刷新')
+    refresh!.click()
+    refresh!.click()
+    latestList.resolve([knowledgeBases[1]])
+    await flush()
+    oldList.resolve(knowledgeBases)
+    await flush()
+    expect(host.textContent).toContain('知识库 B')
+    expect(host.textContent).not.toContain('知识库 A')
+  })
+
+  it('exposes the selected knowledge base visually and with aria-pressed', async () => {
+    mocks.listDocuments.mockResolvedValue({ records: [], total: 0 })
+    const host = await mountPage()
+    const select = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('选择查看文档')) as HTMLButtonElement
+    select.click()
+    await flush()
+    expect(select.getAttribute('aria-pressed')).toBe('true')
+    expect(select.textContent).toContain('已选择')
+  })
 })

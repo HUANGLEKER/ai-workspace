@@ -197,4 +197,25 @@ describe('knowledge document rebuild semantics', () => {
     expect(host.textContent).toContain('本页文档')
     expect(host.textContent).toContain('筛选仅作用于当前页')
   })
+
+  it('settles loading and ignores a pending valid response after route becomes invalid', async () => {
+    let resolveOld!: (value: { records: Array<Record<string, unknown>>, total: number }) => void
+    mocks.listDocuments.mockReturnValue(new Promise(resolve => { resolveOld = resolve }))
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const app = createApp(DocumentPage)
+    app.mount(host)
+    apps.push(app)
+    await flush()
+    const refresh = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('刷新状态')) as HTMLButtonElement
+    expect(refresh.disabled).toBe(true)
+
+    mocks.setRouteQuery!({ kbId: 'invalid', kbName: '' })
+    await flush()
+    expect(refresh.disabled).toBe(false)
+    resolveOld({ records: [{ id: 9, fileName: 'stale.pdf' }], total: 1 })
+    await flush()
+    expect(host.textContent).not.toContain('stale.pdf')
+    expect(host.textContent).toContain('未指定有效知识库')
+  })
 })

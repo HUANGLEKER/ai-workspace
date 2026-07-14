@@ -52,7 +52,7 @@ import { ArrowLeft, CircleCheckBig, Files, LoaderCircle, RefreshCw, Trash2, Tria
 import type { KbDocument } from '@/types'
 import { deleteDocument, listDocuments, rebuildRag } from '@/api/kb'
 import { AppButton, AppCard, AppInput, AppPagination, AppSelect, AppTable, AppTag, AppTooltip, AppUpload, ContentSection, MetricCard, PageHeader, PageShell, PageToolbar, StatStrip, confirm, toast, type TableColumn } from '@/components/ui'
-import { KNOWLEDGE_REBUILD_CONFIRMATION, hasSupportedDocumentExtension, mapDocumentStatus, summarizeDocumentStatuses } from '../workspace'
+import { KNOWLEDGE_REBUILD_CONFIRMATION, isSupportedKnowledgeUpload, mapDocumentStatus, summarizeDocumentStatuses } from '../workspace'
 
 const route = useRoute(), router = useRouter()
 const kbId = computed(() => {
@@ -68,9 +68,9 @@ const columns: TableColumn[] = [{ key: 'fileName', label: '文件名' }, { key: 
 const summary = computed(() => summarizeDocumentStatuses(documents.value))
 const filteredDocuments = computed(() => { const q = keyword.value.trim().toLowerCase(); return documents.value.filter(document => (!q || document.fileName.toLowerCase().includes(q)) && (statusFilter.value === 'ALL' || document.status === statusFilter.value)) })
 const tagVariant = (status: string) => { const tone = mapDocumentStatus(status).tone; return tone === 'neutral' ? 'default' : tone }
-watch(() => [route.query.kbId, route.query.kbName], () => { ++documentRequestSequence; page.value = 1; keyword.value = ''; statusFilter.value = 'ALL'; documents.value = []; total.value = 0; pageError.value = ''; if (kbId.value) loadDocuments() }, { immediate: true })
+watch(() => [route.query.kbId, route.query.kbName], () => { ++documentRequestSequence; page.value = 1; keyword.value = ''; statusFilter.value = 'ALL'; documents.value = []; total.value = 0; pageError.value = ''; if (kbId.value) loadDocuments(); else loading.value = false }, { immediate: true })
 async function loadDocuments() { const currentKbId = kbId.value; if (!currentKbId) return; const requestSequence = ++documentRequestSequence; loading.value = true; pageError.value = ''; try { const result = await listDocuments({ kbId: currentKbId, page: page.value, size: pageSize.value }); if (requestSequence === documentRequestSequence) { documents.value = result.records; total.value = result.total } } catch { if (requestSequence === documentRequestSequence) pageError.value = '文档加载失败' } finally { if (requestSequence === documentRequestSequence) loading.value = false } }
-function beforeUpload(file: File) { if (!kbId.value) { toast.warning('未指定有效知识库，无法上传'); return false } const allowed = ['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','image/png','image/jpeg','image/bmp','image/tiff','image/webp','text/plain','text/markdown']; if (!allowed.includes(file.type) && !hasSupportedDocumentExtension(file.name)) { toast.warning('仅支持 PDF、Word、Excel、TXT、Markdown、图片格式'); return false } if (file.size > 50 * 1024 * 1024) { toast.warning('文件大小不能超过 50MB'); return false } return true }
+function beforeUpload(file: File) { if (!kbId.value) { toast.warning('未指定有效知识库，无法上传'); return false } if (!isSupportedKnowledgeUpload(file)) { toast.warning('仅支持 PDF、Word、Excel、TXT、Markdown、图片格式'); return false } if (file.size > 50 * 1024 * 1024) { toast.warning('文件大小不能超过 50MB'); return false } return true }
 function onUploadSuccess() { toast.success('上传成功，正在处理...'); loadDocuments() }
 function onUploadError() { toast.error('上传失败，请重试') }
 async function handleDelete(id: number) {

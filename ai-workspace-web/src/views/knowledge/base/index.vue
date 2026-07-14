@@ -24,7 +24,7 @@
             <ResourceCard v-for="kb in filteredKnowledgeBases" :key="kb.id" :title="kb.kbName" :description="kb.description || '暂无描述'" :icon="BookOpen" :class="selectedKb?.id === kb.id ? 'ring-2 ring-accent' : ''">
               <template #meta><span>{{ kb.documentCount ?? '—' }} 个文档</span><span>{{ formatDate(kb.createTime) }}</span></template>
               <template #actions>
-                <AppButton size="sm" variant="primary" :icon="ScanSearch" :aria-label="getKnowledgeBaseSelectionLabel(kb.kbName)" @click="selectKnowledgeBase(kb)">选择查看文档</AppButton>
+                <AppButton size="sm" variant="primary" :icon="ScanSearch" :aria-label="getKnowledgeBaseSelectionLabel(kb.kbName)" :aria-pressed="selectedKb?.id === kb.id" @click="selectKnowledgeBase(kb)">{{ selectedKb?.id === kb.id ? '已选择 · 查看文档' : '选择查看文档' }}</AppButton>
                 <AppButton size="sm" :icon="FileText" @click.stop="goDocuments(kb)">管理文档</AppButton>
                 <AppButton size="sm" :icon="Pencil" @click.stop="openEditDialog(kb)">编辑</AppButton>
                 <AppButton size="sm" variant="danger-ghost" :icon="Trash2" @click.stop="handleDelete(kb.id)">删除</AppButton>
@@ -78,6 +78,7 @@ const router = useRouter()
 const loading = ref(false), documentsLoading = ref(false), submitting = ref(false), dialogVisible = ref(false)
 const listError = ref(''), previewError = ref('')
 let previewRequestSequence = 0
+let listRequestSequence = 0
 const knowledgeBases = ref<KnowledgeBase[]>([]), selectedDocuments = ref<KbDocument[]>([]), selectedKb = ref<KnowledgeBase | null>(null), editingKb = ref<KnowledgeBase | null>(null), keyword = ref('')
 const form = reactive({ kbName: '', description: '' })
 const previewColumns: TableColumn[] = [{ key: 'fileName', label: '文档' }, { key: 'status', label: '索引状态', width: '120px' }, { key: 'createTime', label: '上传时间', width: '150px' }]
@@ -86,7 +87,7 @@ const selectedSummary = computed(() => summarizeDocumentStatuses(selectedDocumen
 const tagVariant = (status: string) => { const tone = mapDocumentStatus(status).tone; return tone === 'neutral' ? 'default' : tone }
 const formatDate = (date: string) => date ? new Date(date).toLocaleDateString('zh-CN') : '—'
 onMounted(loadList)
-async function loadList() { loading.value = true; listError.value = ''; try { knowledgeBases.value = await listKnowledgeBases(); if (selectedKb.value) { const refreshedSelection = knowledgeBases.value.find(kb => kb.id === selectedKb.value?.id) || null; selectedKb.value = refreshedSelection; if (!refreshedSelection) { ++previewRequestSequence; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = false } } } catch { listError.value = '知识库加载失败'; } finally { loading.value = false } }
+async function loadList() { const requestSequence = ++listRequestSequence; loading.value = true; listError.value = ''; try { const result = await listKnowledgeBases(); if (requestSequence !== listRequestSequence) return; knowledgeBases.value = result; if (selectedKb.value) { const refreshedSelection = result.find(kb => kb.id === selectedKb.value?.id) || null; selectedKb.value = refreshedSelection; if (!refreshedSelection) { ++previewRequestSequence; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = false } } } catch { if (requestSequence === listRequestSequence) listError.value = '知识库加载失败'; } finally { if (requestSequence === listRequestSequence) loading.value = false } }
 async function selectKnowledgeBase(kb: KnowledgeBase) { const requestSequence = ++previewRequestSequence; selectedKb.value = kb; selectedDocuments.value = []; previewError.value = ''; documentsLoading.value = true; try { const result = await listDocuments({ kbId: kb.id, page: 1, size: 10 }); if (requestSequence === previewRequestSequence) selectedDocuments.value = result.records } catch { if (requestSequence === previewRequestSequence) previewError.value = '文档预览加载失败' } finally { if (requestSequence === previewRequestSequence) documentsLoading.value = false } }
 function openCreateDialog() { editingKb.value = null; dialogVisible.value = true }
 function openEditDialog(kb: KnowledgeBase) { editingKb.value = kb; Object.assign(form, { kbName: kb.kbName, description: kb.description || '' }); dialogVisible.value = true }
