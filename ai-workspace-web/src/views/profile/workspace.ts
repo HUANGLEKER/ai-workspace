@@ -10,6 +10,17 @@ export function parseAvatarUpload(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null
   const data = (body as { data?: unknown }).data
   if (!data || typeof data !== 'object') return null
-  const url = (data as { url?: unknown }).url
-  return typeof url === 'string' && url.trim() ? url.trim() : null
+  const value = (data as { url?: unknown }).url
+  if (typeof value !== 'string') return null
+  const url = value.trim()
+  if (!url || url.startsWith('//')) return null
+  if (url.startsWith('/')) return url
+  try {
+    const parsed = new URL(url)
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null
+    if (parsed.username || parsed.password) return null
+    return url
+  } catch {
+    return null
+  }
 }

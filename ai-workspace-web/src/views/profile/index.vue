@@ -75,13 +75,13 @@
 
     <AppDialog v-model="pwdDialogVisible" title="修改密码" width="400px" @close="resetPwdForm">
       <AppFormItem label="原密码" required>
-        <AppInput v-model="pwdForm.oldPassword" type="password" placeholder="请输入原密码" />
+        <AppInput v-model="pwdForm.oldPassword" type="password" autocomplete="current-password" placeholder="请输入原密码" />
       </AppFormItem>
       <AppFormItem label="新密码" required>
-        <AppInput v-model="pwdForm.newPassword" type="password" placeholder="请输入新密码（至少6位）" />
+        <AppInput v-model="pwdForm.newPassword" type="password" autocomplete="new-password" placeholder="请输入新密码（至少6位）" />
       </AppFormItem>
       <AppFormItem label="确认新密码" required>
-        <AppInput v-model="pwdForm.confirmPassword" type="password" placeholder="请再次输入新密码" />
+        <AppInput v-model="pwdForm.confirmPassword" type="password" autocomplete="new-password" placeholder="请再次输入新密码" />
       </AppFormItem>
       <template #footer>
         <AppButton :disabled="pwdSubmitting" @click="pwdDialogVisible = false">取消</AppButton>
@@ -95,7 +95,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Camera, Lock, User } from 'lucide-vue-next'
-import { updatePassword, updateProfile } from '@/api/auth'
+import { logout as revokeSession, updatePassword, updateProfile } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import {
   AppAvatar, AppButton, AppCard, AppDialog, AppFormItem, AppInput, AppTag, AppUpload,
@@ -142,9 +142,11 @@ async function handleSaveProfile() {
     await updateProfile({ nickname, email })
     if (!alive.value) return
     if (authStore.userInfo) authStore.setUserInfo({ ...authStore.userInfo, nickname, email })
-    form.nickname = nickname
-    form.email = email
-    profileDirty.value = false
+    if (form.nickname.trim() === nickname && form.email.trim() === email) {
+      form.nickname = nickname
+      form.email = email
+      profileDirty.value = false
+    }
     toast.success('资料已更新')
   } catch (error) {
     if (alive.value) toast.error(errorMessage(error, '资料保存失败'))
@@ -192,13 +194,24 @@ async function handleUpdatePassword() {
   try {
     await updatePassword({ oldPassword: pwdForm.oldPassword, newPassword: pwdForm.newPassword })
     if (!alive.value) return
-    pwdDialogVisible.value = false
-    authStore.logout()
-    await router.push('/login')
   } catch (error) {
-    if (alive.value) toast.error(errorMessage(error, '密码修改失败'))
-  } finally {
-    if (alive.value) pwdSubmitting.value = false
+    if (alive.value) {
+      pwdSubmitting.value = false
+      toast.error(errorMessage(error, '密码修改失败'))
+    }
+    return
   }
+  try {
+    await revokeSession()
+  } catch {
+    // 密码已经更新，服务端注销失败不能阻止本地凭据清理。
+  } finally {
+    if (alive.value) {
+      pwdDialogVisible.value = false
+      authStore.logout()
+      await router.replace('/login').catch(() => undefined)
+    }
+  }
+  if (alive.value) pwdSubmitting.value = false
 }
 </script>

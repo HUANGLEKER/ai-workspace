@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   updateProfile: vi.fn(),
   updatePassword: vi.fn(),
+  logout: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   uploadProps: null as null | Record<string, unknown>,
   upload: null as null | ((event: 'success' | 'error', file: File, body?: unknown) => void)
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/auth', () => ({
   updateProfile: mocks.updateProfile,
   updatePassword: mocks.updatePassword,
+  logout: mocks.logout,
   getUserInfo: vi.fn()
 }))
 
@@ -63,7 +65,7 @@ async function mountPage(extra = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks(); mocks.upload = null; mocks.uploadProps = null
-  mocks.updateProfile.mockResolvedValue(undefined); mocks.updatePassword.mockResolvedValue(undefined)
+  mocks.updateProfile.mockResolvedValue(undefined); mocks.updatePassword.mockResolvedValue(undefined); mocks.logout.mockResolvedValue(undefined)
 })
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = '' })
 
@@ -102,6 +104,18 @@ describe('profile page', () => {
     expect(mocks.toast.error).toHaveBeenCalledWith('保存失败')
   })
 
+  it('syncs a submitted snapshot without overwriting edits made while save is pending', async () => {
+    const pending = deferred<void>(); mocks.updateProfile.mockReturnValue(pending.promise)
+    const { host, store } = await mountPage()
+    const nickname = host.querySelector<HTMLInputElement>('input[placeholder="请输入昵称"]')!
+    await input(nickname, 'Submitted'); button(host, '保存修改').click(); await input(nickname, 'Newer draft')
+    pending.resolve(); await flush()
+    expect(store.userInfo?.nickname).toBe('Submitted')
+    expect(nickname.value).toBe('Newer draft')
+    store.setUserInfo({ ...user, nickname: 'Remote refresh' }); await flush()
+    expect(nickname.value).toBe('Newer draft')
+  })
+
   it('validates avatar MIME and size, restores failures, and parses only real URLs', async () => {
     const { host, store } = await mountPage()
     const before = mocks.uploadProps?.beforeUpload as (file: File) => boolean
@@ -132,6 +146,8 @@ describe('profile page', () => {
     await input(confirmPwd, '123456'); button(dialog, '确认修改').click(); button(dialog, '确认修改').click(); await flush()
     expect(mocks.updatePassword).toHaveBeenCalledTimes(1)
     pending.resolve(); await flush(); await new Promise(resolve => setTimeout(resolve, 0)); await flush()
+    expect(mocks.logout).toHaveBeenCalledTimes(1)
+    expect(mocks.updatePassword.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.logout.mock.invocationCallOrder[0])
     expect(store.userInfo).toBeNull(); expect(router.currentRoute.value.path).toBe('/login')
 
     mocks.updatePassword.mockRejectedValueOnce(new Error('原密码错误'))
@@ -144,6 +160,22 @@ describe('profile page', () => {
     button(document.body, '取消').click(); await flush()
     button(second.host, '修改密码').click(); await flush()
     expect([...document.body.querySelectorAll<HTMLInputElement>('input[type="password"]')].every(el => el.value === '')).toBe(true)
+  })
+
+  it('logs out locally and replaces the route even when server logout fails', async () => {
+    mocks.logout.mockRejectedValueOnce(new Error('offline'))
+    const { host, store, router } = await mountPage(); const replace = vi.spyOn(router, 'replace')
+    button(host, '修改密码').click(); await flush()
+    const fields = document.body.querySelectorAll<HTMLInputElement>('input[type="password"]')
+    expect(fields[0].autocomplete).toBe('current-password')
+    expect(fields[1].autocomplete).toBe('new-password')
+    expect(fields[2].autocomplete).toBe('new-password')
+    await input(fields[0], 'old'); await input(fields[1], '123456'); await input(fields[2], '123456')
+    button(document.body, '确认修改').click(); await new Promise(resolve => setTimeout(resolve, 0)); await flush()
+    expect(mocks.updatePassword.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.logout.mock.invocationCallOrder[0])
+    expect(store.userInfo).toBeNull()
+    expect(replace).toHaveBeenCalledWith('/login')
+    expect(mocks.toast.success).not.toHaveBeenCalled()
   })
 
   it('does not toast or write state after unmount for pending operations', async () => {

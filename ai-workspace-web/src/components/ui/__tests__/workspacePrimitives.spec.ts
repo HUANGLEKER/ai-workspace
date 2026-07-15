@@ -27,6 +27,7 @@ import PageHeader from '../PageHeader.vue'
 import PageShell from '../PageShell.vue'
 import SplitWorkspace from '../SplitWorkspace.vue'
 import AppDialog from '../AppDialog.vue'
+import AppInput from '../AppInput.vue'
 import * as ui from '../index'
 
 const apps: Array<ReturnType<typeof createApp>> = []
@@ -155,5 +156,10 @@ describe('workspace primitives', () => {
     await nextTick()
     await new Promise(resolve => setTimeout(resolve, 100))
     expect((document.activeElement as HTMLElement)?.getAttribute('aria-label')).toBe('用户名')
+  })
+
+  it('forwards autocomplete to the native input', async () => {
+    const host = await mount(AppInput, { type: 'password', autocomplete: 'current-password' })
+    expect(host.querySelector('input')?.getAttribute('autocomplete')).toBe('current-password')
   })
 })
