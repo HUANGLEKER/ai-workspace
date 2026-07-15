@@ -13,6 +13,7 @@ import ProductRail from '../ProductRail.vue'
 import GlobalHeader from '../GlobalHeader.vue'
 
 const mounted: Array<ReturnType<typeof createApp>> = []
+const mountedRouters = new WeakMap<HTMLElement, ReturnType<typeof createRouter>>()
 
 async function mount(component: object, props: Record<string, unknown>) {
   const host = document.createElement('div')
@@ -21,6 +22,7 @@ async function mount(component: object, props: Record<string, unknown>) {
   await router.push('/dashboard')
   const app = createApp({ render: () => h(component, props) })
   app.use(createPinia()).use(router).mount(host)
+  mountedRouters.set(host, router)
   mounted.push(app)
   await nextTick()
   return host
@@ -75,5 +77,24 @@ describe('workspace shell accessibility', () => {
     const host = await mount(GlobalHeader, { title: '工作台' })
     expect(host.textContent).toContain('状态未知')
     expect(host.querySelector('[aria-label="账户菜单"]')).not.toBeNull()
+  })
+
+  it('keeps profile access in the account menu', async () => {
+    const host = await mount(GlobalHeader, { title: '工作台' })
+    const trigger = host.querySelector('[aria-label="账户菜单"]') as HTMLButtonElement
+
+    trigger.click()
+    await nextTick()
+
+    const profileItem = Array.from(document.body.querySelectorAll('[role="menuitem"]'))
+      .find((item) => item.textContent?.includes('个人信息')) as HTMLElement
+    expect(profileItem).toBeDefined()
+
+    profileItem.focus()
+    profileItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    await vi.waitFor(() => {
+      expect(mountedRouters.get(host)?.currentRoute.value.path).toBe('/profile')
+    })
   })
 })

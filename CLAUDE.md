@@ -29,7 +29,7 @@ AI Workspace 是三服务单体仓库：
 - 产品域导航只在 `ai-workspace-web/src/layout/navigation.ts` 定义，页面和壳层不得维护第二份入口配置。
 - 布局偏好由 `useWorkspacePreferences.ts` 统一读取、校验和持久化；新增偏好必须提供安全默认值并覆盖无效存储数据。
 - 页面迁移优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar`，并保持响应式、键盘操作、焦点管理与语义化标签。
-- 现代工作台当前已覆盖全局 shell 与权限守卫，以及 Dashboard、Chat/RAG、Knowledge、Agent/Team、Workflow；Memory、Evaluation、Extensions、Observability、System、File、Profile 等资源与管理域仍待后续迁移，不得宣称整个前端已全面完成。
+- 现代工作台页面迁移已覆盖 Dashboard、Chat/RAG、Knowledge、Memory、Agent/Team、Workflow、Evaluation、Extensions、Observability、System、File 与 Profile；页面代码迁移完成后仍须执行真实浏览器视觉、响应式和可访问性全站验收，不得将未执行的验收宣称为完成。
 
 ## 跨服务契约
 
@@ -38,6 +38,7 @@ AI Workspace 是三服务单体仓库：
 - 浏览器只访问 `/api/*`；Go 的公开健康检查为 `GET /health`。
 - Go 标准 JSON 响应由 `internal/common/result.go` 统一包装为 `code`、`message`、`data`。
 - FastAPI 接口是内部契约，不对浏览器直接开放。
+- Webhook 列表、详情及其他常规响应 DTO 和 OpenAPI schema 不得回传 Secret。
 - 外部 API 变更必须同步 Go 路由/handler、前端 `src/api/`、相关类型和 `openapi/ai-workspace.v1.yaml`。
 
 ### SSE

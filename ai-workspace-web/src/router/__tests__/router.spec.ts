@@ -47,6 +47,26 @@ beforeEach(() => vi.restoreAllMocks())
 
 describe('router access guard', () => {
   it.each([
+    ['/memory', 'memory'],
+    ['/evaluation/dataset', 'evaluation'],
+    ['/evaluation/experiment', 'evaluation'],
+    ['/evaluation/experiment/42', 'evaluation'],
+    ['/file', 'extensions'],
+    ['/tool', 'extensions'],
+    ['/plugin', 'extensions'],
+    ['/webhook', 'extensions'],
+    ['/mcp', 'extensions'],
+    ['/observability', 'observability'],
+    ['/profile', 'home']
+  ])('keeps production route %s reachable in the %s domain', (path, domain) => {
+    const resolved = productionRouter.resolve(path)
+
+    expect(resolved.matched.length).toBeGreaterThan(0)
+    expect(resolved.meta.domain).toBe(domain)
+    expect(resolved.meta.requiresAdmin).not.toBe(true)
+  })
+
+  it.each([
     ['/monitor', 'observability'],
     ['/system/user', 'system'],
     ['/system/model', 'system'],

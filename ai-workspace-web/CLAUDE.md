@@ -46,7 +46,7 @@ pnpm build
 - 布局偏好通过 `useWorkspacePreferences.ts` 管理；新增字段必须有安全默认值、无效值回退和持久化测试。
 - 普通页面使用 `PageShell`、`PageHeader`、`PageToolbar` 组织结构；数据概览和分栏场景优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 与 `MobileActionBar`。
 - 壳层和工作区原语必须保持桌面与移动端响应式行为、键盘操作、焦点管理、ARIA 语义和 reduced-motion 兼容。
-- 当前现代工作台已覆盖全局 shell 与权限守卫，以及 Dashboard、Chat/RAG、Knowledge、Agent/Team、Workflow。Memory、Evaluation、Extensions、Observability、System、File、Profile 等资源与管理域仍待后续迁移；迁移页面时逐页验证，不得宣称整个前端已全面完成。
+- 现代工作台页面迁移已覆盖 Dashboard、Chat/RAG、Knowledge、Memory、Agent/Team、Workflow、Evaluation、Extensions、Observability、System、File 与 Profile。页面代码迁移完成后仍须执行真实浏览器视觉回归、响应式断点、键盘和屏幕阅读器等全站验收，不得将未执行的验收宣称为完成。
 - 优先复用 `src/components/ui/` 并从 `index.ts` 导出；不要在业务页复制按钮、弹窗、表格、分页和反馈样式。
 - 跨模块展示优先复用：
   - `RunTimeline`：Agent Team / Workflow 步骤
@@ -67,6 +67,7 @@ pnpm build
 - 所有流式请求复用 `src/api/sse.ts` 的 `streamSSE`，不要在页面中重复实现 reader/decoder/parser。
 - Go 返回 `code/message/data` 包装；API 模块负责声明可验证的请求和响应类型，避免业务页散落 `any`。
 - API 路径或字段变化必须同步 Go router/handler、前端 API 类型与测试、OpenAPI 契约。
+- Webhook 列表、详情及其他常规响应 DTO 和 OpenAPI schema 不得包含 Secret；前端不得假设读取接口会返回 Secret。
 - 保持 JWT、强制改密、401 处理和现有 request interceptor 行为。
 
 ## SSE 与 RAG

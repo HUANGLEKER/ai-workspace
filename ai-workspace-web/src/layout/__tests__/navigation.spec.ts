@@ -50,6 +50,17 @@ describe('layout navigation', () => {
     expect(system?.items.map((item) => item.path)).toContain('/system/user')
   })
 
+  it.each([
+    ['evaluation', ['/evaluation/dataset', '/evaluation/experiment']],
+    ['extensions', ['/file', '/tool', '/plugin', '/webhook', '/mcp']],
+    ['observability', ['/observability', '/monitor']],
+    ['system', ['/system/user', '/system/model', '/system/job']]
+  ] as const)('keeps the %s domain entries available to administrators', (domainId, expectedPaths) => {
+    const domain = getVisibleDomains(true).find((entry) => entry.id === domainId)
+
+    expect(domain?.items.map((item) => item.path)).toEqual(expectedPaths)
+  })
+
   it('does not expose administrator observability items to regular users', () => {
     const observability = getVisibleDomains(false).find((domain) => domain.id === 'observability')
 
