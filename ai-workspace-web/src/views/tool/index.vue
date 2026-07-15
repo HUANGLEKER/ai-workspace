@@ -4,10 +4,14 @@
       <template #actions><AppButton variant="primary" :icon="Plus" @click="openDialog()">新建工具</AppButton></template>
     </PageHeader>
     <AppTabs model-value="tools" :tabs="extensionTabs" @change="navigateExtension" />
+    <PageToolbar>
+      <AppSearch v-model="keyword" placeholder="搜索工具名称、描述或地址" class="!w-72 max-w-72" />
+      <AppSelect v-model="typeFilter" :options="typeOptions" />
+    </PageToolbar>
 
     <ContentSection title="工具" description="为 Agent 提供 HTTP 与内置能力。">
       <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
-      <AppTable :columns="columns" :data="tools" :loading="loading" empty-text="还没有工具，点击右上角新建">
+      <AppTable :columns="columns" :data="filteredTools" :loading="loading" :empty-text="tools.length ? '没有匹配的工具' : '还没有工具，点击右上角新建'">
         <template #cell-toolType="{ row }">
           <AppTag :variant="row.toolType === 'http' ? 'info' : 'success'">{{ row.toolType }}</AppTag>
         </template>
@@ -58,12 +62,12 @@
  * config 字段为 JSON：{method, params:[{name,type,description,required}], headers}，
  * http 工具在 Agent 运行时通过 httpx 按该 Schema 调用。
  */
-import { ref, reactive, onBeforeUnmount, onMounted } from 'vue'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Pencil, Trash2 } from 'lucide-vue-next'
 import { listTools, addTool, updateTool, deleteTool, type Tool } from '@/api/tool'
 import {
-  AppButton, AppTable, AppTag, AppDialog, AppFormItem, AppInput, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
+  AppButton, AppTable, AppTag, AppDialog, AppFormItem, AppInput, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection, PageToolbar, AppSearch, AppSelect,
   AppRadioGroup, toast, confirm, type TableColumn
 } from '@/components/ui'
 import { createLatestRequest, createMutationGuard, toToolPayload } from '@/views/extensions/workspace'
@@ -77,6 +81,14 @@ const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plu
 const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
 const tools = ref<Tool[]>([])
+const keyword = ref('')
+const typeFilter = ref('all')
+const typeOptions = [{ label: '全部类型', value: 'all' }, { label: 'HTTP', value: 'http' }, { label: '内置', value: 'builtin' }]
+const filteredTools = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return tools.value.filter(tool => (typeFilter.value === 'all' || tool.toolType === typeFilter.value)
+    && (!query || [tool.name, tool.description, tool.endpoint].some(value => value?.toLowerCase().includes(query))))
+})
 const dialogVisible = ref(false)
 const editing = ref<Tool | null>(null)
 

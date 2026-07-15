@@ -2,10 +2,14 @@
   <PageShell>
     <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Plus" @click="openDialog">新建端点</AppButton></template></PageHeader>
     <AppTabs model-value="webhook" :tabs="extensionTabs" @change="navigateExtension" />
+    <PageToolbar>
+      <AppSearch v-model="keyword" placeholder="搜索 Webhook 名称、路径或事件" class="!w-72 max-w-72" />
+      <AppSelect v-model="statusFilter" :options="statusOptions" />
+    </PageToolbar>
 
     <ContentSection title="Webhook 端点" description="Secret 仅在创建时提交，不在列表或事件中展示。">
       <div v-if="endpointRequest.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ endpointRequest.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
-      <AppTable :columns="endpointColumns" :data="endpoints" :loading="loading" empty-text="还没有 Webhook 端点">
+      <AppTable :columns="endpointColumns" :data="filteredEndpoints" :loading="loading" :empty-text="endpoints.length ? '没有匹配的 Webhook 端点' : '还没有 Webhook 端点'">
         <template #cell-status="{ row }">
           <AppTag :variant="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '禁用' }}</AppTag>
         </template>
@@ -19,8 +23,12 @@
     </ContentSection>
 
     <ContentSection title="触发事件" description="事件按服务端分页展示，载荷会在进入 UI 前移除敏感字段。">
+      <PageToolbar>
+        <AppSearch v-model="eventKeyword" placeholder="筛选当前页事件类型或状态" class="!w-72 max-w-72" />
+        <span class="text-xs text-muted">仅筛选当前页</span>
+      </PageToolbar>
       <div v-if="eventRequest.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ eventRequest.error.value }} <AppButton size="sm" variant="ghost" @click="loadEvents">重试</AppButton></div>
-      <AppTable :columns="eventColumns" :data="events" :loading="eventsLoading" empty-text="暂无触发事件">
+      <AppTable :columns="eventColumns" :data="filteredEvents" :loading="eventsLoading" :empty-text="events.length ? '当前页没有匹配的事件' : '暂无触发事件'">
         <template #cell-status="{ row }">
           <AppTag :variant="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'info'">{{ row.status }}</AppTag>
         </template>
@@ -53,12 +61,12 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import { addWebhookEndpoint, deleteWebhookEndpoint, getWebhookEvents, listWebhookEndpoints, type WebhookEndpoint, type WebhookEndpointInput, type WebhookEvent } from '@/api/webhook'
 import {
-  AppButton, AppDialog, AppFormItem, AppInput, AppTable, AppTag, AppPagination, PageShell, PageHeader, AppTabs, ContentSection,
+  AppButton, AppDialog, AppFormItem, AppInput, AppTable, AppTag, AppPagination, PageShell, PageHeader, AppTabs, ContentSection, PageToolbar, AppSearch, AppSelect,
   confirm, toast, type TableColumn
 } from '@/components/ui'
 import { createLatestRequest, createMutationGuard, sanitizeWebhookEvent, toWebhookPayload } from '@/views/extensions/workspace'
@@ -76,6 +84,19 @@ const submitting = ref(false)
 const dialogVisible = ref(false)
 const endpoints = ref<WebhookEndpoint[]>([])
 const events = ref<WebhookEvent[]>([])
+const keyword = ref('')
+const statusFilter = ref('all')
+const eventKeyword = ref('')
+const statusOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: '1' }, { label: '禁用', value: '0' }]
+const filteredEndpoints = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return endpoints.value.filter(endpoint => (statusFilter.value === 'all' || String(endpoint.status) === statusFilter.value)
+    && (!query || [endpoint.name, endpoint.path, endpoint.eventType].some(value => value?.toLowerCase().includes(query))))
+})
+const filteredEvents = computed(() => {
+  const query = eventKeyword.value.trim().toLowerCase()
+  return events.value.filter(event => !query || [event.eventType, event.status].some(value => value?.toLowerCase().includes(query)))
+})
 const eventPage = reactive({ page: 1, size: 20 })
 const eventTotal = ref(0)
 const form = reactive<WebhookEndpointInput>({ name: '', path: '', eventType: '', secret: '', targetType: 'workflow', targetId: 0, status: 1 })

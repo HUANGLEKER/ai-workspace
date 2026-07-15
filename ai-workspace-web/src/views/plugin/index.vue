@@ -2,10 +2,14 @@
   <PageShell>
     <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Upload" @click="openImport">导入 Manifest</AppButton></template></PageHeader>
     <AppTabs model-value="plugins" :tabs="extensionTabs" @change="navigateExtension" />
+    <PageToolbar>
+      <AppSearch v-model="keyword" placeholder="搜索 Plugin 名称或描述" class="!w-72 max-w-72" />
+      <AppSelect v-model="statusFilter" :options="statusOptions" />
+    </PageToolbar>
 
     <ContentSection title="Plugin" description="导入经过校验的 Manifest 并生成工具。">
       <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
-      <AppTable :columns="columns" :data="plugins" :loading="loading" empty-text="还没有插件，点击右上角导入 Manifest">
+      <AppTable :columns="columns" :data="filteredPlugins" :loading="loading" :empty-text="plugins.length ? '没有匹配的 Plugin' : '还没有插件，点击右上角导入 Manifest'">
         <template #cell-status="{ row }">
           <AppTag :variant="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '禁用' }}</AppTag>
         </template>
@@ -33,12 +37,12 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Trash2, Upload } from 'lucide-vue-next'
 import { deletePlugin, importPluginManifest, listPlugins, type Plugin, type PluginManifest } from '@/api/plugin'
 import {
-  AppButton, AppDialog, AppFormItem, AppTable, AppTag, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection,
+  AppButton, AppDialog, AppFormItem, AppTable, AppTag, AppTextarea, PageShell, PageHeader, AppTabs, ContentSection, PageToolbar, AppSearch, AppSelect,
   confirm, toast, type TableColumn
 } from '@/components/ui'
 import { createLatestRequest, createMutationGuard, parsePluginManifest } from '@/views/extensions/workspace'
@@ -54,6 +58,14 @@ const submitting = ref(false)
 const dialogVisible = ref(false)
 const manifestText = ref('')
 const plugins = ref<Plugin[]>([])
+const keyword = ref('')
+const statusFilter = ref('all')
+const statusOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: '1' }, { label: '禁用', value: '0' }]
+const filteredPlugins = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return plugins.value.filter(plugin => (statusFilter.value === 'all' || String(plugin.status) === statusFilter.value)
+    && (!query || [plugin.name, plugin.description].some(value => value?.toLowerCase().includes(query))))
+})
 
 const columns: TableColumn[] = [
   { key: 'id', label: 'ID', width: '70px', align: 'center' },

@@ -2,13 +2,17 @@
   <PageShell>
     <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Plus" @click="openDialog()">新建 MCP 服务器</AppButton></template></PageHeader>
     <AppTabs model-value="mcp" :tabs="extensionTabs" @change="navigateExtension" />
+    <PageToolbar>
+      <AppSearch v-model="keyword" placeholder="搜索 MCP 名称、描述或地址" class="!w-72 max-w-72" />
+      <AppSelect v-model="transportFilter" :options="filterTransportOptions" />
+    </PageToolbar>
     <ContentSection title="MCP 服务器" description="管理 SSE 与受限的 stdio 服务。">
       <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
 
     <!-- MCP 服务器卡片网格 -->
     <div class="relative grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
       <div
-        v-for="s in servers"
+        v-for="s in filteredServers"
         :key="s.id"
         class="flex flex-col rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.04)] transition-all duration-200 ease-out hover:shadow-md"
       >
@@ -35,7 +39,7 @@
         </div>
       </div>
 
-      <AppEmpty v-if="!loading && servers.length === 0" class="col-span-full py-16" description="还没有 MCP 服务器，点击右上角新建" :icon="Plug" />
+      <AppEmpty v-if="!loading && filteredServers.length === 0" class="col-span-full py-16" :description="servers.length ? '没有匹配的 MCP 服务器' : '还没有 MCP 服务器，点击右上角新建'" :icon="Plug" />
       <AppLoading v-if="loading" overlay />
     </div>
     </ContentSection>
@@ -93,7 +97,7 @@ import {
 } from '@/api/mcp'
 import {
   AppButton, AppDialog, AppFormItem, AppInput, AppTextarea, AppRadioGroup, AppTag,
-  AppEmpty, AppLoading, PageShell, PageHeader, AppTabs, ContentSection, toast, confirm
+  AppEmpty, AppLoading, PageShell, PageHeader, AppTabs, ContentSection, PageToolbar, AppSearch, AppSelect, toast, confirm
 } from '@/components/ui'
 import { createLatestRequest, createMutationGuard, toMcpPayload } from '@/views/extensions/workspace'
 
@@ -107,6 +111,14 @@ const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
 const testingIds = ref(new Set<number>())
 const servers = ref<McpServer[]>([])
+const keyword = ref('')
+const transportFilter = ref('all')
+const filterTransportOptions = [{ label: '全部传输', value: 'all' }, { label: 'SSE', value: 'sse' }, { label: 'stdio', value: 'stdio' }]
+const filteredServers = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return servers.value.filter(server => (transportFilter.value === 'all' || server.transport === transportFilter.value)
+    && (!query || [server.name, server.description, server.url, server.command].some(value => value?.toLowerCase().includes(query))))
+})
 const dialogVisible = ref(false)
 const editing = ref<McpServer | null>(null)
 
