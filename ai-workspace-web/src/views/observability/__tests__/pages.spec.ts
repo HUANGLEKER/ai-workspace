@@ -17,7 +17,8 @@ vi.mock('@/api/observability', () => api)
 vi.mock('@/api/monitor', () => ({ getServerInfo: api.getServerInfo, getServiceHealth: api.getServiceHealth }))
 
 const apps: ReturnType<typeof createApp>[] = []
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); await nextTick() }
+const flush = async () => { await Promise.resolve(); await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
+const click = async (host: HTMLElement, label: string) => { const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label) as HTMLButtonElement; expect(button).toBeTruthy(); button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); button.click(); await flush() }
 async function mount(component: object, path: string) {
   const host = document.createElement('div'); document.body.appendChild(host)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/observability', component: ObservabilityPage }, { path: '/monitor', component: MonitorPage }] })
@@ -47,5 +48,38 @@ describe('observability pages', () => {
     expect(host.textContent).toContain('health offline')
     expect(host.textContent).toContain('重试健康检查')
     expect(host.textContent).toContain('重试机器指标')
+  })
+
+  it('loads direct tabs and subsequent tab changes exactly by domain', async () => {
+    api.pageLLMCallLogs.mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 10 })
+    api.getModelRanking.mockResolvedValue([]); api.listModelPrices.mockResolvedValue([])
+    api.pageAuditLogs.mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 10 })
+    const host = await mount(ObservabilityPage, '/observability?tab=calls')
+    expect(api.pageLLMCallLogs).toHaveBeenCalledTimes(1)
+    await click(host, '成本')
+    expect(api.getModelRanking).toHaveBeenCalledTimes(1)
+    expect(api.listModelPrices).toHaveBeenCalledTimes(1)
+    await click(host, '审计')
+    expect(api.pageAuditLogs).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries monitor sections without requesting the healthy sibling', async () => {
+    api.getServerInfo.mockRejectedValue(new Error('machine offline'))
+    api.getServiceHealth.mockRejectedValue(new Error('health offline'))
+    const host = await mount(MonitorPage, '/monitor')
+    await click(host, '重试健康检查')
+    expect(api.getServiceHealth).toHaveBeenCalledTimes(2)
+    expect(api.getServerInfo).toHaveBeenCalledTimes(1)
+    await click(host, '重试机器指标')
+    expect(api.getServerInfo).toHaveBeenCalledTimes(2)
+    expect(api.getServiceHealth).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries the active calls section after an isolated error', async () => {
+    api.pageLLMCallLogs.mockRejectedValue(new Error('calls offline'))
+    const host = await mount(ObservabilityPage, '/observability?tab=calls')
+    expect(host.textContent).toContain('calls offline')
+    await click(host, '重试调用日志')
+    expect(api.pageLLMCallLogs).toHaveBeenCalledTimes(2)
   })
 })

@@ -34,26 +34,42 @@ export function createMonitorRefresh<M, H>() {
   const healthError = ref('')
   const loading = ref(false)
   let generation = 0
+  let machineGeneration = 0
+  let healthGeneration = 0
   let active = false
+  const refreshMachine = async (load: () => Promise<M>) => {
+    const current = ++machineGeneration
+    try {
+      const value = await load()
+      if (current === machineGeneration) { machine.value = value; machineError.value = '' }
+    } catch (cause) {
+      if (current === machineGeneration) machineError.value = message(cause)
+    }
+  }
+  const refreshHealth = async (load: () => Promise<H>) => {
+    const current = ++healthGeneration
+    try {
+      const value = await load()
+      if (current === healthGeneration) { health.value = value; healthError.value = '' }
+    } catch (cause) {
+      if (current === healthGeneration) healthError.value = message(cause)
+    }
+  }
   return {
-    machine, health, machineError, healthError, loading,
+    machine, health, machineError, healthError, loading, refreshMachine, refreshHealth,
     async refresh(loadMachine: () => Promise<M>, loadHealth: () => Promise<H>) {
       if (active) return false
       active = true
       loading.value = true
       const current = generation
-      const [machineResult, healthResult] = await Promise.allSettled([loadMachine(), loadHealth()])
+      await Promise.all([refreshMachine(loadMachine), refreshHealth(loadHealth)])
       if (current === generation) {
-        if (machineResult.status === 'fulfilled') { machine.value = machineResult.value; machineError.value = '' }
-        else machineError.value = message(machineResult.reason)
-        if (healthResult.status === 'fulfilled') { health.value = healthResult.value; healthError.value = '' }
-        else healthError.value = message(healthResult.reason)
         loading.value = false
       }
       active = false
       return true
     },
-    invalidate() { generation += 1; active = false; loading.value = false },
+    invalidate() { generation += 1; machineGeneration += 1; healthGeneration += 1; active = false; loading.value = false },
   }
 }
 

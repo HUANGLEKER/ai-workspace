@@ -7,11 +7,11 @@
         <AppButton :variant="autoRefresh ? 'primary' : 'secondary'" @click="toggleAuto">{{ autoRefresh ? '关闭自动刷新' : '自动刷新 5s' }}</AppButton>
       </template>
     </PageHeader>
-    <AppTabs :tabs="tabs" model-value="monitor" @update:model-value="navigate" />
+    <AppTabs :tabs="tabs" model-value="monitor" @change="navigate" />
 
     <ContentSection title="依赖服务" description="健康检查独立于机器指标，局部失败不会清空另一部分。">
       <div v-if="monitor.healthError.value" role="alert" class="rounded-control border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-        {{ monitor.healthError.value }} <AppButton size="sm" variant="ghost" @click="refresh">重试健康检查</AppButton>
+        {{ monitor.healthError.value }} <AppButton size="sm" variant="ghost" @click="monitor.refreshHealth(getServiceHealth)">重试健康检查</AppButton>
       </div>
       <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <article v-for="svc in health" :key="svc.name" class="rounded-panel border border-line bg-surface p-4">
@@ -23,7 +23,7 @@
 
     <ContentSection title="机器资源" description="CPU、内存、进程堆与磁盘使用率。">
       <div v-if="monitor.machineError.value" role="alert" class="rounded-control border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-        {{ monitor.machineError.value }} <AppButton size="sm" variant="ghost" @click="refresh">重试机器指标</AppButton>
+        {{ monitor.machineError.value }} <AppButton size="sm" variant="ghost" @click="monitor.refreshMachine(getServerInfo)">重试机器指标</AppButton>
       </div>
       <template v-else-if="server">
         <StatStrip>

@@ -56,6 +56,15 @@ describe('observability workspace contracts', () => {
     expect(monitor.health.value).toBeNull()
   })
 
+  it('can retry monitor resources independently', async () => {
+    const monitor = createMonitorRefresh<number, string>()
+    await monitor.refreshMachine(async () => 7)
+    expect(monitor.machine.value).toBe(7)
+    expect(monitor.health.value).toBeNull()
+    await monitor.refreshHealth(async () => 'up')
+    expect(monitor.health.value).toBe('up')
+  })
+
   it('whitelists model price mutations and ignores response-only fields', () => {
     expect(toModelPricePayload({ id: 9, provider: ' OpenAI ', modelName: ' gpt ', inputPricePer1k: 1, outputPricePer1k: 2, currency: ' usd ', apiKey: 'secret' } as never))
       .toEqual({ provider: 'OpenAI', modelName: 'gpt', inputPricePer1k: 1, outputPricePer1k: 2, currency: 'USD' })
