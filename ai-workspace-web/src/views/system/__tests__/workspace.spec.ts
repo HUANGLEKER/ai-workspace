@@ -50,6 +50,17 @@ describe('system workspace contracts', () => {
     expect(guard.isBusy('toggle:1')).toBe(false)
   })
 
+  it('invalidates mutations so an unmounted page cannot commit UI state', async () => {
+    let release!: () => void
+    const guard = createMutationGuard()
+    const pending = guard.run('save', () => new Promise<void>((resolve) => { release = resolve }))
+    guard.invalidate()
+    release()
+    expect(await pending).toBe(false)
+    expect(await guard.run('other', async () => undefined)).toBe(false)
+    expect(guard.isActive()).toBe(false)
+  })
+
   it('whitelists user mutations and omits an empty update password', () => {
     expect(toUserPayload({ id: 3, username: 'alice', password: '', nickname: 'Alice', email: 'a@x.test', remark: 'r', status: 1, createTime: 'private', avatar: 'private' }, true))
       .toEqual({ id: 3, username: 'alice', nickname: 'Alice', email: 'a@x.test', remark: 'r', status: 1 })

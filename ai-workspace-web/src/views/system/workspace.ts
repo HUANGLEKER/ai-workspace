@@ -30,13 +30,18 @@ export function createLatestResource<T>() {
 
 export function createMutationGuard() {
   const busy = new Set<string>()
+  let active = true
+  let generation = 0
   return {
     isBusy: (key: string) => busy.has(key),
+    isActive: () => active,
     async run(key: string, action: () => Promise<unknown>) {
-      if (busy.has(key)) return false
+      if (!active || busy.has(key)) return false
+      const current = generation
       busy.add(key)
-      try { await action(); return true } finally { busy.delete(key) }
+      try { await action(); return active && current === generation } finally { busy.delete(key) }
     },
+    invalidate() { active = false; generation += 1; busy.clear() },
   }
 }
 

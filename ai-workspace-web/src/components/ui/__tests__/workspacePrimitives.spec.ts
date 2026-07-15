@@ -26,6 +26,7 @@ import MobileActionBar from '../MobileActionBar.vue'
 import PageHeader from '../PageHeader.vue'
 import PageShell from '../PageShell.vue'
 import SplitWorkspace from '../SplitWorkspace.vue'
+import AppDialog from '../AppDialog.vue'
 import * as ui from '../index'
 
 const apps: Array<ReturnType<typeof createApp>> = []
@@ -141,5 +142,18 @@ describe('workspace primitives', () => {
   it('allows callers to disable the MobileActionBar spacer', async () => {
     const host = await mount(MobileActionBar, { spacer: false })
     expect(host.querySelector('[data-mobile-action-spacer]')).toBeNull()
+  })
+
+  it('moves initial dialog focus to the first interactive field', async () => {
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    await mount(AppDialog, { modelValue: true, title: '编辑账户' }, {
+      default: () => h('input', { 'aria-label': '用户名' }),
+      footer: () => h('button', '保存'),
+    })
+    await nextTick()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect((document.activeElement as HTMLElement)?.getAttribute('aria-label')).toBe('用户名')
   })
 })

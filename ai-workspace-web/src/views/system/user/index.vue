@@ -121,7 +121,7 @@ const form = reactive<SysUser>({
 })
 
 onMounted(loadUsers)
-onUnmounted(userResource.invalidate)
+onUnmounted(() => { userResource.invalidate(); mutation.invalidate() })
 
 async function loadUsers() {
   await userResource.run(
@@ -169,17 +169,19 @@ async function handleSubmit() {
   submitting.value = true
   try {
     if (editingUser.value) {
-      await updateUser(toUserPayload(form, true))
+      const changed = await mutation.run(`save:${editingUser.value.id}`, () => updateUser(toUserPayload(form, true)))
+      if (!changed) return
       toast.success('修改成功')
     } else {
-      await addUser(toUserPayload(form, false))
+      const changed = await mutation.run('create', () => addUser(toUserPayload(form, false)))
+      if (!changed) return
       toast.success('添加成功')
     }
     dialogVisible.value = false
     loadUsers()
   } catch {
   } finally {
-    submitting.value = false
+    if (mutation.isActive()) submitting.value = false
   }
 }
 

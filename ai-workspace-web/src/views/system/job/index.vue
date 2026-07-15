@@ -64,6 +64,7 @@
 
     <!-- 新增/编辑任务 -->
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑任务' : '新建任务'" width="520px" @close="resetForm">
+      <div v-if="jobMutationError" role="alert" class="mb-4 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ jobMutationError }}</div>
       <AppFormItem label="任务名称" required>
         <AppInput v-model="form.jobName" placeholder="请输入任务名称" />
       </AppFormItem>
@@ -156,11 +157,12 @@ const logColumns: TableColumn[] = [
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
+const jobMutationError = ref('')
 const editing = ref<SysJob | null>(null)
 const form = reactive<SysJob>({ jobName: '', invokeTarget: '', cronExpression: '', jobParams: '', remark: '', status: 1 })
 
 onMounted(() => { loadJobs(); loadHandlers() })
-onUnmounted(() => { jobResource.invalidate(); handlerResource.invalidate(); logResource.invalidate() })
+onUnmounted(() => { jobResource.invalidate(); handlerResource.invalidate(); logResource.invalidate(); mutation.invalidate() })
 
 async function loadHandlers() {
   await handlerResource.run(listHandlers, value => { handlers.value = value })
@@ -192,9 +194,10 @@ function onTabChange(name: string) {
 }
 
 function openDialog(row?: SysJob) {
+  jobMutationError.value = ''
   editing.value = row || null
   if (row) Object.assign(form, row)
-  else Object.assign(form, { jobName: '', invokeTarget: '', cronExpression: '', jobParams: '', remark: '', status: 1 })
+  else Object.assign(form, { jobName: '', invokeTarget: handlers.value.length === 1 ? handlers.value[0] : '', cronExpression: '', jobParams: '', remark: '', status: 1 })
   dialogVisible.value = true
 }
 function resetForm() {
@@ -207,13 +210,18 @@ async function handleSubmit() {
     return
   }
   submitting.value = true
+  jobMutationError.value = ''
   try {
     const payload = toJobPayload({ ...form, id: editing.value?.id }, handlers.value)
-    if (editing.value) { await updateJob(payload); toast.success('修改成功') }
-    else { await addJob(payload); toast.success('创建成功') }
+    const key = editing.value ? `save:${editing.value.id}` : 'create'
+    const changed = await mutation.run(key, () => editing.value ? updateJob(payload) : addJob(payload))
+    if (!changed) return
+    toast.success(editing.value ? '修改成功' : '创建成功')
     dialogVisible.value = false
     loadJobs()
-  } catch { } finally { submitting.value = false }
+  } catch (cause) {
+    if (mutation.isActive()) jobMutationError.value = cause instanceof Error ? cause.message : '任务保存失败，请检查 Cron 表达式与处理器后重试'
+  } finally { if (mutation.isActive()) submitting.value = false }
 }
 
 async function handleDelete(id: number) {

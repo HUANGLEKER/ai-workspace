@@ -119,7 +119,7 @@ const emptyForm = (): ChatModel => ({ modelName: '', provider: '', apiUrl: '', a
 const form = reactive<ChatModel>(emptyForm())
 
 onMounted(loadModels)
-onUnmounted(modelResource.invalidate)
+onUnmounted(() => { modelResource.invalidate(); mutation.invalidate() })
 
 async function loadModels() {
   await modelResource.run(
@@ -156,10 +156,12 @@ async function handleSubmit() {
   submitting.value = true
   try {
     if (editing.value) {
-      await updateModel(toModelPayload(form, true))
+      const changed = await mutation.run(`save:${editing.value.id}`, () => updateModel(toModelPayload(form, true)))
+      if (!changed) return
       toast.success('修改成功')
     } else {
-      await addModel(toModelPayload(form, false))
+      const changed = await mutation.run('create', () => addModel(toModelPayload(form, false)))
+      if (!changed) return
       toast.success('添加成功')
     }
     dialogVisible.value = false
@@ -167,7 +169,7 @@ async function handleSubmit() {
   } catch {
     // 拦截器处理
   } finally {
-    submitting.value = false
+    if (mutation.isActive()) submitting.value = false
   }
 }
 
