@@ -3,6 +3,13 @@ import type { ModelPriceInput } from '@/api/observability'
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : '加载失败，请重试'
 
+export function localDateKey(value = new Date()) {
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function createLatestResource<T>() {
   const loading = ref(false)
   const error = ref('')

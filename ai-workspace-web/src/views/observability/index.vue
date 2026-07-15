@@ -3,7 +3,7 @@
     <PageHeader title="调用观测" description="统一查看 LLM 调用、成本、审计与系统监控">
       <template #actions><AppButton :icon="RefreshCw" @click="refreshAll">刷新当前视图</AppButton><AppButton v-if="isAdmin && activeTab === 'cost'" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton></template>
     </PageHeader>
-    <div @click="handleTabClick"><AppTabs :tabs="tabs" :model-value="activeTab" @change="selectTab" /></div>
+    <AppTabs :tabs="tabs" :model-value="activeTab" @change="selectTab" />
     <PageToolbar>
       <AppInput v-model="filters.from" type="date" class="w-40"/><AppInput v-model="filters.to" type="date" class="w-40"/>
       <AppSelect v-if="activeTab === 'calls'" v-model="filters.module" :options="moduleOptions" class="w-36"/><AppSelect v-if="activeTab === 'calls'" v-model="filters.status" :options="statusOptions" class="w-36"/>
@@ -34,14 +34,13 @@ import { getCostSummary,getModelRanking,listModelPrices,pageAuditLogs,pageLLMCal
 import { useAuthStore } from '@/stores/auth'
 import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageHeader,PageShell,PageToolbar,StatStrip,toast,type TableColumn } from '@/components/ui'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
-import { createLatestResource,toModelPricePayload } from './workspace'
+import { createLatestResource,localDateKey,toModelPricePayload } from './workspace'
 
 const route=useRoute(), router=useRouter(), {isAdmin}=storeToRefs(useAuthStore())
 const tabs=[{label:'概览',name:'overview'},{label:'调用',name:'calls'},{label:'成本',name:'cost'},{label:'审计',name:'audit'},{label:'监控',name:'monitor'}]
 const activeTab=computed(()=>['overview','calls','cost','audit'].includes(String(route.query.tab))?String(route.query.tab):'overview')
 const selectTab=(value:string|number)=>value==='monitor'?router.push('/monitor'):router.replace({query:{...route.query,tab:String(value)}})
-const handleTabClick=(event:MouseEvent)=>{const label=(event.target as HTMLElement).closest('button')?.textContent?.trim();const tab=tabs.find(item=>item.label===label);if(tab&&tab.name!==activeTab.value)selectTab(tab.name)}
-const today=new Date().toISOString().slice(0,10), filters=reactive({from:today,to:today,module:'all',status:'all'})
+const today=localDateKey(), filters=reactive({from:today,to:today,module:'all',status:'all'})
 const moduleOptions=[{label:'全部模块',value:'all'},{label:'Chat',value:'chat'},{label:'RAG',value:'rag'},{label:'Agent',value:'agent'},{label:'Workflow',value:'workflow'}],statusOptions=[{label:'全部状态',value:'all'},{label:'SUCCESS',value:'SUCCESS'},{label:'FAILED',value:'FAILED'}]
 const emptySummary:CostSummary={totalCalls:0,errorCalls:0,totalTokens:0,totalCost:0,avgLatency:0,errorRate:0,successRate:0,byDate:[],byModel:[],byModule:[]}
 const summary=ref(emptySummary),ranking=ref<CostSummaryBucket[]>([]),calls=ref<LLMCallLog[]>([]),audits=ref<AuditLog[]>([]),prices=ref<ModelPrice[]>([])

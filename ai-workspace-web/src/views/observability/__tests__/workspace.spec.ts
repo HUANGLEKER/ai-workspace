@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createLatestResource, createMonitorRefresh, toModelPricePayload } from '../workspace'
+import { createLatestResource, createMonitorRefresh, localDateKey, toModelPricePayload } from '../workspace'
 
 describe('observability workspace contracts', () => {
   it('keeps independent loading and errors and only commits the latest page', async () => {
@@ -68,5 +68,10 @@ describe('observability workspace contracts', () => {
   it('whitelists model price mutations and ignores response-only fields', () => {
     expect(toModelPricePayload({ id: 9, provider: ' OpenAI ', modelName: ' gpt ', inputPricePer1k: 1, outputPricePer1k: 2, currency: ' usd ', apiKey: 'secret' } as never))
       .toEqual({ provider: 'OpenAI', modelName: 'gpt', inputPricePer1k: 1, outputPricePer1k: 2, currency: 'USD' })
+  })
+
+  it('formats the local calendar day instead of the UTC day', () => {
+    const localMidnight = new Date(2026, 6, 15, 0, 30)
+    expect(localDateKey(localMidnight)).toBe('2026-07-15')
   })
 })

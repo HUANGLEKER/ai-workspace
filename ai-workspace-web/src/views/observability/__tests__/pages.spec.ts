@@ -18,19 +18,19 @@ vi.mock('@/api/monitor', () => ({ getServerInfo: api.getServerInfo, getServiceHe
 
 const apps: ReturnType<typeof createApp>[] = []
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
-const click = async (host: HTMLElement, label: string) => { const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label) as HTMLButtonElement; expect(button).toBeTruthy(); button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); button.click(); await flush() }
+const click = async (host: HTMLElement, label: string) => { const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === label) as HTMLButtonElement; expect(button).toBeTruthy(); button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, ctrlKey: false })); button.click(); await flush() }
 async function mount(component: object, path: string) {
   const host = document.createElement('div'); document.body.appendChild(host)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/observability', component: ObservabilityPage }, { path: '/monitor', component: MonitorPage }] })
   await router.push(path); await router.isReady()
-  const app = createApp(component); app.use(createPinia()).use(router); app.mount(host); apps.push(app); await flush(); return host
+  const app = createApp(component); app.use(createPinia()).use(router); app.mount(host); apps.push(app); await flush(); return { host, router }
 }
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = ''; vi.clearAllMocks(); vi.useRealTimers() })
 
 describe('observability pages', () => {
   it('renders the unified domain tabs and an isolated overview retry', async () => {
     api.getCostSummary.mockRejectedValue(new Error('summary offline'))
-    const host = await mount(ObservabilityPage, '/observability')
+    const { host } = await mount(ObservabilityPage, '/observability')
     expect(host.textContent).toContain('概览')
     expect(host.textContent).toContain('调用')
     expect(host.textContent).toContain('成本')
@@ -43,7 +43,7 @@ describe('observability pages', () => {
   it('keeps monitor health and machine failures independently visible', async () => {
     api.getServerInfo.mockRejectedValue(new Error('machine offline'))
     api.getServiceHealth.mockRejectedValue(new Error('health offline'))
-    const host = await mount(MonitorPage, '/monitor')
+    const { host } = await mount(MonitorPage, '/monitor')
     expect(host.textContent).toContain('machine offline')
     expect(host.textContent).toContain('health offline')
     expect(host.textContent).toContain('重试健康检查')
@@ -54,19 +54,21 @@ describe('observability pages', () => {
     api.pageLLMCallLogs.mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 10 })
     api.getModelRanking.mockResolvedValue([]); api.listModelPrices.mockResolvedValue([])
     api.pageAuditLogs.mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 10 })
-    const host = await mount(ObservabilityPage, '/observability?tab=calls')
+    const { host, router } = await mount(ObservabilityPage, '/observability?tab=calls')
     expect(api.pageLLMCallLogs).toHaveBeenCalledTimes(1)
     await click(host, '成本')
+    expect(router.currentRoute.value.query.tab).toBe('cost')
     expect(api.getModelRanking).toHaveBeenCalledTimes(1)
     expect(api.listModelPrices).toHaveBeenCalledTimes(1)
     await click(host, '审计')
+    expect(router.currentRoute.value.query.tab).toBe('audit')
     expect(api.pageAuditLogs).toHaveBeenCalledTimes(1)
   })
 
   it('retries monitor sections without requesting the healthy sibling', async () => {
     api.getServerInfo.mockRejectedValue(new Error('machine offline'))
     api.getServiceHealth.mockRejectedValue(new Error('health offline'))
-    const host = await mount(MonitorPage, '/monitor')
+    const { host } = await mount(MonitorPage, '/monitor')
     await click(host, '重试健康检查')
     expect(api.getServiceHealth).toHaveBeenCalledTimes(2)
     expect(api.getServerInfo).toHaveBeenCalledTimes(1)
@@ -77,7 +79,7 @@ describe('observability pages', () => {
 
   it('retries the active calls section after an isolated error', async () => {
     api.pageLLMCallLogs.mockRejectedValue(new Error('calls offline'))
-    const host = await mount(ObservabilityPage, '/observability?tab=calls')
+    const { host } = await mount(ObservabilityPage, '/observability?tab=calls')
     expect(host.textContent).toContain('calls offline')
     await click(host, '重试调用日志')
     expect(api.pageLLMCallLogs).toHaveBeenCalledTimes(2)
