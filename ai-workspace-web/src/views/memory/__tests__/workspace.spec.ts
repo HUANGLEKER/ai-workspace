@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   convergeMemoryPage,
   buildMemoryPageParams,
+  createMemoryMutationGuard,
   createMemoryWorkspaceState,
   settleMemoryMutation,
   toMemoryCreatePayload,
@@ -9,6 +10,20 @@ import {
 } from '../workspace'
 
 describe('memory workspace', () => {
+  it('invalidates keyed mutations and rejects duplicate work', () => {
+    const guard = createMemoryMutationGuard()
+    const first = guard.run('danger')!
+    expect(guard.busy('danger')).toBe(true)
+    expect(guard.run('danger')).toBeNull()
+    expect(guard.isActive(first)).toBe(true)
+    guard.invalidate()
+    expect(guard.active).toBe(false)
+    expect(guard.generation).toBeGreaterThan(first.generation)
+    expect(guard.isActive(first)).toBe(false)
+    expect(guard.busy('danger')).toBe(false)
+    expect(guard.run('danger')).toBeNull()
+  })
+
   it('keeps the current selection while closing and reopening the panel', () => {
     const workspace = createMemoryWorkspaceState()
     workspace.open('detail', 7)

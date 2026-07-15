@@ -9,6 +9,46 @@ export type MemoryRequestTicket = {
   contextGeneration: number
   id: number | null
 }
+export type MemoryMutationTicket = { key: string; generation: number }
+
+export function createMemoryMutationGuard() {
+  let active = true
+  let generation = 0
+  const running = new Map<string, number>()
+
+  function run(key: string): MemoryMutationTicket | null {
+    if (!active || running.has(key)) return null
+    const ticket = { key, generation: ++generation }
+    running.set(key, ticket.generation)
+    return ticket
+  }
+
+  function isActive(ticket: MemoryMutationTicket) {
+    return active && running.get(ticket.key) === ticket.generation
+  }
+
+  function busy(key: string) { return running.has(key) }
+
+  function finish(ticket: MemoryMutationTicket) {
+    if (running.get(ticket.key) === ticket.generation) running.delete(ticket.key)
+  }
+
+  function invalidate() {
+    active = false
+    generation++
+    running.clear()
+  }
+
+  return {
+    get active() { return active },
+    get generation() { return generation },
+    run,
+    isActive,
+    busy,
+    finish,
+    invalidate
+  }
+}
 
 export function toMemoryCreatePayload(source: MemoryItem): MemoryCreatePayload {
   const payload: MemoryCreatePayload = {

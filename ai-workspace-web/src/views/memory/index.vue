@@ -71,12 +71,13 @@ import { Ban, Brain, CircleCheck, Files, Pencil, Plus, Search, Trash2 } from 'lu
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import { addMemory, deleteMemory, disableMemory, getMemory, pageMemories, updateMemory, type MemoryItem } from '@/api/memory'
 import { AppButton, AppEmpty, AppFormItem, AppInput, AppLoading, AppPagination, AppSearch, AppSelect, AppTag, AppTextarea, ContentSection, MetricCard, PageHeader, PageShell, PageToolbar, SplitWorkspace, StatStrip, confirm, toast } from '@/components/ui'
-import { buildMemoryPageParams, convergeMemoryPage, createMemoryWorkspaceState, settleMemoryMutation, toMemoryCreatePayload, toMemoryUpdatePayload } from './workspace'
+import { buildMemoryPageParams, convergeMemoryPage, createMemoryMutationGuard, createMemoryWorkspaceState, toMemoryCreatePayload, toMemoryUpdatePayload } from './workspace'
 
 const memoryTypeOptions = [{ label: '全部类型', value: 'all' }, { label: '偏好', value: 'preference' }, { label: '画像', value: 'profile' }, { label: '项目', value: 'project' }, { label: '技能', value: 'skill' }, { label: '约束', value: 'constraint' }, { label: '决策', value: 'decision' }, { label: '会话', value: 'session' }]
 const scopeTypeOptions = [{ label: '全局', value: 'global' }, { label: 'Chat', value: 'chat' }, { label: 'RAG', value: 'rag' }, { label: 'Agent', value: 'agent' }, { label: 'Workflow', value: 'workflow' }, { label: '项目', value: 'project' }]
 const statusOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: '1' }, { label: '已禁用', value: '0' }]
 const panel = createMemoryWorkspaceState()
+const mutations = createMemoryMutationGuard()
 const loading = ref(false), submitting = ref(false), detailLoading = ref(false)
 const listError = ref(''), detailError = ref('')
 const memories = ref<MemoryItem[]>([]), selectedMemory = ref<MemoryItem | null>(null), total = ref(0)
@@ -92,7 +93,7 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / page.size))
 const panelTitle = computed(() => panel.snapshot.value.kind === 'create' ? '新建记忆' : panel.snapshot.value.kind === 'edit' ? '编辑记忆' : '记忆详情')
 
 onMounted(() => { mobileQuery.addEventListener('change', updateMobile); load() })
-onBeforeUnmount(() => { mobileQuery.removeEventListener('change', updateMobile); panel.dispose() })
+onBeforeUnmount(() => { mobileQuery.removeEventListener('change', updateMobile); mutations.invalidate(); panel.dispose() })
 
 async function load() {
   const ticket = panel.issueRequest('list')
@@ -127,22 +128,44 @@ function retryDetail() { const id = panel.snapshot.value.id; if (id != null) loa
 function openEdit(item: MemoryItem) { selectedMemory.value = item; detailLoading.value = false; detailError.value = ''; resetForm(); Object.assign(form, toMemoryUpdatePayload(item)); panel.open('edit', item.id!) }
 async function handleSubmit() {
   if (!form.memoryType || !form.scopeType || !form.content.trim()) { toast.warning('请填写类型、作用域和内容'); return }
+  const ticket = mutations.run('submit')
+  if (!ticket) return
   submitting.value = true
   const id = panel.snapshot.value.kind === 'edit' ? panel.snapshot.value.id : null
-  const success = await settleMemoryMutation(() => id == null ? addMemory(toMemoryCreatePayload(form)) : updateMemory(id, toMemoryUpdatePayload(form)))
-  submitting.value = false
-  if (!success) { toast.error(id == null ? '创建失败，请重试' : '更新失败，请重试'); return }
-  toast.success(id == null ? '创建成功' : '更新成功'); panel.close(); await load()
+  try {
+    await (id == null ? addMemory(toMemoryCreatePayload(form)) : updateMemory(id, toMemoryUpdatePayload(form)))
+    if (!mutations.isActive(ticket)) return
+    toast.success(id == null ? '创建成功' : '更新成功'); panel.close(); await load()
+  } catch {
+    if (mutations.isActive(ticket)) toast.error(id == null ? '创建失败，请重试' : '更新失败，请重试')
+  } finally {
+    if (mutations.isActive(ticket)) submitting.value = false
+    mutations.finish(ticket)
+  }
 }
 async function handleDisable(id: number) {
-  if (!await confirm({ title: '禁用记忆', message: '禁用后不会再参与语义召回。', confirmText: '确认禁用' })) return
-  const success = await settleMemoryMutation(() => disableMemory(id)); if (!success) { toast.error('禁用失败，请重试'); return }
-  toast.success('已禁用'); panel.close(); await load()
+  const ticket = mutations.run('danger')
+  if (!ticket) return
+  try {
+    if (!await confirm({ title: '禁用记忆', message: '禁用后不会再参与语义召回。', confirmText: '确认禁用' }) || !mutations.isActive(ticket)) return
+    await disableMemory(id)
+    if (!mutations.isActive(ticket)) return
+    toast.success('已禁用'); panel.close(); await load()
+  } catch {
+    if (mutations.isActive(ticket)) toast.error('禁用失败，请重试')
+  } finally { mutations.finish(ticket) }
 }
 async function handleDelete(id: number) {
-  if (!await confirm({ title: '删除记忆', message: '确定删除该记忆吗？', confirmText: '删除', danger: true })) return
-  const success = await settleMemoryMutation(() => deleteMemory(id)); if (!success) { toast.error('删除失败，请重试'); return }
-  toast.success('删除成功'); panel.close(); total.value = Math.max(0, total.value - 1); page.page = convergeMemoryPage(page.page, page.size, total.value); await load()
+  const ticket = mutations.run('danger')
+  if (!ticket) return
+  try {
+    if (!await confirm({ title: '删除记忆', message: '确定删除该记忆吗？', confirmText: '删除', danger: true }) || !mutations.isActive(ticket)) return
+    await deleteMemory(id)
+    if (!mutations.isActive(ticket)) return
+    toast.success('删除成功'); panel.close(); total.value = Math.max(0, total.value - 1); page.page = convergeMemoryPage(page.page, page.size, total.value); await load()
+  } catch {
+    if (mutations.isActive(ticket)) toast.error('删除失败，请重试')
+  } finally { mutations.finish(ticket) }
 }
 function typeLabel(type: string) { return memoryTypeOptions.find(option => option.value === type)?.label || type }
 function scopeLabel(scope: string) { return scopeTypeOptions.find(option => option.value === scope)?.label || scope }

@@ -34,7 +34,12 @@ import MemoryPage from '../index.vue'
 
 const apps: Array<ReturnType<typeof createApp>> = []
 const first = { id: 1, memoryType: 'session', scopeType: 'chat', title: '中文偏好', content: '使用中文', sourceType: 'chat', sourceId: 42, confidence: 0.8, status: 1 }
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(res => { resolve = res }); return { promise, resolve } }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
 async function flush() { await Promise.resolve(); await Promise.resolve(); await nextTick() }
 async function mountPage() { const host = document.createElement('div'); document.body.appendChild(host); const app = createApp(MemoryPage); app.mount(host); apps.push(app); await flush(); return host }
 
@@ -161,6 +166,24 @@ describe('memory page', () => {
     expect(mocks.toast.error).toHaveBeenCalledWith('创建失败，请重试')
   })
 
+  it.each(['resolve', 'reject'] as const)('has no mutation side effects after unmount when create %s', async outcome => {
+    const pending = deferred<void>()
+    mocks.addMemory.mockReturnValue(pending.promise)
+    const host = await mountPage()
+    ;[...host.querySelectorAll('button')].find(button => button.textContent?.includes('新建记忆'))!.click(); await flush()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const content = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    content.value = '新内容'; content.dispatchEvent(new Event('input', { bubbles: true }))
+    ;[...dialog.querySelectorAll('button')].find(button => button.textContent?.includes('确认创建'))!.click(); await flush()
+    apps.pop()!.unmount(); host.remove()
+    if (outcome === 'resolve') pending.resolve(undefined)
+    else pending.reject(new Error('offline'))
+    await flush()
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
+  })
+
   it('disables under the enabled filter, closes and reloads on success', async () => {
     mocks.disableMemory.mockResolvedValue(undefined)
     mocks.pageMemories
@@ -189,6 +212,34 @@ describe('memory page', () => {
     expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
     expect(mocks.toast.success).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalledWith('禁用失败，请重试')
+  })
+
+  it('coalesces repeated disable clicks before confirm and API resolution', async () => {
+    const confirmation = deferred<boolean>()
+    const mutation = deferred<void>()
+    mocks.confirm.mockReturnValue(confirmation.promise)
+    mocks.disableMemory.mockReturnValue(mutation.promise)
+    const host = await mountPage()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    const disable = [...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '禁用')!
+    disable.click(); disable.click(); await flush()
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    confirmation.resolve(true); await flush()
+    expect(mocks.disableMemory).toHaveBeenCalledTimes(1)
+    mutation.resolve(undefined); await flush()
+  })
+
+  it('has no danger mutation side effects after unmount on rejection', async () => {
+    const pending = deferred<void>()
+    mocks.disableMemory.mockReturnValue(pending.promise)
+    const host = await mountPage()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '禁用')!.click(); await flush()
+    apps.pop()!.unmount(); host.remove()
+    pending.reject(new Error('offline')); await flush()
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
   })
 
   it('converges from page 3 to page 2 after deleting the last record', async () => {
