@@ -198,7 +198,7 @@ async function handleDelete(id: number) {
     toast.success('删除成功')
     loadUsers()
   } catch {
-    toast.error('删除失败')
+    if (mutation.isActive()) toast.error('删除失败')
   }
 }
 

@@ -8,12 +8,17 @@ const api = vi.hoisted(() => ({
   pageJobs: vi.fn(), listHandlers: vi.fn(), addJob: vi.fn(), updateJob: vi.fn(), deleteJob: vi.fn(),
   changeJobStatus: vi.fn(), runJob: vi.fn(), pageJobLogs: vi.fn(), cleanJobLogs: vi.fn(),
   confirm: vi.fn(),
+  toastError: vi.fn(), toastSuccess: vi.fn(), toastWarning: vi.fn(), toastInfo: vi.fn(),
 }))
 
 vi.mock('@/api/system', () => ({ pageUsers: api.pageUsers, addUser: api.addUser, updateUser: api.updateUser, deleteUser: api.deleteUser, toggleUserStatus: api.toggleUserStatus }))
 vi.mock('@/api/chat', async (original) => ({ ...(await original<Record<string, unknown>>()), pageModels: api.pageModels, addModel: api.addModel, updateModel: api.updateModel, deleteModel: api.deleteModel, toggleModelStatus: api.toggleModelStatus }))
 vi.mock('@/api/job', () => ({ pageJobs: api.pageJobs, listHandlers: api.listHandlers, addJob: api.addJob, updateJob: api.updateJob, deleteJob: api.deleteJob, changeJobStatus: api.changeJobStatus, runJob: api.runJob, pageJobLogs: api.pageJobLogs, cleanJobLogs: api.cleanJobLogs }))
 vi.mock('@/components/ui/confirm', () => ({ confirm: api.confirm, alertBox: vi.fn(), confirmState: {} }))
+vi.mock('@/components/ui/toast', () => ({
+  toast: { error: api.toastError, success: api.toastSuccess, warning: api.toastWarning, info: api.toastInfo },
+  toastState: { items: [] },
+}))
 
 Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
 
@@ -123,6 +128,27 @@ describe('real system route pages', () => {
     mountedPage.app.unmount(); mountedPage.host.remove()
     release(); await flush()
     expect(api.pageModels).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['user', async () => {
+      api.pageUsers.mockResolvedValue({ records: [{ id: 8, username: 'other', nickname: 'Other', email: '', status: 1 }], total: 1 })
+      return (await import('../user/index.vue')).default
+    }, api.deleteUser],
+    ['model', async () => {
+      api.pageModels.mockResolvedValue({ records: [{ id: 8, modelName: 'm', provider: 'p', enabled: 1 }], total: 1 })
+      return (await import('../model/index.vue')).default
+    }, api.deleteModel],
+  ])('does not emit a %s delete error toast after unmount', async (_name, load, remove) => {
+    let reject!: (cause: Error) => void
+    remove.mockReturnValueOnce(new Promise((_resolve, rejectPromise) => { reject = rejectPromise }))
+    api.confirm.mockResolvedValueOnce(true)
+    await mountPage(await load())
+    click(button('删除')); await flush()
+    const mountedPage = mounted.pop()!
+    mountedPage.app.unmount(); mountedPage.host.remove()
+    reject(new Error('late delete failure')); await flush()
+    expect(api.toastError).not.toHaveBeenCalled()
   })
 
   it('keeps the Job form open and shows a server cron rejection', async () => {
