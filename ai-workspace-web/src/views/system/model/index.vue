@@ -1,16 +1,22 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">模型管理</h2>
+  <PageShell max-width="full" density="compact">
+    <PageHeader title="模型管理" eyebrow="System" description="维护模型提供商、服务地址与启用状态；密钥只可替换，永不回显。" :icon="Cpu">
+      <template #actions>
       <AppButton variant="primary" :icon="Plus" @click="openDialog()">新增模型</AppButton>
-    </div>
+      </template>
+    </PageHeader>
 
-    <AppCard>
+    <ContentSection title="模型配置" description="密钥留空时，更新不会覆盖服务端已有密钥。">
+    <AppCard class="min-w-0">
       <!-- 搜索栏 -->
       <div class="mb-4 flex flex-wrap items-center gap-3">
         <AppSearch v-model="searchName" placeholder="搜索模型名称..." class="!w-56 max-w-56" @enter="loadModels" />
         <AppButton variant="primary" :icon="Search" @click="loadModels">搜索</AppButton>
         <AppButton @click="resetSearch">重置</AppButton>
+      </div>
+
+      <div v-if="modelResource.error.value" role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+        <span>{{ modelResource.error.value }}</span><AppButton size="sm" @click="loadModels">重试</AppButton>
       </div>
 
       <AppTable :columns="columns" :data="models" :loading="loading">
@@ -39,6 +45,7 @@
         @change="loadModels"
       />
     </AppCard>
+    </ContentSection>
 
     <!-- 新增/编辑弹窗 -->
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑模型' : '新增模型'" width="480px" @close="resetForm">
@@ -68,7 +75,7 @@
         </AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
@@ -76,16 +83,19 @@
  * 模型管理页（仅管理员）：分页查询、新增/编辑/删除、启用/禁用。
  * apiKey 在列表中由后端脱敏不返回，编辑弹窗中留空则不修改原有值。
  */
-import { ref, reactive, onMounted } from 'vue'
-import { Plus, Search, Pencil, Trash2 } from 'lucide-vue-next'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { Plus, Search, Pencil, Trash2, Cpu } from 'lucide-vue-next'
+import { createLatestResource, createMutationGuard, toModelPayload } from '../workspace'
 import type { ChatModel } from '@/types'
 import { pageModels, addModel, updateModel, deleteModel, toggleModelStatus } from '@/api/chat'
 import {
   AppButton, AppCard, AppSearch, AppTable, AppSwitch, AppDialog, AppFormItem, AppInput,
-  AppRadioGroup, AppPagination, toast, confirm, type TableColumn
+  AppRadioGroup, AppPagination, PageShell, PageHeader, ContentSection, toast, confirm, type TableColumn
 } from '@/components/ui'
 
-const loading = ref(false)
+const modelResource = createLatestResource<{ records: ChatModel[]; total: number }>()
+const mutation = createMutationGuard()
+const loading = modelResource.loading
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const models = ref<ChatModel[]>([])
@@ -109,18 +119,16 @@ const emptyForm = (): ChatModel => ({ modelName: '', provider: '', apiUrl: '', a
 const form = reactive<ChatModel>(emptyForm())
 
 onMounted(loadModels)
+onUnmounted(modelResource.invalidate)
 
 async function loadModels() {
-  loading.value = true
-  try {
-    const res = await pageModels({ page: page.value, size: pageSize.value, modelName: searchName.value || undefined })
+  await modelResource.run(
+    () => pageModels({ page: page.value, size: pageSize.value, modelName: searchName.value || undefined }),
+    (res) => {
     models.value = res.records
     total.value = res.total
-  } catch {
-    models.value = []
-  } finally {
-    loading.value = false
-  }
+    },
+  )
 }
 
 function resetSearch() {
@@ -148,10 +156,10 @@ async function handleSubmit() {
   submitting.value = true
   try {
     if (editing.value) {
-      await updateModel(form)
+      await updateModel(toModelPayload(form, true))
       toast.success('修改成功')
     } else {
-      await addModel(form)
+      await addModel(toModelPayload(form, false))
       toast.success('添加成功')
     }
     dialogVisible.value = false
@@ -169,7 +177,8 @@ async function handleDelete(id: number) {
   })
   if (!ok) return
   try {
-    await deleteModel(id)
+    const changed = await mutation.run(`delete:${id}`, () => deleteModel(id))
+    if (!changed) return
     toast.success('删除成功')
     loadModels()
   } catch {
@@ -180,7 +189,8 @@ async function handleDelete(id: number) {
 async function handleToggleStatus(row: ChatModel, enabled: boolean) {
   const newStatus = enabled ? 1 : 0
   try {
-    await toggleModelStatus(row.id!, newStatus)
+    const changed = await mutation.run(`toggle:${row.id}`, () => toggleModelStatus(row.id!, newStatus))
+    if (!changed) return
     row.enabled = newStatus
     toast.success(enabled ? '模型已启用' : '模型已禁用')
   } catch {
