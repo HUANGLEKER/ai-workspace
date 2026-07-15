@@ -71,16 +71,16 @@ export const getMemory = (id: number) =>
   request.get<unknown, MemoryItem>(`/memory/${id}`)
 
 export const addMemory = (data: MemoryCreatePayload) =>
-  request.post('/memory/add', data)
+  request.post('/memory/add', data, { silent: true } as never)
 
 export const updateMemory = (id: number, data: MemoryUpdatePayload) =>
-  request.put(`/memory/${id}`, data)
+  request.put(`/memory/${id}`, data, { silent: true } as never)
 
 export const deleteMemory = (id: number) =>
-  request.delete(`/memory/${id}`)
+  request.delete(`/memory/${id}`, { silent: true } as never)
 
 export const disableMemory = (id: number) =>
-  request.post(`/memory/${id}/disable`)
+  request.post(`/memory/${id}/disable`, undefined, { silent: true } as never)
 
 export const extractMemory = (data: {
   scopeType: string

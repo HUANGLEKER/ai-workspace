@@ -99,6 +99,8 @@ describe('memory page', () => {
     ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.includes('保存修改'))!.click(); await flush()
     expect(document.body.textContent).toContain('编辑记忆')
     expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.error).toHaveBeenCalledWith('更新失败，请重试')
   })
 
   it('uses a full-width drawer on mobile and moves focus inside it', async () => {
@@ -164,6 +166,7 @@ describe('memory page', () => {
     expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
     expect(mocks.toast.success).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalledWith('创建失败，请重试')
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1)
   })
 
   it.each(['resolve', 'reject'] as const)('has no mutation side effects after unmount when create %s', async outcome => {
@@ -212,6 +215,7 @@ describe('memory page', () => {
     expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
     expect(mocks.toast.success).not.toHaveBeenCalled()
     expect(mocks.toast.error).toHaveBeenCalledWith('禁用失败，请重试')
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1)
   })
 
   it('coalesces repeated disable clicks before confirm and API resolution', async () => {
@@ -252,5 +256,16 @@ describe('memory page', () => {
     expect(mocks.deleteMemory).toHaveBeenCalledWith(1)
     expect(mocks.pageMemories).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, size: 12 }))
     expect(mocks.toast.success).toHaveBeenCalledWith('删除成功')
+  })
+
+  it('reports an online delete failure exactly once and keeps detail open', async () => {
+    mocks.deleteMemory.mockRejectedValue(new Error('offline'))
+    const host = await mountPage()
+    host.querySelector<HTMLButtonElement>('[aria-label="查看记忆：中文偏好"]')!.click(); await flush()
+    ;[...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === '删除')!.click(); await flush()
+    expect(document.body.textContent).toContain('记忆详情')
+    expect(mocks.pageMemories).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.error).toHaveBeenCalledTimes(1)
+    expect(mocks.toast.error).toHaveBeenCalledWith('删除失败，请重试')
   })
 })
