@@ -105,7 +105,7 @@ const columns: TableColumn[] = [
 const form = reactive<Tool>({ name: '', description: '', toolType: 'http', endpoint: '', config: '', enabled: 1 })
 
 onMounted(load)
-onBeforeUnmount(requestState.invalidate)
+onBeforeUnmount(() => { requestState.invalidate(); mutations.invalidate() })
 
 async function load() {
   await requestState.run(listTools, value => { tools.value = value })
@@ -126,23 +126,25 @@ async function handleSubmit() {
     toast.warning('请输入名称')
     return
   }
-  await mutations.run('tool:save', async () => {
+  await mutations.run('tool:save', async (ticket) => {
     submitting.value = true
     try {
     const payload = toToolPayload({ ...form, id: editing.value?.id })
-    if (editing.value) { await updateTool(payload); toast.success('修改成功') }
-    else { await addTool(payload); toast.success('创建成功') }
+    if (editing.value) await updateTool(payload)
+    else await addTool(payload)
+    if (!ticket.isActive()) return
+    toast.success(editing.value ? '修改成功' : '创建成功')
     dialogVisible.value = false
     load()
-    } catch { } finally { submitting.value = false }
+    } catch { } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
 
 async function handleDelete(id: number) {
-  await mutations.run(`tool:delete:${id}`, async () => {
+  await mutations.run(`tool:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该工具吗？', confirmText: '确定删除', danger: true })
-    if (!ok) return
-    try { await deleteTool(id); toast.success('删除成功'); await load() } catch { }
+    if (!ok || !ticket.isActive()) return
+    try { await deleteTool(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
   })
 }
 </script>

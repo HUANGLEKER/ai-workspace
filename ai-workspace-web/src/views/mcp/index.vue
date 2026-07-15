@@ -133,7 +133,7 @@ const transportOptions = computed(() => {
 const form = reactive<McpServer>({ name: '', description: '', transport: 'sse', url: '', command: '', config: '', enabled: 1 })
 
 onMounted(load)
-onBeforeUnmount(requestState.invalidate)
+onBeforeUnmount(() => { requestState.invalidate(); mutations.invalidate() })
 
 async function load() {
   await requestState.run(listMcpServers, value => { servers.value = value })
@@ -158,39 +158,43 @@ async function handleSubmit() {
     toast.warning('请输入名称')
     return
   }
-  await mutations.run('mcp:save', async () => {
+  await mutations.run('mcp:save', async (ticket) => {
     submitting.value = true
     try {
     const payload = toMcpPayload({ ...form, id: editing.value?.id })
-    if (editing.value) { await updateMcpServer(payload); toast.success('修改成功') }
-    else { await addMcpServer(payload); toast.success('创建成功') }
+    if (editing.value) await updateMcpServer(payload)
+    else await addMcpServer(payload)
+    if (!ticket.isActive()) return
+    toast.success(editing.value ? '修改成功' : '创建成功')
     dialogVisible.value = false
     load()
     } catch (error) {
-      if (error instanceof Error) toast.warning(error.message)
-    } finally { submitting.value = false }
+      if (ticket.isActive() && error instanceof Error) toast.warning(error.message)
+    } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
 
 async function handleDelete(id: number) {
-  await mutations.run(`mcp:delete:${id}`, async () => {
+  await mutations.run(`mcp:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该 MCP 服务器吗？', confirmText: '确定删除', danger: true })
-    if (!ok) return
-    try { await deleteMcpServer(id); toast.success('删除成功'); await load() } catch { }
+    if (!ok || !ticket.isActive()) return
+    try { await deleteMcpServer(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
   })
 }
 
 async function handleTest(id: number) {
-  await mutations.run(`mcp:test:${id}`, async () => {
+  await mutations.run(`mcp:test:${id}`, async (ticket) => {
     testingIds.value = new Set(testingIds.value).add(id)
     try {
     const res = await testMcpServer(id)
+    if (!ticket.isActive()) return
     if (res.reachable) {
       toast.success(`连通正常（${res.latency}ms）：${res.message}`)
     } else {
       toast.warning(`连通失败：${res.message}`)
     }
     } catch { } finally {
+      if (!ticket.isActive()) return
       const next = new Set(testingIds.value)
       next.delete(id)
       testingIds.value = next

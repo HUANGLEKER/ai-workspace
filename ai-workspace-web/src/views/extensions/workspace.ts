@@ -30,12 +30,18 @@ export function createLatestRequest<T>() {
 
 export function createMutationGuard() {
   const busyKeys = new Set<string>()
+  let active = true
+  let generation = 0
   return {
     isBusy: (key: string) => busyKeys.has(key),
-    async run<T>(key: string, mutation: () => Promise<T>): Promise<boolean> {
-      if (busyKeys.has(key)) return false
+    isActive: () => active,
+    invalidate() { active = false; generation += 1; busyKeys.clear() },
+    async run<T>(key: string, mutation: (ticket: { isActive: () => boolean }) => Promise<T>): Promise<boolean> {
+      if (!active || busyKeys.has(key)) return false
+      const current = generation
+      const ticket = { isActive: () => active && current === generation }
       busyKeys.add(key)
-      try { await mutation(); return true } finally { busyKeys.delete(key) }
+      try { await mutation(ticket); return true } finally { busyKeys.delete(key) }
     },
   }
 }

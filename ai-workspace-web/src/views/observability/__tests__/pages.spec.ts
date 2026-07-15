@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) })
 })
@@ -13,8 +14,13 @@ const api = vi.hoisted(() => ({
   pageAuditLogs: vi.fn(), pageLLMCallLogs: vi.fn(), saveModelPrice: vi.fn(),
   getServerInfo: vi.fn(), getServiceHealth: vi.fn(),
 }))
+const feedback = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('@/api/observability', () => api)
 vi.mock('@/api/monitor', () => ({ getServerInfo: api.getServerInfo, getServiceHealth: api.getServiceHealth }))
+vi.mock('@/components/ui', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/components/ui')>()
+  return { ...actual, toast: { ...actual.toast, success: feedback.success, error: feedback.error } }
+})
 
 const apps: ReturnType<typeof createApp>[] = []
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
@@ -23,11 +29,31 @@ async function mount(component: object, path: string) {
   const host = document.createElement('div'); document.body.appendChild(host)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/observability', component: ObservabilityPage }, { path: '/monitor', component: MonitorPage }] })
   await router.push(path); await router.isReady()
-  const app = createApp(component); app.use(createPinia()).use(router); app.mount(host); apps.push(app); await flush(); return { host, router }
+  const pinia = createPinia()
+  const app = createApp(component); app.use(pinia).use(router)
+  useAuthStore(pinia).setUserInfo({ id: 1, username: 'admin', isAdmin: true } as never)
+  app.mount(host); apps.push(app); await flush(); return { host, router }
 }
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = ''; vi.clearAllMocks(); vi.useRealTimers() })
 
 describe('observability pages', () => {
+  it.each(['resolve', 'reject'])('ignores price save %s after unmount', async (outcome) => {
+    api.getModelRanking.mockResolvedValue([]); api.listModelPrices.mockResolvedValue([])
+    let resolve!: () => void
+    let reject!: (reason?: unknown) => void
+    api.saveModelPrice.mockReturnValueOnce(new Promise<void>((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise }))
+    const { host } = await mount(ObservabilityPage, '/observability?tab=cost')
+    await click(host, '新增价格')
+    await click(document.body, '保存')
+    apps.pop()!.unmount()
+    outcome === 'resolve' ? resolve() : reject(new Error('late failure'))
+    await flush()
+    expect(feedback.success).not.toHaveBeenCalled()
+    expect(feedback.error).not.toHaveBeenCalled()
+    expect(api.listModelPrices).toHaveBeenCalledTimes(1)
+    expect(api.getCostSummary).not.toHaveBeenCalled()
+  })
+
   it('renders the unified domain tabs and an isolated overview retry', async () => {
     api.getCostSummary.mockRejectedValue(new Error('summary offline'))
     const { host } = await mount(ObservabilityPage, '/observability')

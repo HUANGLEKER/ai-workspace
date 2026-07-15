@@ -36,6 +36,24 @@ describe('extensions workspace contracts', () => {
     expect(guard.isBusy('save')).toBe(false)
   })
 
+  it('invalidates outstanding mutation tickets without changing independent-key concurrency', async () => {
+    let release!: () => void
+    const guard = createMutationGuard()
+    let committed = false
+    const pending = guard.run('save', async (ticket) => {
+      await new Promise<void>((resolve) => { release = resolve })
+      if (ticket.isActive()) committed = true
+    })
+    expect(guard.isActive()).toBe(true)
+    expect(await guard.run('delete:2', async (ticket) => ticket.isActive())).toBe(true)
+    guard.invalidate()
+    expect(guard.isActive()).toBe(false)
+    release()
+    expect(await pending).toBe(true)
+    expect(committed).toBe(false)
+    expect(guard.isBusy('save')).toBe(false)
+  })
+
   it('whitelists tool, mcp and webhook mutation DTOs', () => {
     expect(toToolPayload({ id: 1, name: 't', toolType: 'http', endpoint: '/x', config: '{}', enabled: 1, createTime: 'private' })).toEqual({ id: 1, name: 't', description: '', toolType: 'http', endpoint: '/x', config: '{}', enabled: 1 })
     expect(toMcpPayload({ id: 2, name: 'm', transport: 'sse', url: '/sse', command: 'leak', config: '{"headers":{}}', enabled: 1, createTime: 'private' })).toEqual({ id: 2, name: 'm', description: '', transport: 'sse', url: '/sse', command: '', config: '{"headers":{}}', enabled: 1 })

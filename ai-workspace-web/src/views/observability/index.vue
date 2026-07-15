@@ -35,6 +35,7 @@ import { useAuthStore } from '@/stores/auth'
 import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageHeader,PageShell,PageToolbar,StatStrip,toast,type TableColumn } from '@/components/ui'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import { createLatestResource,localDateKey,toModelPricePayload } from './workspace'
+import { createMutationGuard } from '@/views/extensions/workspace'
 
 const route=useRoute(), router=useRouter(), {isAdmin}=storeToRefs(useAuthStore())
 const tabs=[{label:'概览',name:'overview'},{label:'调用',name:'calls'},{label:'成本',name:'cost'},{label:'审计',name:'audit'},{label:'监控',name:'monitor'}]
@@ -45,6 +46,7 @@ const moduleOptions=[{label:'全部模块',value:'all'},{label:'Chat',value:'cha
 const emptySummary:CostSummary={totalCalls:0,errorCalls:0,totalTokens:0,totalCost:0,avgLatency:0,errorRate:0,successRate:0,byDate:[],byModel:[],byModule:[]}
 const summary=ref(emptySummary),ranking=ref<CostSummaryBucket[]>([]),calls=ref<LLMCallLog[]>([]),audits=ref<AuditLog[]>([]),prices=ref<ModelPrice[]>([])
 const summaryRequest=createLatestResource<CostSummary>(),rankingRequest=createLatestResource<CostSummaryBucket[]>(),callsRequest=createLatestResource<Awaited<ReturnType<typeof pageLLMCallLogs>>>(),auditRequest=createLatestResource<Awaited<ReturnType<typeof pageAuditLogs>>>(),pricesRequest=createLatestResource<ModelPrice[]>()
+const priceMutations=createMutationGuard()
 const page=ref(1),size=ref(10),total=ref(0),auditPage=ref(1),auditSize=ref(10),auditTotal=ref(0)
 const loadSummary=()=>summaryRequest.run(()=>getCostSummary({from:filters.from,to:filters.to}),v=>summary.value=v)
 const loadRanking=()=>rankingRequest.run(()=>getModelRanking({from:filters.from,to:filters.to}),v=>ranking.value=v)
@@ -56,10 +58,10 @@ const selectedCall=ref<LLMCallLog|null>(null),selectedAudit=ref<AuditLog|null>(n
 const dialogOpen=ref(false),editingPrice=ref<ModelPrice|null>(null),saving=ref(false),priceForm=reactive({provider:'',modelName:'',inputPricePer1k:'0',outputPricePer1k:'0',currency:'USD'})
 const resetPrice=()=>{editingPrice.value=null;Object.assign(priceForm,{provider:'',modelName:'',inputPricePer1k:'0',outputPricePer1k:'0',currency:'USD'})}
 const openPriceDialog=(row?:ModelPrice)=>{resetPrice();if(row){editingPrice.value=row;Object.assign(priceForm,{provider:row.provider,modelName:row.modelName,inputPricePer1k:String(row.inputPricePer1k),outputPricePer1k:String(row.outputPricePer1k),currency:row.currency})}dialogOpen.value=true}
-const submitPrice=async()=>{saving.value=true;try{await saveModelPrice(toModelPricePayload({provider:priceForm.provider,modelName:priceForm.modelName,inputPricePer1k:Number(priceForm.inputPricePer1k),outputPricePer1k:Number(priceForm.outputPricePer1k),currency:priceForm.currency}));dialogOpen.value=false;toast.success('模型价格已保存');loadPrices();loadSummary()}catch(e){toast.error(e instanceof Error?e.message:'保存失败')}finally{saving.value=false}}
+const submitPrice=async()=>{await priceMutations.run('price:save',async(ticket)=>{saving.value=true;try{await saveModelPrice(toModelPricePayload({provider:priceForm.provider,modelName:priceForm.modelName,inputPricePer1k:Number(priceForm.inputPricePer1k),outputPricePer1k:Number(priceForm.outputPricePer1k),currency:priceForm.currency}));if(!ticket.isActive())return;dialogOpen.value=false;toast.success('模型价格已保存');loadPrices();loadSummary()}catch(e){if(ticket.isActive())toast.error(e instanceof Error?e.message:'保存失败')}finally{if(ticket.isActive())saving.value=false}})}
 const callColumns:TableColumn[]=[{key:'module',label:'模块'},{key:'modelName',label:'模型'},{key:'status',label:'状态'},{key:'totalTokens',label:'Token'},{key:'latencyMs',label:'延迟(ms)'},{key:'cost',label:'成本'},{key:'createTime',label:'时间'},{key:'actions',label:'操作'}],priceColumns:TableColumn[]=[{key:'provider',label:'供应商'},{key:'modelName',label:'模型'},{key:'inputPricePer1k',label:'输入/1K'},{key:'outputPricePer1k',label:'输出/1K'},{key:'currency',label:'币种'},{key:'actions',label:'操作'}],auditColumns:TableColumn[]=[{key:'action',label:'操作'},{key:'resourceType',label:'资源'},{key:'ip',label:'IP'},{key:'requestId',label:'Request'},{key:'createTime',label:'时间'},{key:'actions',label:'操作'}]
 const ResourceState=defineComponent({props:{request:{type:Object,required:true},retryLabel:{type:String,required:true}},emits:['retry'],setup(p,{emit}){return()=>p.request.error.value?h('div',{role:'alert',class:'mb-3 rounded-control border border-danger/30 bg-danger/5 p-3 text-sm text-danger'},[p.request.error.value,' ',h(AppButton,{size:'sm',variant:'ghost',onClick:()=>emit('retry')},()=>p.retryLabel)]):null}})
 const formatNumber=(v:number)=>new Intl.NumberFormat('zh-CN').format(v||0),formatCost=(v:number)=>`USD ${(v||0).toFixed(6)}`,formatPercent=(v:number)=>`${((v||0)*100).toFixed(2)}%`
 const formatTime=(value?:string)=>value?new Date(value).toLocaleString('zh-CN'):'-'
-onMounted(refreshAll);watch(activeTab, refreshAll);onUnmounted(()=>[summaryRequest,rankingRequest,callsRequest,auditRequest,pricesRequest].forEach(r=>r.invalidate()))
+onMounted(refreshAll);watch(activeTab, refreshAll);onUnmounted(()=>{[summaryRequest,rankingRequest,callsRequest,auditRequest,pricesRequest].forEach(r=>r.invalidate());priceMutations.invalidate()})
 </script>

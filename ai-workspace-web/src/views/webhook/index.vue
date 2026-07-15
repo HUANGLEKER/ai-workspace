@@ -123,7 +123,7 @@ onMounted(() => {
   load()
   loadEvents()
 })
-onBeforeUnmount(() => { endpointRequest.invalidate(); eventRequest.invalidate() })
+onBeforeUnmount(() => { endpointRequest.invalidate(); eventRequest.invalidate(); mutations.invalidate() })
 
 async function load() {
   await endpointRequest.run(listWebhookEndpoints, value => { endpoints.value = value })
@@ -146,22 +146,23 @@ async function handleSubmit() {
     toast.warning('请填写完整端点信息')
     return
   }
-  await mutations.run('webhook:create', async () => {
+  await mutations.run('webhook:create', async (ticket) => {
     submitting.value = true
     try {
     await addWebhookEndpoint(toWebhookPayload(form))
+    if (!ticket.isActive()) return
     toast.success('创建成功')
     dialogVisible.value = false
     load()
-    } catch { } finally { submitting.value = false }
+    } catch { } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
 
 async function handleDelete(id: number) {
-  await mutations.run(`webhook:delete:${id}`, async () => {
+  await mutations.run(`webhook:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该 Webhook 端点吗？', confirmText: '确定删除', danger: true })
-    if (!ok) return
-    try { await deleteWebhookEndpoint(id); toast.success('删除成功'); await load() } catch { }
+    if (!ok || !ticket.isActive()) return
+    try { await deleteWebhookEndpoint(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
   })
 }
 </script>

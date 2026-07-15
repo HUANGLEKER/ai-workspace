@@ -34,10 +34,21 @@ const input = async (element: HTMLInputElement | HTMLTextAreaElement, value: str
   element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); await flush()
 }
 const deferred = () => {
+  let resolve!: () => void
   let reject!: (reason?: unknown) => void
-  const promise = new Promise<never>((_, rejectPromise) => { reject = rejectPromise })
-  return { promise, reject }
+  const promise = new Promise<void>((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise })
+  return { promise, resolve, reject }
 }
+type UnmountMutationCase = [outcome: 'resolve' | 'reject', path: string, modulePath: string, listMethod: string, mutationMethod: string, rows: readonly unknown[]]
+const unmountMutationCases: UnmountMutationCase[] = ([
+  ['tool', '@/views/tool/index.vue', 'listTools', 'deleteTool', [{ id: 1, name: 'Existing', toolType: 'http', enabled: 1 }]],
+  ['plugin', '@/views/plugin/index.vue', 'listPlugins', 'deletePlugin', [{ id: 1, name: 'Existing', version: '1', status: 1 }]],
+  ['mcp', '@/views/mcp/index.vue', 'listMcpServers', 'deleteMcpServer', [{ id: 1, name: 'Existing', transport: 'sse', enabled: 1 }]],
+  ['webhook', '@/views/webhook/index.vue', 'listWebhookEndpoints', 'deleteWebhookEndpoint', [{ id: 1, name: 'Existing', path: 'hook', eventType: 'push', targetType: 'workflow', targetId: 1, status: 1 }]],
+] as const).flatMap(entry => [
+  ['resolve', ...entry] as UnmountMutationCase,
+  ['reject', ...entry] as UnmountMutationCase,
+])
 async function mount(component: object, path: string) {
   const host = document.createElement('div'); document.body.appendChild(host)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component }] })
@@ -50,6 +61,28 @@ beforeEach(() => { vi.clearAllMocks(); feedback.confirm.mockResolvedValue(true) 
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = '' })
 
 describe('extension pages runtime safety', () => {
+  it.each(unmountMutationCases)(
+    'ignores %s after unmount for %s delete',
+    async (outcome, path, modulePath, listMethod, mutationMethod, rows) => {
+      window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+      const list = api[listMethod as keyof typeof api] as ReturnType<typeof vi.fn>
+      list.mockResolvedValue(rows)
+      api.getWebhookEvents.mockResolvedValue({ records: [], total: 0 })
+      const mutation = deferred()
+      ;(api[mutationMethod as keyof typeof api] as ReturnType<typeof vi.fn>).mockReturnValueOnce(mutation.promise)
+      const { default: Page } = await import(/* @vite-ignore */ modulePath as string)
+      const host = await mount(Page, `/${path}`)
+      await click(host, '删除')
+      apps.pop()!.unmount()
+      outcome === 'resolve' ? mutation.resolve() : mutation.reject(new Error('late failure'))
+      await flush()
+      expect(feedback.success).not.toHaveBeenCalled()
+      expect(feedback.error).not.toHaveBeenCalled()
+      expect(feedback.warning).not.toHaveBeenCalled()
+      expect(list).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it.each([
     ['tool', '@/views/tool/index.vue', 'listTools', [{ id: 1, name: 'Alpha tool', toolType: 'http', enabled: 1 }, { id: 2, name: 'Beta tool', toolType: 'builtin', enabled: 0 }], 'Alpha tool', 'Beta tool'],
     ['plugin', '@/views/plugin/index.vue', 'listPlugins', [{ id: 1, name: 'Alpha plugin', version: '1', status: 1 }, { id: 2, name: 'Beta plugin', version: '1', status: 0 }], 'Alpha plugin', 'Beta plugin'],
