@@ -1,67 +1,78 @@
 <template>
-  <div class="mx-auto max-w-5xl pb-6">
-    <div class="mb-6">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">个人信息</h2>
-      <p class="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">查看并编辑你的资料与账号安全</p>
-    </div>
+  <PageShell max-width="content" gap="lg">
+    <PageHeader title="个人设置" description="管理个人资料、头像和账号安全。" />
 
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <!-- 左：资料概览卡 -->
-      <AppCard class="lg:col-span-1">
-        <div class="flex flex-col items-center py-2 text-center">
-          <div class="h-20 w-20 shrink-0 overflow-hidden rounded-2xl">
-            <img v-if="avatarUrl" :src="avatarUrl" alt="头像" class="h-20 w-20 object-cover" />
-            <AppAvatar v-else :icon="User" variant="dark" size="lg" class="!h-20 !w-20 !rounded-2xl" />
-          </div>
-          <div class="mt-3 truncate text-base font-medium text-zinc-800 dark:text-zinc-100">
-            {{ userInfo?.nickname || userInfo?.username }}
-          </div>
-          <div class="mt-2 flex flex-wrap justify-center gap-1.5">
-            <AppTag v-for="r in userInfo?.roles || []" :key="r">{{ roleLabel(r) }}</AppTag>
-          </div>
-          <AppUpload
-            class="mt-4"
-            action="/api/auth/avatar"
-            accept="image/*"
-            :before-upload="beforeAvatarUpload"
-            @success="onAvatarUploaded"
-            @error="() => toast.error('头像上传失败')"
-          >
-            <AppButton :icon="Camera">更换头像</AppButton>
-          </AppUpload>
-        </div>
-      </AppCard>
-
-      <!-- 右：表单 + 安全 -->
-      <div class="flex flex-col gap-4 lg:col-span-2">
-        <AppCard title="基本资料">
-          <AppFormItem label="用户名">
-            <AppInput :model-value="userInfo?.username || ''" disabled />
-          </AppFormItem>
-          <AppFormItem label="昵称" required>
-            <AppInput v-model="form.nickname" placeholder="请输入昵称" />
-          </AppFormItem>
-          <AppFormItem label="邮箱">
-            <AppInput v-model="form.email" placeholder="请输入邮箱" />
-          </AppFormItem>
-          <div class="flex justify-end">
-            <AppButton variant="primary" :loading="saving" @click="handleSaveProfile">保存修改</AppButton>
-          </div>
-        </AppCard>
-
-        <AppCard title="账号安全">
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="text-sm text-zinc-800 dark:text-zinc-100">登录密码</div>
-              <div class="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">建议定期修改以保证账号安全</div>
+    <div class="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+      <ContentSection title="账号概览" description="当前登录账号和访问身份。">
+        <AppCard>
+          <div class="flex flex-col items-center py-3 text-center">
+            <div class="h-24 w-24 shrink-0 overflow-hidden rounded-3xl bg-surface-subtle">
+              <img v-if="avatarUrl" :src="avatarUrl" alt="头像" class="h-full w-full object-cover" />
+              <AppAvatar v-else :icon="User" variant="dark" size="lg" class="!h-24 !w-24 !rounded-3xl" />
             </div>
-            <AppButton :icon="Lock" @click="pwdDialogVisible = true">修改密码</AppButton>
+            <strong class="mt-4 text-lg text-ink">{{ userInfo?.nickname || userInfo?.username }}</strong>
+            <span class="mt-1 text-sm text-ink-muted">@{{ userInfo?.username }}</span>
+            <div class="mt-3 flex flex-wrap justify-center gap-2">
+              <AppTag v-for="role in userInfo?.roles || []" :key="role">{{ roleLabel(role) }}</AppTag>
+            </div>
+            <AppUpload
+              class="mt-5"
+              action="/api/auth/avatar"
+              accept="image/*"
+              :before-upload="beforeAvatarUpload"
+              :disabled="avatarBusy"
+              @success="onAvatarUploaded"
+              @error="onAvatarUploadError"
+            >
+              <AppButton :icon="Camera" :loading="avatarBusy" :disabled="avatarBusy">更换头像</AppButton>
+            </AppUpload>
           </div>
         </AppCard>
+
+        <div class="mt-4 rounded-2xl border border-line bg-surface-subtle p-4">
+          <div class="flex items-center justify-between gap-4">
+            <span class="text-sm text-ink-muted">账号状态</span>
+            <AppTag :variant="userInfo?.mustChangePwd ? 'warning' : 'success'">
+              {{ userInfo?.mustChangePwd ? '需要修改密码' : '正常' }}
+            </AppTag>
+          </div>
+        </div>
+      </ContentSection>
+
+      <div class="flex min-w-0 flex-col gap-6">
+        <ContentSection title="基本资料" description="昵称会展示在工作台中，邮箱用于账号联系。">
+          <AppCard>
+            <div class="grid gap-4">
+              <AppFormItem label="用户名">
+                <AppInput :model-value="userInfo?.username || ''" disabled />
+              </AppFormItem>
+              <AppFormItem label="昵称" required>
+                <AppInput v-model="form.nickname" placeholder="请输入昵称" @input="profileDirty = true" />
+              </AppFormItem>
+              <AppFormItem label="邮箱">
+                <AppInput v-model="form.email" placeholder="请输入邮箱" @input="profileDirty = true" />
+              </AppFormItem>
+              <div class="flex justify-end">
+                <AppButton variant="primary" :loading="saving" :disabled="saving" @click="handleSaveProfile">保存修改</AppButton>
+              </div>
+            </div>
+          </AppCard>
+        </ContentSection>
+
+        <ContentSection title="账号安全" description="定期更新密码可降低账号被盗风险。">
+          <AppCard>
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div class="text-sm font-medium text-ink">登录密码</div>
+                <div class="mt-1 text-xs text-ink-muted">修改成功后将退出当前登录并重新认证。</div>
+              </div>
+              <AppButton :icon="Lock" @click="pwdDialogVisible = true">修改密码</AppButton>
+            </div>
+          </AppCard>
+        </ContentSection>
       </div>
     </div>
 
-    <!-- 修改密码弹窗 -->
     <AppDialog v-model="pwdDialogVisible" title="修改密码" width="400px" @close="resetPwdForm">
       <AppFormItem label="原密码" required>
         <AppInput v-model="pwdForm.oldPassword" type="password" placeholder="请输入原密码" />
@@ -73,122 +84,121 @@
         <AppInput v-model="pwdForm.confirmPassword" type="password" placeholder="请再次输入新密码" />
       </AppFormItem>
       <template #footer>
-        <AppButton @click="pwdDialogVisible = false">取消</AppButton>
-        <AppButton variant="primary" :loading="pwdSubmitting" @click="handleUpdatePassword">确认修改</AppButton>
+        <AppButton :disabled="pwdSubmitting" @click="pwdDialogVisible = false">取消</AppButton>
+        <AppButton variant="primary" :loading="pwdSubmitting" :disabled="pwdSubmitting" @click="handleUpdatePassword">确认修改</AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
-/**
- * 个人中心页：编辑昵称/邮箱、更换头像、修改密码。
- * 头像经 /api/auth/avatar 直传，后端返回 1h 预签名 URL 即时回显；
- * 资料/头像保存后强制刷新 auth store，让 Header 的昵称与头像同步。
- */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { User, Lock, Camera } from 'lucide-vue-next'
+import { Camera, Lock, User } from 'lucide-vue-next'
+import { updatePassword, updateProfile } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
-import { updateProfile, updatePassword } from '@/api/auth'
 import {
-  AppCard, AppFormItem, AppInput, AppButton, AppUpload, AppAvatar, AppTag, AppDialog, toast
+  AppAvatar, AppButton, AppCard, AppDialog, AppFormItem, AppInput, AppTag, AppUpload,
+  ContentSection, PageHeader, PageShell, toast
 } from '@/components/ui'
+import { parseAvatarUpload, validateAvatarFile } from './workspace'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const userInfo = computed(() => authStore.userInfo)
+const alive = ref(true)
+const saving = ref(false)
+const avatarBusy = ref(false)
+const pwdDialogVisible = ref(false)
+const pwdSubmitting = ref(false)
+const profileDirty = ref(false)
+const avatarUrl = ref('')
+const form = reactive({ nickname: '', email: '' })
+const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 
-const avatarUrl = ref(userInfo.value?.avatar || '')
-
-const form = reactive({
-  nickname: userInfo.value?.nickname || '',
-  email: userInfo.value?.email || ''
-})
-
-// userInfo 异步加载（刷新后路由守卫拉取）时回填表单
-watch(userInfo, (info) => {
+watch(userInfo, info => {
   if (!info) return
-  form.nickname = info.nickname || ''
-  form.email = info.email || ''
-  avatarUrl.value = info.avatar || ''
+  if (!profileDirty.value) {
+    form.nickname = info.nickname || ''
+    form.email = info.email || ''
+  }
+  if (!avatarBusy.value) avatarUrl.value = info.avatar || ''
 }, { immediate: true })
 
-const roleLabel = (code: string) => code.replace(/^ROLE_/, '')
+watch(pwdDialogVisible, open => { if (!open) resetPwdForm() })
 
-// --- 保存资料 ---
-const saving = ref(false)
-const handleSaveProfile = async () => {
-  if (!form.nickname.trim()) {
-    toast.warning('请输入昵称')
-    return
-  }
+onBeforeUnmount(() => { alive.value = false })
+
+const roleLabel = (code: string) => code.replace(/^ROLE_/, '')
+const errorMessage = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
+
+async function handleSaveProfile() {
+  if (saving.value) return
+  const nickname = form.nickname.trim()
+  const email = form.email.trim()
+  if (!nickname) { toast.warning('请输入昵称'); return }
   saving.value = true
   try {
-    await updateProfile({ nickname: form.nickname.trim(), email: form.email.trim() })
-    await authStore.refreshUserInfo()
+    await updateProfile({ nickname, email })
+    if (!alive.value) return
+    if (authStore.userInfo) authStore.setUserInfo({ ...authStore.userInfo, nickname, email })
+    form.nickname = nickname
+    form.email = email
+    profileDirty.value = false
     toast.success('资料已更新')
-  } catch {
-    // 错误在 request 拦截器中提示
+  } catch (error) {
+    if (alive.value) toast.error(errorMessage(error, '资料保存失败'))
   } finally {
-    saving.value = false
+    if (alive.value) saving.value = false
   }
 }
 
-// --- 头像上传 ---
-const beforeAvatarUpload = (file: File) => {
-  if (!file.type.startsWith('image/')) {
-    toast.warning('请选择图片文件')
-    return false
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    toast.warning('头像不能超过 5MB')
-    return false
-  }
+function beforeAvatarUpload(file: File) {
+  if (avatarBusy.value) return false
+  const error = validateAvatarFile(file)
+  if (error) { toast.warning(error); return false }
+  avatarBusy.value = true
   return true
 }
 
-const onAvatarUploaded = async (_file: File, body: unknown) => {
-  const url = (body as { data?: { url?: string } })?.data?.url
-  if (url) avatarUrl.value = url
-  await authStore.refreshUserInfo()
+function onAvatarUploaded(_file: File, body: unknown) {
+  if (!alive.value) return
+  avatarBusy.value = false
+  const url = parseAvatarUpload(body)
+  if (!url) { toast.error('头像上传响应无效'); return }
+  avatarUrl.value = url
+  if (authStore.userInfo) authStore.setUserInfo({ ...authStore.userInfo, avatar: url })
   toast.success('头像已更新')
 }
 
-// --- 修改密码 ---
-const pwdDialogVisible = ref(false)
-const pwdSubmitting = ref(false)
-const pwdForm = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
+function onAvatarUploadError() {
+  if (!alive.value) return
+  avatarBusy.value = false
+  toast.error('头像上传失败')
+}
 
-const resetPwdForm = () => {
+function resetPwdForm() {
   pwdForm.oldPassword = ''
   pwdForm.newPassword = ''
   pwdForm.confirmPassword = ''
 }
 
-const handleUpdatePassword = async () => {
-  if (!pwdForm.oldPassword) {
-    toast.warning('请输入原密码')
-    return
-  }
-  if (!pwdForm.newPassword || pwdForm.newPassword.length < 6) {
-    toast.warning('新密码至少6位')
-    return
-  }
-  if (pwdForm.newPassword !== pwdForm.confirmPassword) {
-    toast.warning('两次输入的新密码不一致')
-    return
-  }
+async function handleUpdatePassword() {
+  if (pwdSubmitting.value) return
+  if (!pwdForm.oldPassword) { toast.warning('请输入原密码'); return }
+  if (!pwdForm.newPassword || pwdForm.newPassword.length < 6) { toast.warning('新密码至少6位'); return }
+  if (pwdForm.newPassword !== pwdForm.confirmPassword) { toast.warning('两次输入的新密码不一致'); return }
   pwdSubmitting.value = true
   try {
     await updatePassword({ oldPassword: pwdForm.oldPassword, newPassword: pwdForm.newPassword })
+    if (!alive.value) return
     pwdDialogVisible.value = false
     authStore.logout()
-    router.push('/login')
-  } catch {
-    // 错误在 request 拦截器中提示
+    await router.push('/login')
+  } catch (error) {
+    if (alive.value) toast.error(errorMessage(error, '密码修改失败'))
   } finally {
-    pwdSubmitting.value = false
+    if (alive.value) pwdSubmitting.value = false
   }
 }
 </script>
