@@ -31,10 +31,11 @@ describe('file workspace', () => {
   })
 
   it('opens a safe placeholder synchronously and navigates only to http signed URLs', () => {
-    const target = { closed: false, close: vi.fn(), location: { replace: vi.fn() } }
+    const target = { opener: window, closed: false, close: vi.fn(), location: { replace: vi.fn() } }
     const open = vi.fn(() => target)
     expect(openDownloadTarget(open)).toBe(target)
-    expect(open).toHaveBeenCalledWith('about:blank', '_blank', 'noopener,noreferrer')
+    expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+    expect(target.opener).toBeNull()
     expect(navigateSignedDownload(target, '')).toBe(false)
     expect(navigateSignedDownload(target, 'javascript:alert(1)')).toBe(false)
     expect(target.location.replace).not.toHaveBeenCalled()
@@ -52,6 +53,18 @@ describe('file workspace', () => {
     expect(navigateSignedDownload(inaccessible, 'https://files.example.test/signed')).toBe(false)
     expect(() => closeDownloadTarget(inaccessible)).not.toThrow()
     expect(inaccessible.close).toHaveBeenCalled()
+  })
+
+  it('closes and rejects a placeholder when severing opener access fails', () => {
+    const target = {
+      closed: false,
+      close: vi.fn(),
+      location: { replace: vi.fn() },
+      set opener(_value: unknown) { throw new Error('denied') }
+    }
+    expect(openDownloadTarget(vi.fn(() => target))).toBeNull()
+    expect(target.close).toHaveBeenCalled()
+    expect(target.location.replace).not.toHaveBeenCalled()
   })
 
   it('invalidates lifecycle tickets after disposal', () => {

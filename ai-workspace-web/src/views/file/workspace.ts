@@ -2,6 +2,7 @@ export type FileListTicket = { generation: number }
 export type FileLifecycleTicket = { generation: number }
 
 export type DownloadTarget = {
+  opener?: unknown | null
   closed?: boolean
   close: () => void
   location: { replace: (url: string) => void }
@@ -56,9 +57,14 @@ export async function settleFileMutation(action: () => Promise<unknown>): Promis
 }
 
 export function openDownloadTarget(open: DownloadOpener): DownloadTarget | null {
+  let target: DownloadTarget | null = null
   try {
-    return open('about:blank', '_blank', 'noopener,noreferrer')
+    target = open('about:blank', '_blank')
+    if (!target) return null
+    target.opener = null
+    return target
   } catch {
+    closeDownloadTarget(target)
     return null
   }
 }

@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks(); mocks.confirm.mockResolvedValue(true)
   mocks.listFiles.mockResolvedValue({ records: [file], total: 1 })
   mocks.deleteFile.mockResolvedValue(undefined); mocks.getFileUrl.mockResolvedValue('https://files.test/signed')
-  vi.spyOn(window, 'open').mockReturnValue({ closed: false, close: vi.fn(), location: { replace: vi.fn() } } as unknown as Window)
+  vi.spyOn(window, 'open').mockReturnValue({ opener: window, closed: false, close: vi.fn(), location: { replace: vi.fn() } } as unknown as Window)
 })
 afterEach(() => { apps.splice(0).forEach(app => app.unmount()); document.body.innerHTML = ''; vi.restoreAllMocks() })
 
@@ -73,8 +73,9 @@ describe('file page', () => {
   it('opens a placeholder synchronously, then closes it for missing URLs or popup blocking', async () => {
     const pending = deferred<string>(); mocks.getFileUrl.mockReturnValueOnce(pending.promise); const host = await mountPage()
     ;[...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '下载')!.click()
-    expect(window.open).toHaveBeenCalledWith('about:blank', '_blank', 'noopener,noreferrer')
+    expect(window.open).toHaveBeenCalledWith('about:blank', '_blank')
     const target = vi.mocked(window.open).mock.results[0].value as Window
+    expect(target.opener).toBeNull()
     pending.resolve(''); await flush()
     expect(target.close).toHaveBeenCalled(); expect(mocks.toast.error).toHaveBeenCalledWith('下载失败，请重试')
     mocks.getFileUrl.mockResolvedValueOnce('https://files.test/signed'); vi.mocked(window.open).mockReturnValueOnce(null)
