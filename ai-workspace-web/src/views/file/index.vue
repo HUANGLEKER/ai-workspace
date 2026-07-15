@@ -74,7 +74,10 @@ import {
   ContentSection, MetricCard, PageHeader, PageShell, PageToolbar, StatStrip,
   confirm, toast, type TableColumn
 } from '@/components/ui'
-import { convergeFilePage, createFileWorkspaceState, openSignedDownload, settleFileMutation } from './workspace'
+import {
+  closeDownloadTarget, convergeFilePage, createFileWorkspaceState, navigateSignedDownload,
+  openDownloadTarget, settleFileMutation, type DownloadTarget
+} from './workspace'
 
 const authStore = useAuthStore()
 const workspace = createFileWorkspaceState()
@@ -88,9 +91,11 @@ const total = ref(0)
 const searchName = ref('')
 const deleting = reactive(new Set<number>())
 const downloading = reactive(new Set<number>())
+const downloadTargets = new Set<DownloadTarget>()
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const pageBytes = computed(() => files.value.reduce((sum, item) => sum + (item.fileSize || 0), 0))
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+let deleteBusy = false
 
 const columns: TableColumn[] = [
   { key: 'fileName', label: '文件名' }, { key: 'fileType', label: '类型', width: '90px', align: 'center' },
@@ -99,7 +104,12 @@ const columns: TableColumn[] = [
 ]
 
 onMounted(loadFiles)
-onBeforeUnmount(() => { if (searchTimer) clearTimeout(searchTimer); workspace.dispose() })
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+  workspace.dispose()
+  downloadTargets.forEach(closeDownloadTarget)
+  downloadTargets.clear()
+})
 
 async function loadFiles() {
   const ticket = workspace.issueListRequest()
@@ -127,12 +137,17 @@ function onUploadSuccess() { toast.success('上传成功'); page.value = 1; void
 function onUploadError() { toast.error('上传失败，请重试') }
 
 async function handleDelete(id: number) {
-  if (deleting.has(id)) return
+  if (deleteBusy) return
+  deleteBusy = true
+  const ticket = workspace.issueLifecycleTicket()
   const ok = await confirm({ title: '删除确认', message: '确定删除该文件吗？此操作不可撤销。', confirmText: '确定删除', danger: true })
-  if (!ok || deleting.has(id)) return
+  if (!workspace.isActive(ticket)) return
+  if (!ok) { deleteBusy = false; return }
   deleting.add(id)
   const succeeded = await settleFileMutation(() => deleteFile(id))
+  if (!workspace.isActive(ticket)) return
   deleting.delete(id)
+  deleteBusy = false
   if (!succeeded) { toast.error('删除失败，请重试'); return }
   toast.success('删除成功')
   page.value = convergeFilePage(page.value, pageSize.value, Math.max(0, total.value - 1))
@@ -141,14 +156,23 @@ async function handleDelete(id: number) {
 
 async function handleDownload(file: FileInfo) {
   if (downloading.has(file.id)) return
+  const target = openDownloadTarget(window.open.bind(window))
+  if (!target) { toast.error('下载失败，请重试'); return }
+  const ticket = workspace.issueLifecycleTicket()
+  downloadTargets.add(target)
   downloading.add(file.id)
   try {
     const url = await getFileUrl(file.id)
-    if (!openSignedDownload(url, window.open.bind(window))) throw new Error('download unavailable')
+    if (!workspace.isActive(ticket)) { closeDownloadTarget(target); return }
+    if (!navigateSignedDownload(target, url)) throw new Error('download unavailable')
+    downloadTargets.delete(target)
   } catch {
+    closeDownloadTarget(target)
+    downloadTargets.delete(target)
+    if (!workspace.isActive(ticket)) return
     toast.error('下载失败，请重试')
   } finally {
-    downloading.delete(file.id)
+    if (workspace.isActive(ticket)) downloading.delete(file.id)
   }
 }
 

@@ -1,7 +1,17 @@
 export type FileListTicket = { generation: number }
+export type FileLifecycleTicket = { generation: number }
+
+export type DownloadTarget = {
+  closed?: boolean
+  close: () => void
+  location: { replace: (url: string) => void }
+}
+
+type DownloadOpener = (url?: string | URL, target?: string, features?: string) => DownloadTarget | null
 
 export function createFileWorkspaceState() {
   let generation = 0
+  let lifecycleGeneration = 0
   let disposed = false
 
   function issueListRequest(): FileListTicket {
@@ -16,9 +26,20 @@ export function createFileWorkspaceState() {
   function dispose() {
     disposed = true
     generation += 1
+    lifecycleGeneration += 1
   }
 
-  return { issueListRequest, acceptListRequest, dispose }
+  function issueLifecycleTicket(): FileLifecycleTicket {
+    return { generation: lifecycleGeneration }
+  }
+
+  function isActive(ticket: FileLifecycleTicket) {
+    return !disposed && ticket.generation === lifecycleGeneration
+  }
+
+  function isDisposed() { return disposed }
+
+  return { issueListRequest, acceptListRequest, issueLifecycleTicket, isActive, isDisposed, dispose }
 }
 
 export function convergeFilePage(currentPage: number, pageSize: number, total: number) {
@@ -34,9 +55,15 @@ export async function settleFileMutation(action: () => Promise<unknown>): Promis
   }
 }
 
-type WindowOpener = (url?: string | URL, target?: string, features?: string) => Window | null
+export function openDownloadTarget(open: DownloadOpener): DownloadTarget | null {
+  try {
+    return open('about:blank', '_blank', 'noopener,noreferrer')
+  } catch {
+    return null
+  }
+}
 
-export function openSignedDownload(url: string, open: WindowOpener): boolean {
+export function navigateSignedDownload(target: DownloadTarget, url: string): boolean {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -45,8 +72,15 @@ export function openSignedDownload(url: string, open: WindowOpener): boolean {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
   try {
-    return open(url, '_blank', 'noopener,noreferrer') !== null
+    if (target.closed) return false
+    target.location.replace(url)
+    return true
   } catch {
     return false
   }
+}
+
+export function closeDownloadTarget(target: DownloadTarget | null) {
+  if (!target) return
+  try { if (!target.closed) target.close() } catch { /* inaccessible WindowProxy */ }
 }

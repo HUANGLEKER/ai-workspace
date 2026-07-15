@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  closeDownloadTarget,
   convergeFilePage,
   createFileWorkspaceState,
-  openSignedDownload,
+  navigateSignedDownload,
+  openDownloadTarget,
   settleFileMutation
 } from '../workspace'
 
@@ -28,17 +30,36 @@ describe('file workspace', () => {
     await expect(settleFileMutation(async () => undefined)).resolves.toBe(true)
   })
 
-  it('rejects missing or unsafe signed URLs without invoking the browser', () => {
-    const open = vi.fn()
-    expect(openSignedDownload('', open)).toBe(false)
-    expect(openSignedDownload('javascript:alert(1)', open)).toBe(false)
-    expect(open).not.toHaveBeenCalled()
+  it('opens a safe placeholder synchronously and navigates only to http signed URLs', () => {
+    const target = { closed: false, close: vi.fn(), location: { replace: vi.fn() } }
+    const open = vi.fn(() => target)
+    expect(openDownloadTarget(open)).toBe(target)
+    expect(open).toHaveBeenCalledWith('about:blank', '_blank', 'noopener,noreferrer')
+    expect(navigateSignedDownload(target, '')).toBe(false)
+    expect(navigateSignedDownload(target, 'javascript:alert(1)')).toBe(false)
+    expect(target.location.replace).not.toHaveBeenCalled()
+    expect(navigateSignedDownload(target, 'https://files.example.test/signed')).toBe(true)
+    expect(target.location.replace).toHaveBeenCalledWith('https://files.example.test/signed')
   })
 
-  it('reports popup blocking and accepts only http signed URLs', () => {
-    expect(openSignedDownload('https://files.example.test/signed', vi.fn(() => null))).toBe(false)
-    const open = vi.fn(() => ({ closed: false } as Window))
-    expect(openSignedDownload('http://minio.test/signed', open)).toBe(true)
-    expect(open).toHaveBeenCalledWith('http://minio.test/signed', '_blank', 'noopener,noreferrer')
+  it('handles blocked, inaccessible and closable download targets without throwing', () => {
+    expect(openDownloadTarget(vi.fn(() => null))).toBeNull()
+    const inaccessible = {
+      closed: false,
+      close: vi.fn(),
+      get location(): { replace: (url: string) => void } { throw new Error('cross origin') }
+    }
+    expect(navigateSignedDownload(inaccessible, 'https://files.example.test/signed')).toBe(false)
+    expect(() => closeDownloadTarget(inaccessible)).not.toThrow()
+    expect(inaccessible.close).toHaveBeenCalled()
+  })
+
+  it('invalidates lifecycle tickets after disposal', () => {
+    const workspace = createFileWorkspaceState()
+    const download = workspace.issueLifecycleTicket()
+    expect(workspace.isActive(download)).toBe(true)
+    workspace.dispose()
+    expect(workspace.isActive(download)).toBe(false)
+    expect(workspace.isDisposed()).toBe(true)
   })
 })
