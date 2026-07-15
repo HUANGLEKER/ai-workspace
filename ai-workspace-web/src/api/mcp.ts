@@ -21,9 +21,9 @@ export interface McpServer {
 
 export const listMcpServers = () => request.get<unknown, McpServer[]>('/mcp/list')
 export const getMcpServer = (id: number) => request.get<unknown, McpServer>(`/mcp/${id}`)
-export const addMcpServer = (data: McpServer) => request.post('/mcp/add', data)
-export const updateMcpServer = (data: McpServer) => request.put('/mcp/update', data)
-export const deleteMcpServer = (id: number) => request.delete(`/mcp/delete/${id}`)
+export const addMcpServer = (data: McpServer) => request.post('/mcp/add', data, { silent: true } as never)
+export const updateMcpServer = (data: McpServer) => request.put('/mcp/update', data, { silent: true } as never)
+export const deleteMcpServer = (id: number) => request.delete(`/mcp/delete/${id}`, { silent: true } as never)
 export interface McpTestResult {
   reachable: boolean
   latency: number
@@ -31,4 +31,4 @@ export interface McpTestResult {
 }
 
 export const testMcpServer = (id: number) =>
-  request.post<unknown, McpTestResult>(`/mcp/test/${id}`)
+  request.post<unknown, McpTestResult>(`/mcp/test/${id}`, undefined, { silent: true } as never)

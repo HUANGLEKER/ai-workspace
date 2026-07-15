@@ -30,7 +30,7 @@ describe('Plugin API', () => {
 
     expect(requestMock.get).toHaveBeenNthCalledWith(1, '/plugin/list')
     expect(requestMock.get).toHaveBeenNthCalledWith(2, '/plugin/7')
-    expect(requestMock.post).toHaveBeenNthCalledWith(1, '/plugin/import', manifest)
-    expect(requestMock.delete).toHaveBeenNthCalledWith(1, '/plugin/7')
+    expect(requestMock.post).toHaveBeenNthCalledWith(1, '/plugin/import', manifest, { silent: true })
+    expect(requestMock.delete).toHaveBeenNthCalledWith(1, '/plugin/7', { silent: true })
   })
 })

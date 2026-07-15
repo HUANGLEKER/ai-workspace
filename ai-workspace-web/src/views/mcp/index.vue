@@ -169,7 +169,7 @@ async function handleSubmit() {
     dialogVisible.value = false
     load()
     } catch (error) {
-      if (ticket.isActive() && error instanceof Error) toast.warning(error.message)
+      if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '保存失败')
     } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
@@ -178,7 +178,7 @@ async function handleDelete(id: number) {
   await mutations.run(`mcp:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该 MCP 服务器吗？', confirmText: '确定删除', danger: true })
     if (!ok || !ticket.isActive()) return
-    try { await deleteMcpServer(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
+    try { await deleteMcpServer(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '删除失败') }
   })
 }
 
@@ -193,7 +193,7 @@ async function handleTest(id: number) {
     } else {
       toast.warning(`连通失败：${res.message}`)
     }
-    } catch { } finally {
+    } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '测试失败') } finally {
       if (!ticket.isActive()) return
       const next = new Set(testingIds.value)
       next.delete(id)

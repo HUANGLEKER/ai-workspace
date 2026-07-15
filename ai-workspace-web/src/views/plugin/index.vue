@@ -117,7 +117,7 @@ async function handleImport() {
     toast.success('导入成功，已生成工具')
     dialogVisible.value = false
     load()
-    } catch { } finally { if (ticket.isActive()) submitting.value = false }
+    } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '导入失败') } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
 
@@ -125,7 +125,7 @@ async function handleDelete(id: number) {
   await mutations.run(`plugin:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该插件吗？已生成的工具不会自动删除。', confirmText: '确定删除', danger: true })
     if (!ok || !ticket.isActive()) return
-    try { await deletePlugin(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
+    try { await deletePlugin(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '删除失败') }
   })
 }
 </script>

@@ -83,6 +83,23 @@ describe('extension pages runtime safety', () => {
     },
   )
 
+  it.each(unmountMutationCases.filter(([outcome]) => outcome === 'resolve'))(
+    'shows one local error for an active %s %s delete failure',
+    async (_outcome, path, modulePath, listMethod, mutationMethod, rows) => {
+      window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+      const list = api[listMethod as keyof typeof api] as ReturnType<typeof vi.fn>
+      list.mockResolvedValue(rows)
+      api.getWebhookEvents.mockResolvedValue({ records: [], total: 0 })
+      ;(api[mutationMethod as keyof typeof api] as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('mutation failed'))
+      const { default: Page } = await import(/* @vite-ignore */ modulePath)
+      const host = await mount(Page, `/${path}`)
+      await click(host, '删除'); await flush()
+      expect(feedback.error).toHaveBeenCalledTimes(1)
+      expect(feedback.error).toHaveBeenCalledWith('mutation failed')
+      expect(list).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it.each([
     ['tool', '@/views/tool/index.vue', 'listTools', [{ id: 1, name: 'Alpha tool', toolType: 'http', enabled: 1 }, { id: 2, name: 'Beta tool', toolType: 'builtin', enabled: 0 }], 'Alpha tool', 'Beta tool'],
     ['plugin', '@/views/plugin/index.vue', 'listPlugins', [{ id: 1, name: 'Alpha plugin', version: '1', status: 1 }, { id: 2, name: 'Beta plugin', version: '1', status: 0 }], 'Alpha plugin', 'Beta plugin'],

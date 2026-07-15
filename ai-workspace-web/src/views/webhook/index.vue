@@ -154,7 +154,7 @@ async function handleSubmit() {
     toast.success('创建成功')
     dialogVisible.value = false
     load()
-    } catch { } finally { if (ticket.isActive()) submitting.value = false }
+    } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '创建失败') } finally { if (ticket.isActive()) submitting.value = false }
   })
 }
 
@@ -162,7 +162,7 @@ async function handleDelete(id: number) {
   await mutations.run(`webhook:delete:${id}`, async (ticket) => {
     const ok = await confirm({ title: '删除确认', message: '确定删除该 Webhook 端点吗？', confirmText: '确定删除', danger: true })
     if (!ok || !ticket.isActive()) return
-    try { await deleteWebhookEndpoint(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch { }
+    try { await deleteWebhookEndpoint(id); if (!ticket.isActive()) return; toast.success('删除成功'); await load() } catch (error) { if (ticket.isActive()) toast.error(error instanceof Error ? error.message : '删除失败') }
   })
 }
 </script>

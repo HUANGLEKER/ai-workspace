@@ -122,4 +122,4 @@ export const listModelPrices = () =>
   request.get<unknown, ModelPrice[]>('/observability/prices')
 
 export const saveModelPrice = (data: ModelPriceInput) =>
-  request.put<unknown, ModelPrice>('/observability/prices', data)
+  request.put<unknown, ModelPrice>('/observability/prices', data, { silent: true } as never)

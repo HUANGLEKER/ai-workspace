@@ -54,6 +54,16 @@ describe('observability pages', () => {
     expect(api.getCostSummary).not.toHaveBeenCalled()
   })
 
+  it('shows one local error when active price save rejects', async () => {
+    api.getModelRanking.mockResolvedValue([]); api.listModelPrices.mockResolvedValue([])
+    api.saveModelPrice.mockRejectedValueOnce(new Error('price failed'))
+    const { host } = await mount(ObservabilityPage, '/observability?tab=cost')
+    await click(host, '新增价格'); await click(document.body, '保存'); await flush()
+    expect(feedback.error).toHaveBeenCalledTimes(1)
+    expect(feedback.error).toHaveBeenCalledWith('price failed')
+    expect(api.listModelPrices).toHaveBeenCalledTimes(1)
+  })
+
   it('renders the unified domain tabs and an isolated overview retry', async () => {
     api.getCostSummary.mockRejectedValue(new Error('summary offline'))
     const { host } = await mount(ObservabilityPage, '/observability')
