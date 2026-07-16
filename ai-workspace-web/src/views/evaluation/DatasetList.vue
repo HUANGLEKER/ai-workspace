@@ -1,173 +1,68 @@
 <template>
-  <div class="h-full flex flex-col p-6 space-y-6">
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">评测数据集</h1>
-      <button 
-        @click="showCreateDialog = true"
-        class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-        创建数据集
-      </button>
-    </div>
+  <PageShell>
+    <PageHeader title="评测工作区" description="管理数据集、用例与实验，并在同一工作流中查看结果。">
+      <template #actions><AppButton variant="primary" :icon="Plus" @click="showCreateDialog = true">创建数据集</AppButton></template>
+    </PageHeader>
+    <AppTabs model-value="datasets" :tabs="tabs" @change="navigate" />
+    <SplitWorkspace :aside-open="false">
+      <template #main>
+        <ContentSection title="数据集" description="选择数据集后在侧边上下文直接维护评测用例。">
+          <div v-if="datasetError" role="alert" class="rounded-panel border border-danger/30 bg-danger/5 p-5 text-sm text-danger">{{ datasetError }}<AppButton class="ml-3" size="sm" @click="loadDatasets">重试</AppButton></div>
+          <AppTable v-else :columns="datasetColumns" :data="datasets" :loading="loading" empty-text="暂无数据集">
+            <template #cell-name="{ row }"><strong>{{ row.name }}</strong></template>
+            <template #cell-datasetType="{ row }"><AppTag variant="info">{{ row.datasetType }}</AppTag></template>
+            <template #cell-createTime="{ row }">{{ formatTime(row.createTime) }}</template>
+            <template #cell-actions="{ row }"><AppButton size="sm" :aria-label="`管理用例：${row.name}`" @click="openCases(row)">管理用例</AppButton></template>
+          </AppTable>
+          <AppPagination v-if="total > page.size" v-model:page="page.page" v-model:size="page.size" :total="total" class="mt-4" @change="loadDatasets" />
+        </ContentSection>
+      </template>
+    </SplitWorkspace>
 
-    <div class="flex-1 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
-      <div v-if="loading" class="p-8 text-center text-gray-500">加载中...</div>
-      <div v-else-if="datasets.length === 0" class="p-8 text-center text-gray-500">暂无数据集</div>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400">
-              <th class="p-4 font-medium">名称</th>
-              <th class="p-4 font-medium">类型</th>
-              <th class="p-4 font-medium">描述</th>
-              <th class="p-4 font-medium">创建时间</th>
-              <th class="p-4 font-medium">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in datasets" :key="item.id" class="border-b border-gray-100 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-800/50">
-              <td class="p-4 font-medium text-gray-900 dark:text-white">{{ item.name }}</td>
-              <td class="p-4"><span class="px-2 py-1 text-xs rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">{{ item.datasetType }}</span></td>
-              <td class="p-4 text-gray-500 truncate max-w-[200px]">{{ item.description }}</td>
-              <td class="p-4 text-gray-500">{{ new Date(item.createTime).toLocaleString() }}</td>
-              <td class="p-4">
-                <button class="text-blue-600 hover:underline" @click="openCases(item)">管理用例</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <ContextPanel :open="Boolean(selectedDataset)" :title="selectedDataset ? `${selectedDataset.name} · 用例` : '用例'" mode="overlay" :show-pin="false" @close="closeCases">
+      <div class="mb-4 flex items-start justify-between gap-3"><p class="text-sm leading-6 text-ink-muted">输入、期望输出和参考答案按原内容保存。</p><AppButton size="sm" :icon="Plus" @click="showCaseDialog = true">添加用例</AppButton></div>
+      <div v-if="caseError" role="alert" class="rounded-panel border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{{ caseError }}<AppButton class="ml-2" size="sm" @click="retryCases">重试</AppButton></div>
+      <AppTable v-else :columns="caseColumns" :data="cases" :loading="caseLoading" empty-text="暂无用例">
+        <template #cell-id="{ row }">#{{ row.id }}</template><template #cell-input="{ row }"><span class="block max-w-64 truncate font-mono text-xs">{{ row.input }}</span></template>
+      </AppTable>
+    </ContextPanel>
 
-    <div v-if="selectedDataset" class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
-      <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-        <div>
-          <div class="font-semibold text-gray-900 dark:text-white">用例管理：{{ selectedDataset.name }}</div>
-          <div class="text-sm text-gray-500">输入、期望输出和参考答案均按 JSON/文本原样保存</div>
-        </div>
-        <button class="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700" @click="showCaseDialog = true">添加用例</button>
-      </div>
-      <div v-if="caseLoading" class="p-6 text-center text-gray-500">加载中...</div>
-      <table v-else class="w-full text-left border-collapse">
-        <thead>
-          <tr class="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400">
-            <th class="p-4 font-medium">ID</th>
-            <th class="p-4 font-medium">输入</th>
-            <th class="p-4 font-medium">期望输出</th>
-            <th class="p-4 font-medium">参考答案</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="cases.length === 0">
-            <td colspan="4" class="p-6 text-center text-gray-500">暂无用例</td>
-          </tr>
-          <tr v-for="item in cases" :key="item.id" class="border-b border-gray-100 dark:border-gray-700/50">
-            <td class="p-4 text-gray-500">#{{ item.id }}</td>
-            <td class="p-4 text-gray-700 dark:text-gray-200 max-w-xs truncate">{{ item.input }}</td>
-            <td class="p-4 text-gray-500 max-w-xs truncate">{{ item.expectedOutput || '-' }}</td>
-            <td class="p-4 text-gray-500 max-w-xs truncate">{{ item.referenceAnswer || '-' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div v-if="showCreateDialog" class="fixed inset-0 z-[8000] flex items-center justify-center bg-black/40">
-      <div class="w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-gray-900">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">创建数据集</h2>
-        <div class="mt-4 space-y-3">
-          <input v-model="datasetForm.name" class="w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700 dark:bg-gray-800 dark:text-white" placeholder="名称" />
-          <select v-model="datasetForm.datasetType" class="w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
-            <option value="prompt">Prompt</option>
-            <option value="rag">RAG</option>
-            <option value="agent">Agent</option>
-            <option value="workflow">Workflow</option>
-          </select>
-          <textarea v-model="datasetForm.description" class="w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700 dark:bg-gray-800 dark:text-white" rows="3" placeholder="描述" />
-        </div>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg dark:text-gray-300 dark:hover:bg-gray-800" @click="showCreateDialog = false">取消</button>
-          <button class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700" @click="createDataset">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showCaseDialog && selectedDataset" class="fixed inset-0 z-[8000] flex items-center justify-center bg-black/40">
-      <div class="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl dark:bg-gray-900">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">添加评测用例</h2>
-        <div class="mt-4 space-y-3">
-          <textarea v-model="caseForm.input" class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white" rows="4" placeholder='{"question":"..."}' />
-          <textarea v-model="caseForm.expectedOutput" class="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white" rows="3" placeholder='{"answer":"..."}（可选）' />
-          <textarea v-model="caseForm.referenceAnswer" class="w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700 dark:bg-gray-800 dark:text-white" rows="3" placeholder="参考答案（可选，填写后用 LLM-as-a-judge）" />
-          <input v-model="caseForm.tags" class="w-full rounded-lg border border-gray-300 px-3 py-2 dark:border-gray-700 dark:bg-gray-800 dark:text-white" placeholder='标签 JSON，如 ["baseline"]（可选）' />
-        </div>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg dark:text-gray-300 dark:hover:bg-gray-800" @click="showCaseDialog = false">取消</button>
-          <button class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700" @click="createCase">保存</button>
-        </div>
-      </div>
-    </div>
-  </div>
+    <AppDialog v-model="showCreateDialog" title="创建数据集">
+      <AppFormItem label="名称" required><AppInput v-model="datasetForm.name" /></AppFormItem><AppFormItem label="类型"><AppSelect v-model="datasetForm.datasetType" :options="typeOptions" /></AppFormItem><AppFormItem label="描述"><AppTextarea v-model="datasetForm.description" :rows="3" /></AppFormItem>
+      <template #footer><AppButton @click="showCreateDialog = false">取消</AppButton><AppButton variant="primary" :loading="workspace.isSubmitting('dataset')" @click="createDataset">保存</AppButton></template>
+    </AppDialog>
+    <AppDialog v-model="showCaseDialog" title="添加评测用例" width="640px">
+      <AppFormItem label="输入" required><AppTextarea v-model="caseForm.input" :rows="4" class="font-mono" /></AppFormItem><AppFormItem label="期望输出"><AppTextarea v-model="caseForm.expectedOutput" :rows="3" /></AppFormItem><AppFormItem label="参考答案"><AppTextarea v-model="caseForm.referenceAnswer" :rows="3" /></AppFormItem><AppFormItem label="标签 JSON"><AppInput v-model="caseForm.tags" /></AppFormItem>
+      <template #footer><AppButton @click="showCaseDialog = false">取消</AppButton><AppButton variant="primary" :loading="workspace.isSubmitting('case')" @click="createCase">保存</AppButton></template>
+    </AppDialog>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Plus } from 'lucide-vue-next'
+import ContextPanel from '@/layout/components/ContextPanel.vue'
 import { addEvalCase, addEvalDataset, getEvalCases, getEvalDatasets, type EvalCase, type EvalDataset } from '@/api/eval'
+import { AppButton, AppDialog, AppFormItem, AppInput, AppPagination, AppSelect, AppTable, AppTabs, AppTag, AppTextarea, ContentSection, PageHeader, PageShell, SplitWorkspace, toast, type TableColumn } from '@/components/ui'
+import { casePayload, createEvaluationWorkspace, datasetPayload } from './workspace'
 
-const loading = ref(false)
-const datasets = ref<EvalDataset[]>([])
-const showCreateDialog = ref(false)
-const showCaseDialog = ref(false)
-const selectedDataset = ref<EvalDataset | null>(null)
-const caseLoading = ref(false)
-const cases = ref<EvalCase[]>([])
-const datasetForm = ref({ name: '', datasetType: 'rag', description: '' })
-const caseForm = ref({ input: '{"question":""}', expectedOutput: '', referenceAnswer: '', tags: '' })
-
-const loadDatasets = async () => {
-  loading.value = true
-  try {
-    const res = await getEvalDatasets({ page: 1, size: 50 })
-    datasets.value = res.records
-  } catch (err) {
-    console.error(err)
-  } finally {
-    loading.value = false
-  }
-}
-
-const createDataset = async () => {
-  if (!datasetForm.value.name.trim()) return
-  await addEvalDataset(datasetForm.value)
-  showCreateDialog.value = false
-  datasetForm.value = { name: '', datasetType: 'rag', description: '' }
-  await loadDatasets()
-}
-
-const openCases = async (dataset: EvalDataset) => {
-  selectedDataset.value = dataset
-  caseLoading.value = true
-  try {
-    const res = await getEvalCases(dataset.id, { page: 1, size: 100 })
-    cases.value = res.records
-  } finally {
-    caseLoading.value = false
-  }
-}
-
-const createCase = async () => {
-  if (!selectedDataset.value || !caseForm.value.input.trim()) return
-  await addEvalCase({
-    datasetId: selectedDataset.value.id,
-    input: caseForm.value.input,
-    expectedOutput: caseForm.value.expectedOutput || undefined,
-    referenceAnswer: caseForm.value.referenceAnswer || undefined,
-    tags: caseForm.value.tags || undefined
-  })
-  showCaseDialog.value = false
-  caseForm.value = { input: '{"question":""}', expectedOutput: '', referenceAnswer: '', tags: '' }
-  await openCases(selectedDataset.value)
-}
-
-onMounted(() => {
-  loadDatasets()
-})
+const router = useRouter(), workspace = createEvaluationWorkspace()
+const tabs = [{ name: 'datasets', label: '数据集' }, { name: 'experiments', label: '实验' }], typeOptions = ['prompt','rag','agent','workflow'].map(value => ({ label: value.toUpperCase(), value }))
+const datasetColumns: TableColumn[] = [{ key:'name',label:'名称' },{ key:'datasetType',label:'类型',width:'110px'},{ key:'description',label:'描述'},{ key:'createTime',label:'创建时间',width:'180px'},{ key:'actions',label:'操作',width:'120px' }]
+const caseColumns: TableColumn[] = [{ key:'id',label:'ID',width:'70px'},{ key:'input',label:'输入'},{ key:'expectedOutput',label:'期望输出'},{ key:'referenceAnswer',label:'参考答案' }]
+const loading=ref(false), caseLoading=ref(false), datasetError=ref(''), caseError=ref(''), datasets=ref<EvalDataset[]>([]), cases=ref<EvalCase[]>([]), total=ref(0)
+const selectedDataset=ref<EvalDataset|null>(null), showCreateDialog=ref(false), showCaseDialog=ref(false), page=reactive({page:1,size:20})
+const datasetForm=reactive({name:'',datasetType:'rag',description:''}), caseForm=reactive({input:'{"question":""}',expectedOutput:'',referenceAnswer:'',tags:''})
+onMounted(loadDatasets); onBeforeUnmount(workspace.dispose)
+function navigate(tab:string){ router.push(tab==='experiments'?'/evaluation/experiment':'/evaluation/dataset') }
+function message(error:unknown){ return error instanceof Error ? error.message : '请求失败，请稍后重试' }
+function formatTime(value:number){ return value ? new Date(value).toLocaleString() : '—' }
+async function loadDatasets(){ const ticket=workspace.begin('datasets'); loading.value=true; datasetError.value=''; try{const res=await getEvalDatasets(page);if(workspace.isCurrent(ticket)){datasets.value=res.records;total.value=res.total}}catch(e){if(workspace.isCurrent(ticket))datasetError.value=message(e)}finally{if(workspace.isCurrent(ticket))loading.value=false} }
+async function openCases(dataset:EvalDataset){ selectedDataset.value=dataset; cases.value=[]; await loadCases(dataset.id) }
+function closeCases(){ selectedDataset.value=null; workspace.begin('cases'); cases.value=[]; caseError.value='' }
+function retryCases(){ if(selectedDataset.value) loadCases(selectedDataset.value.id) }
+async function loadCases(id:number){const ticket=workspace.begin('cases',id);caseLoading.value=true;caseError.value='';try{const res=await getEvalCases(id,{page:1,size:100});if(workspace.isCurrent(ticket)&&selectedDataset.value?.id===id)cases.value=res.records}catch(e){if(workspace.isCurrent(ticket))caseError.value=message(e)}finally{if(workspace.isCurrent(ticket))caseLoading.value=false}}
+async function createDataset(){if(!datasetForm.name.trim()){toast.warning('请填写数据集名称');return}const task=workspace.runMutation('dataset',()=>addEvalDataset(datasetPayload(datasetForm)));if(!task)return;try{await task;if(!workspace.isAlive())return;showCreateDialog.value=false;Object.assign(datasetForm,{name:'',datasetType:'rag',description:''});toast.success('数据集已创建');await loadDatasets()}catch{if(workspace.isAlive())toast.error('创建失败，请重试')}}
+async function createCase(){const dataset=selectedDataset.value;if(!dataset||!caseForm.input.trim()){toast.warning('请填写用例输入');return}const task=workspace.runMutation('case',()=>addEvalCase(casePayload({datasetId:dataset.id,...caseForm})));if(!task)return;try{await task;if(!workspace.isAlive())return;showCaseDialog.value=false;Object.assign(caseForm,{input:'{"question":""}',expectedOutput:'',referenceAnswer:'',tags:''});toast.success('用例已添加');if(selectedDataset.value?.id===dataset.id)await loadCases(dataset.id)}catch{if(workspace.isAlive())toast.error('添加失败，请重试')}}
 </script>

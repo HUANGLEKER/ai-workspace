@@ -24,7 +24,7 @@
           @copy="emit('copy', $event)"
           @regenerate="emit('regenerate', $event)"
           @delete="emit('delete', $event)"
-          @open-artifact="(a) => artifact.show(a)"
+          @open-artifact="(a) => { artifact.show(a); emit('openArtifact') }"
         />
 
         <Transition name="msg">
@@ -52,21 +52,6 @@
       <slot name="composer" />
     </div>
 
-    <!-- Artifact 预览面板（开启时） -->
-    <Transition name="msg">
-      <aside v-if="artifact.open.value" data-testid="context-inspector" class="absolute inset-y-0 right-0 z-20 w-full max-w-[420px] overflow-hidden border-l border-line bg-surface shadow-2xl">
-        <ArtifactPanel
-          :artifacts="artifact.artifacts.value"
-          :active-id="artifact.activeId.value"
-          :active="artifact.active.value"
-          :fullscreen="artifact.fullscreen.value"
-          :versions="artifact.versions.value"
-          @select="artifact.select"
-          @close="artifact.close"
-          @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value"
-        />
-      </aside>
-    </Transition>
   </div>
 </template>
 
@@ -75,7 +60,6 @@ import { ref } from 'vue'
 import { ArrowDown } from 'lucide-vue-next'
 import type { ChatMessage, RagSource, TokenUsage } from '@/types'
 import ChatMessageList from './ChatMessageList.vue'
-import ArtifactPanel from './ArtifactPanel.vue'
 import type { useArtifactPanel } from '@/composables/useArtifactPanel'
 import type { ThinkingPhase } from '@/composables/useThinkingPhases'
 
@@ -94,7 +78,7 @@ defineProps<{
   artifact: ReturnType<typeof useArtifactPanel>
 }>()
 
-const emit = defineEmits<{ copy: [ChatMessage]; regenerate: [number]; delete: [number] }>()
+const emit = defineEmits<{ copy: [ChatMessage]; regenerate: [number]; delete: [number]; openArtifact: [] }>()
 
 const listRef = ref<InstanceType<typeof ChatMessageList> | null>(null)
 

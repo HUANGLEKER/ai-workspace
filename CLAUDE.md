@@ -22,6 +22,15 @@ AI Workspace 是三服务单体仓库：
 4. 涉及行为变更时先写测试；涉及跨服务变更时先列出所有消费者。
 5. 不修改或清理任务范围外文件，不使用破坏性 Git 命令。
 
+## Web 工作台边界
+
+- `ai-workspace-web/src/layout/index.vue` 当前组合 `ProductRail`、`GlobalHeader` 和 `DomainNav`，分别负责产品域主导航、全局页头与域内导航。
+- `ContextPanel` 是可复用的上下文详情基础组件，当前已接入 Chat/RAG、Agent/Team 与 Workflow 等核心页面；后续页面继续按需复用，不在业务页复制面板壳层。
+- 产品域导航只在 `ai-workspace-web/src/layout/navigation.ts` 定义，页面和壳层不得维护第二份入口配置。
+- 布局偏好由 `useWorkspacePreferences.ts` 统一读取、校验和持久化；新增偏好必须提供安全默认值并覆盖无效存储数据。
+- 页面迁移优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar`，并保持响应式、键盘操作、焦点管理与语义化标签。
+- 现代工作台页面迁移已覆盖 Dashboard、Chat/RAG、Knowledge、Memory、Agent/Team、Workflow、Evaluation、Extensions、Observability、System、File 与 Profile；页面代码迁移完成后仍须执行真实浏览器视觉、响应式和可访问性全站验收，不得将未执行的验收宣称为完成。
+
 ## 跨服务契约
 
 ### REST 与响应
@@ -29,6 +38,7 @@ AI Workspace 是三服务单体仓库：
 - 浏览器只访问 `/api/*`；Go 的公开健康检查为 `GET /health`。
 - Go 标准 JSON 响应由 `internal/common/result.go` 统一包装为 `code`、`message`、`data`。
 - FastAPI 接口是内部契约，不对浏览器直接开放。
+- Webhook 列表、详情及其他常规响应 DTO 和 OpenAPI schema 不得回传 Secret。
 - 外部 API 变更必须同步 Go 路由/handler、前端 `src/api/`、相关类型和 `openapi/ai-workspace.v1.yaml`。
 
 ### SSE
@@ -145,10 +155,15 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 ## 完成标准
 
 - 需求与跨服务消费者均已覆盖。
+
 - 新行为有测试，相关原有测试通过。
+
 - 文档与配置示例同步。
+
 - 没有覆盖用户的无关修改，没有新增私密文件。
+
 - `git diff` 只包含预期变更，且完成声明附带本轮验证证据。
+
 # Superpowers-ZH 中文增强版
 
 本项目已安装 superpowers-zh 技能框架（20 个 skills）。

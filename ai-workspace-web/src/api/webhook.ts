@@ -6,11 +6,14 @@ export interface WebhookEndpoint {
   name: string
   path: string
   eventType: string
-  secret: string
   targetType: 'workflow' | string
   targetId: number
   status?: number
   createTime?: string
+}
+
+export interface WebhookEndpointInput extends Omit<WebhookEndpoint, 'id' | 'createTime'> {
+  secret: string
 }
 
 export interface WebhookEvent {
@@ -25,7 +28,7 @@ export interface WebhookEvent {
 }
 
 export const listWebhookEndpoints = () => request.get<unknown, WebhookEndpoint[]>('/webhook/endpoint/list')
-export const addWebhookEndpoint = (data: WebhookEndpoint) => request.post('/webhook/endpoint/add', data)
-export const deleteWebhookEndpoint = (id: number) => request.delete(`/webhook/endpoint/${id}`)
+export const addWebhookEndpoint = (data: WebhookEndpointInput) => request.post('/webhook/endpoint/add', data, { silent: true } as never)
+export const deleteWebhookEndpoint = (id: number) => request.delete(`/webhook/endpoint/${id}`, { silent: true } as never)
 export const getWebhookEvents = (params: { page: number, size: number }) =>
   request.get<unknown, PageResult<WebhookEvent>>('/webhook/event/page', { params })

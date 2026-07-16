@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupConversations } from '../workspace'
+import { createInspectorState, groupConversations, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '../workspace'
 
 describe('groupConversations', () => {
   it('groups recent conversations into stable time sections', () => {
@@ -17,5 +17,50 @@ describe('groupConversations', () => {
       ['last7Days', [3]],
       ['last30Days', [4]]
     ])
+  })
+})
+
+describe('conversation context coordination', () => {
+  it('resets every per-session context source', () => {
+    const calls: string[] = []
+    resetConversationContext({ clearMemory: () => calls.push('memory'), clearSources: () => calls.push('sources'), resetArtifact: () => calls.push('artifact'), resetInspector: () => calls.push('inspector') })
+    expect(calls).toEqual(['memory', 'sources', 'artifact', 'inspector'])
+  })
+
+  it('only resets after deleting the current session', () => {
+    expect(shouldResetDeletedSession(7, 7)).toBe(true)
+    expect(shouldResetDeletedSession(7, 8)).toBe(false)
+    expect(shouldResetDeletedSession(null, 7)).toBe(false)
+  })
+
+  it('prefers live sources and falls back to latest persisted sources', () => {
+    const old = [{ document_id: 'old' }] as any
+    const latest = [{ document_id: 'latest' }] as any
+    const live = [{ document_id: 'live' }] as any
+    expect(selectInspectorSources(live, [{ sources: old }, {}, { sources: latest }])).toBe(live)
+    expect(selectInspectorSources([], [{ sources: old }, {}, { sources: latest }])).toBe(latest)
+  })
+})
+
+describe('createInspectorState', () => {
+  it.each(['citation', 'artifact', 'memory', 'retrieval'] as const)('opens the %s inspector', (kind) => {
+    const inspector = createInspectorState()
+
+    inspector.open(kind)
+
+    expect(inspector.snapshot.value).toEqual({ open: true, kind, pinned: false })
+  })
+
+  it('pins, closes and resets without retaining state across sessions', () => {
+    const inspector = createInspectorState()
+    inspector.open('artifact')
+    inspector.pin(true)
+    expect(inspector.snapshot.value).toEqual({ open: true, kind: 'artifact', pinned: true })
+
+    inspector.close()
+    expect(inspector.snapshot.value).toEqual({ open: false, kind: 'artifact', pinned: true })
+
+    inspector.reset()
+    expect(inspector.snapshot.value).toEqual({ open: false, kind: null, pinned: false })
   })
 })

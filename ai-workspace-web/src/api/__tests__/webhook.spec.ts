@@ -28,8 +28,8 @@ describe('Webhook API', () => {
       secret: 's',
       targetType: 'workflow',
       targetId: 7
-    })
+    }, { silent: true })
     expect(requestMock.get).toHaveBeenNthCalledWith(2, '/webhook/event/page', { params: { page: 2, size: 20 } })
-    expect(requestMock.delete).toHaveBeenNthCalledWith(1, '/webhook/endpoint/9')
+    expect(requestMock.delete).toHaveBeenNthCalledWith(1, '/webhook/endpoint/9', { silent: true })
   })
 })

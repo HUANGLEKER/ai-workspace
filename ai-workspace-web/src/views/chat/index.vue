@@ -1,5 +1,5 @@
 <template>
-  <AIWorkspaceLayout>
+  <AIWorkspaceLayout :context-open="inspectorSnapshot.open" :context-pinned="inspectorSnapshot.pinned" :context-title="inspectorTitle" @context-close="closeInspector" @context-pin="inspector.pin">
     <template #sidebar>
       <ConversationSidebar
         :sessions="sessions"
@@ -12,7 +12,7 @@
     </template>
     <template #workspace>
       <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="inputText = $event" />
-      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" @share="shareConversation" @export="exportConversation" />
+      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -29,6 +29,7 @@
         @copy="copyMessage"
         @regenerate="regenerateMessage"
         @delete="deleteMessage"
+        @open-artifact="inspector.open('artifact')"
       >
         <template #composer>
           <UnifiedComposer
@@ -47,6 +48,10 @@
           />
         </template>
       </ConversationMessages></template></div>
+    </template>
+    <template #context>
+      <ArtifactPanel v-if="inspectorSnapshot.kind === 'artifact'" :artifacts="artifact.artifacts.value" :active-id="artifact.activeId.value" :active="artifact.active.value" :fullscreen="artifact.fullscreen.value" :versions="artifact.versions.value" @select="artifact.select" @close="closeArtifactInspector" @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value" />
+      <MemoryReferencePanel v-else-if="inspectorSnapshot.kind === 'memory'" :memories="memoryRefs" />
     </template>
   </AIWorkspaceLayout>
 </template>
@@ -79,6 +84,9 @@ import ConversationSidebar from '@/components/chat/ConversationSidebar.vue'
 import ConversationHeader from '@/components/chat/ConversationHeader.vue'
 import WelcomeWorkspace from '@/components/chat/WelcomeWorkspace.vue'
 import ConversationMessages from '@/components/chat/ConversationMessages.vue'
+import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
+import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
+import { createInspectorState, resetConversationContext, shouldResetDeletedSession } from '@/components/chat/workspace'
 import UnifiedComposer from '@/components/chat/UnifiedComposer.vue'
 import { useStreamingMarkdown } from '@/composables/useStreamingMarkdown'
 import { useThinkingPhases } from '@/composables/useThinkingPhases'
@@ -98,6 +106,12 @@ const noAnimateIdx = ref(-1)
 const messagesRef = ref<InstanceType<typeof ConversationMessages> | null>(null)
 const thinkingState = useThinkingPhases()
 const artifact = useArtifactPanel()
+const inspector = createInspectorState()
+const inspectorSnapshot = inspector.snapshot
+const inspectorTitle = computed(() => inspectorSnapshot.value.kind === 'artifact' ? 'Artifact' : '记忆摘要')
+function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
+function closeArtifactInspector() { artifact.close(); inspector.close() }
+function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => {}, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }
 
 const usage = ref<TokenUsage | null>(null)
 // 流式 Markdown：display 每帧至多刷新一次；onUpdate 同步驱动 Artifact 实时预览
@@ -165,9 +179,7 @@ onMounted(async () => {
 
 async function selectSession(session: ChatSession) {
   cancelFade()
-  memoryRefs.value = []
-  artifact.close()
-  artifact.clearVersions() // 切换会话清空 Artifact 版本链，避免跨会话串味
+  resetContext()
   await chatStore.selectSession(session)
   scrollToBottom()
 }
@@ -192,8 +204,10 @@ async function onRename(session: ChatSession, title: string) {
 async function handleDeleteSession(id: number) {
   const ok = await confirm({ title: '删除确认', message: '确定删除该对话吗？', confirmText: '确定删除', danger: true })
   if (!ok) return
+  const resetCurrent = shouldResetDeletedSession(currentSession.value?.id, id)
   try {
     await chatStore.removeSession(id)
+    if (resetCurrent) resetContext()
     toast.success('删除成功')
   } catch {
     toast.error('删除失败')
@@ -204,8 +218,7 @@ async function clearMessages() {
   const ok = await confirm({ title: '清空确认', message: '确定清空当前对话记录吗？', confirmText: '确定清空', danger: true })
   if (ok) {
     cancelFade()
-    memoryRefs.value = []
-    artifact.close()
+    resetContext()
     chatStore.clearMessages()
   }
 }

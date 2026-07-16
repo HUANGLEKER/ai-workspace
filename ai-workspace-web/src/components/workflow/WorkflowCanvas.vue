@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-[60vh] gap-3">
+  <div class="flex min-w-[760px] gap-3" :class="immersive ? 'h-full min-h-[560px]' : 'h-[60vh]'">
     <!-- 画布 -->
     <div class="relative flex-1 overflow-hidden rounded-panel border border-line bg-surface-raised shadow-panel">
       <!-- 工具栏 -->
@@ -113,7 +113,7 @@ import { AppButton, AppFormItem, AppInput, AppTextarea, AppSelect } from '@/comp
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 
-const props = defineProps<{ modelValue?: string }>()
+const props = withDefaults(defineProps<{ modelValue?: string; immersive?: boolean }>(), { immersive: false })
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 
 type NodeKind = 'start' | 'llm' | 'http' | 'search' | 'condition' | 'switch' | 'loop' | 'parallel' | 'join' | 'retry' | 'wait' | 'approval' | 'webhook' | 'memory' | 'rag' | 'agent' | 'transform' | 'code' | 'end'

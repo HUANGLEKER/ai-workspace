@@ -3,18 +3,28 @@
  * 驱动，以便主题切换不进入业务组件。
  */
 export const designTokens = {
+  canvas: 'var(--c-canvas)',
   surface: 'var(--surface-base)',
+  surfaceRaised: 'var(--surface-raised)',
+  surfaceSunken: 'var(--surface-sunken)',
   focusRing: 'var(--focus-ring)',
   motionReduce: '(prefers-reduced-motion: reduce)'
 } as const
 
 export const pageWidths = {
-  content: 'max-w-[1080px]',
-  wide: 'max-w-[1440px]',
+  reading: 'max-w-[960px]',
+  content: 'max-w-[1180px]',
+  wide: 'max-w-[1600px]',
   full: 'max-w-none'
 } as const
 
 export const appShell = {
-  sidebar: { expanded: 'w-[264px]', collapsed: 'w-[76px]' },
-  topbar: 'h-16'
+  rail: { desktop: 'w-[76px]', compact: 'w-[64px]' },
+  topbar: 'h-[72px]',
+  contextPanel: { desktop: 'w-[380px]', responsive: 'w-full sm:w-[380px]', wide: 'w-[440px]' }
+} as const
+
+export const workspaceDensity = {
+  compact: 'gap-4',
+  comfortable: 'gap-6'
 } as const

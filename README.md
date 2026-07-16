@@ -42,6 +42,14 @@ flowchart LR
 - 两者只通过 `ai-workspace-backend/pkg/fastapi/` 的内部 HTTP 客户端交互，并传播 `X-Request-ID` 与 W3C `traceparent`。
 - RAG 使用 ChromaDB 向量召回与 MeiliSearch 关键词召回，经 RRF 融合后可选 rerank；Neo4j 是可选增强，不是主数据源。
 
+### 现代工作台迁移状态
+
+Web 端已建立统一的现代工作台壳层，由 `ProductRail`、`GlobalHeader` 与 `DomainNav` 分别提供产品域主导航、全局页面上下文和域内入口。布局偏好集中持久化，并覆盖桌面折叠、移动抽屉、键盘操作和焦点管理等适配。
+
+当前页面迁移已覆盖 Dashboard、Chat/RAG、Knowledge、Memory、Agent/Team、Workflow、Evaluation、Extensions、Observability、System、File 与 Profile。各页面复用 `ContextPanel`、`ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar` 等响应式工作区原语，同时保持既有 REST、SSE、RAG 引用、Agent 流式运行与 Workflow 运行契约。管理员入口同时受导航可见性和路由守卫保护，Profile 继续从账户菜单进入。
+
+页面代码迁移完成不等同于最终设计验收。全站仍需在真实浏览器中完成逐页视觉回归、响应式断点、键盘与屏幕阅读器等可访问性验收，发现的问题应作为后续质量收口处理。
+
 ## 仓库结构
 
 ```text
@@ -219,6 +227,7 @@ CI 位于 `.github/workflows/ci.yml`。前端执行 OpenAPI 契约、类型、�
 - 认证后的写请求由 Audit 中间件记录；LLM usage/cost 仍由业务收尾逻辑单次记录，避免重复计费。
 - 上传同时校验大小、扩展名与服务端 MIME；知识库允许类型必须在前端、Go 配置和 FastAPI loader 三处保持一致。
 - `.env`、真实密钥、本地日志、数据库导出和其他私密运行产物不得提交。
+- Webhook Secret 只在创建或轮换时通过受控流程使用；列表、详情及其他常规响应 DTO 和 OpenAPI schema 不得回传 Secret。
 
 ## 常见问题
 

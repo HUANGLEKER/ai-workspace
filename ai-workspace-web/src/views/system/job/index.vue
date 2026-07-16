@@ -1,12 +1,14 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">定时任务</h2>
+  <PageShell max-width="full" density="compact">
+    <PageHeader title="定时任务" eyebrow="System" description="维护调度任务，并独立查看执行日志与失败信息。" :icon="CalendarClock">
+      <template #actions>
       <AppButton v-if="activeTab === 'jobs'" variant="primary" :icon="Plus" @click="openDialog()">新建任务</AppButton>
       <AppButton v-else variant="danger" :icon="Trash2" @click="handleCleanLogs">清空日志</AppButton>
-    </div>
+      </template>
+    </PageHeader>
 
-    <AppCard>
+    <ContentSection title="调度工作台" description="任务和日志使用独立分页、加载与错误状态。">
+    <AppCard class="min-w-0">
       <AppTabs v-model="activeTab" :tabs="[{ name: 'jobs', label: '任务' }, { name: 'logs', label: '执行日志' }]" @change="onTabChange">
         <!-- 任务列表 -->
         <template #jobs>
@@ -14,6 +16,8 @@
             <AppSearch v-model="jobSearch" placeholder="搜索任务名..." class="!w-56 max-w-56" @enter="loadJobs" />
             <AppButton variant="primary" :icon="Search" @click="loadJobs">搜索</AppButton>
           </div>
+          <div v-if="jobResource.error.value" role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger"><span>{{ jobResource.error.value }}</span><AppButton size="sm" @click="loadJobs">重试</AppButton></div>
+          <div v-if="handlerResource.error.value" role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning/5 p-3 text-sm text-warning"><span>处理器：{{ handlerResource.error.value }}</span><AppButton size="sm" @click="loadHandlers">重试</AppButton></div>
           <AppTable :columns="jobColumns" :data="jobs" :loading="jobLoading">
             <template #cell-status="{ row }">
               <AppSwitch :model-value="row.status === 0" @change="(v: boolean) => toggleStatus(row, v)" />
@@ -38,6 +42,7 @@
 
         <!-- 执行日志 -->
         <template #logs>
+          <div v-if="logResource.error.value" role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger"><span>{{ logResource.error.value }}</span><AppButton size="sm" @click="loadLogs">重试</AppButton></div>
           <AppTable :columns="logColumns" :data="logs" :loading="logLoading">
             <template #cell-status="{ row }">
               <AppTag :variant="row.status === 0 ? 'success' : 'danger'">{{ row.status === 0 ? '成功' : '失败' }}</AppTag>
@@ -55,9 +60,11 @@
         </template>
       </AppTabs>
     </AppCard>
+    </ContentSection>
 
     <!-- 新增/编辑任务 -->
     <AppDialog v-model="dialogVisible" :title="editing ? '编辑任务' : '新建任务'" width="520px" @close="resetForm">
+      <div v-if="jobMutationError" role="alert" class="mb-4 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ jobMutationError }}</div>
       <AppFormItem label="任务名称" required>
         <AppInput v-model="form.jobName" placeholder="请输入任务名称" />
       </AppFormItem>
@@ -83,7 +90,7 @@
         </AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
@@ -92,8 +99,9 @@
  * 执行日志分页与全量清空（物理删除）。Cron 为 6 段式（含秒字段）。
  * 切换 Tab 时按需加载对应数据。
  */
-import { ref, reactive, onMounted } from 'vue'
-import { Plus, Search, Pencil, Trash2, Play } from 'lucide-vue-next'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { Plus, Search, Pencil, Trash2, Play, CalendarClock } from 'lucide-vue-next'
+import { createLatestResource, createMutationGuard, toJobPayload } from '../workspace'
 import {
   pageJobs, listHandlers, addJob, updateJob, deleteJob, changeJobStatus, runJob,
   pageJobLogs, cleanJobLogs, type SysJob, type SysJobLog
@@ -101,14 +109,18 @@ import {
 import {
   AppButton, AppCard, AppTabs, AppSearch, AppTable, AppSwitch, AppTag, AppDialog,
   AppFormItem, AppInput, AppSelect, AppRadioGroup, AppPagination,
-  toast, confirm, type TableColumn
+  PageShell, PageHeader, ContentSection, toast, confirm, type TableColumn
 } from '@/components/ui'
 
 const activeTab = ref('jobs')
 
 // 任务相关状态
 const jobs = ref<SysJob[]>([])
-const jobLoading = ref(false)
+const jobResource = createLatestResource<{ records: SysJob[]; total: number }>()
+const handlerResource = createLatestResource<string[]>()
+const logResource = createLatestResource<{ records: SysJobLog[]; total: number }>()
+const mutation = createMutationGuard()
+const jobLoading = jobResource.loading
 const jobPage = ref(1)
 const jobSize = ref(10)
 const jobTotal = ref(0)
@@ -118,7 +130,7 @@ const handlers = ref<string[]>([])
 
 // 执行日志相关状态
 const logs = ref<SysJobLog[]>([])
-const logLoading = ref(false)
+const logLoading = logResource.loading
 const logPage = ref(1)
 const logSize = ref(10)
 const logTotal = ref(0)
@@ -145,31 +157,35 @@ const logColumns: TableColumn[] = [
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
+const jobMutationError = ref('')
 const editing = ref<SysJob | null>(null)
 const form = reactive<SysJob>({ jobName: '', invokeTarget: '', cronExpression: '', jobParams: '', remark: '', status: 1 })
 
 onMounted(() => { loadJobs(); loadHandlers() })
+onUnmounted(() => { jobResource.invalidate(); handlerResource.invalidate(); logResource.invalidate(); mutation.invalidate() })
 
 async function loadHandlers() {
-  try { handlers.value = await listHandlers() } catch { handlers.value = [] }
+  await handlerResource.run(listHandlers, value => { handlers.value = value })
 }
 
 async function loadJobs() {
-  jobLoading.value = true
-  try {
-    const res = await pageJobs({ page: jobPage.value, size: jobSize.value, jobName: jobSearch.value || undefined })
+  await jobResource.run(
+    () => pageJobs({ page: jobPage.value, size: jobSize.value, jobName: jobSearch.value || undefined }),
+    (res) => {
     jobs.value = res.records
     jobTotal.value = res.total
-  } catch { jobs.value = [] } finally { jobLoading.value = false }
+    },
+  )
 }
 
 async function loadLogs() {
-  logLoading.value = true
-  try {
-    const res = await pageJobLogs({ page: logPage.value, size: logSize.value })
+  await logResource.run(
+    () => pageJobLogs({ page: logPage.value, size: logSize.value }),
+    (res) => {
     logs.value = res.records
     logTotal.value = res.total
-  } catch { logs.value = [] } finally { logLoading.value = false }
+    },
+  )
 }
 
 function onTabChange(name: string) {
@@ -178,9 +194,10 @@ function onTabChange(name: string) {
 }
 
 function openDialog(row?: SysJob) {
+  jobMutationError.value = ''
   editing.value = row || null
   if (row) Object.assign(form, row)
-  else Object.assign(form, { jobName: '', invokeTarget: '', cronExpression: '', jobParams: '', remark: '', status: 1 })
+  else Object.assign(form, { jobName: '', invokeTarget: handlers.value.length === 1 ? handlers.value[0] : '', cronExpression: '', jobParams: '', remark: '', status: 1 })
   dialogVisible.value = true
 }
 function resetForm() {
@@ -193,38 +210,45 @@ async function handleSubmit() {
     return
   }
   submitting.value = true
+  jobMutationError.value = ''
   try {
-    if (editing.value) { await updateJob({ ...form, id: editing.value.id }); toast.success('修改成功') }
-    else { await addJob(form); toast.success('创建成功') }
+    const payload = toJobPayload({ ...form, id: editing.value?.id }, handlers.value)
+    const key = editing.value ? `save:${editing.value.id}` : 'create'
+    const changed = await mutation.run(key, () => editing.value ? updateJob(payload) : addJob(payload))
+    if (!changed) return
+    toast.success(editing.value ? '修改成功' : '创建成功')
     dialogVisible.value = false
     loadJobs()
-  } catch { } finally { submitting.value = false }
+  } catch (cause) {
+    if (mutation.isActive()) jobMutationError.value = cause instanceof Error ? cause.message : '任务保存失败，请检查 Cron 表达式与处理器后重试'
+  } finally { if (mutation.isActive()) submitting.value = false }
 }
 
 async function handleDelete(id: number) {
   const ok = await confirm({ title: '删除确认', message: '确定删除该任务吗？', confirmText: '确定删除', danger: true })
   if (!ok) return
-  try { await deleteJob(id); toast.success('删除成功'); loadJobs() } catch { }
+  try { const changed = await mutation.run(`delete:${id}`, () => deleteJob(id)); if (changed) { toast.success('删除成功'); loadJobs() } } catch { }
 }
 
 async function toggleStatus(row: SysJob, running: boolean) {
   // status: 0=运行/调度中，1=暂停；开关绑定 status===0
   const status = running ? 0 : 1
   try {
-    await changeJobStatus(row.id!, status)
+    const changed = await mutation.run(`toggle:${row.id}`, () => changeJobStatus(row.id!, status))
+    if (!changed) return
     row.status = status
     toast.success(running ? '已启动调度' : '已暂停')
   } catch { }
 }
 
 async function handleRun(id: number) {
-  try { await runJob(id); toast.success('已触发执行，稍后可在执行日志查看') } catch { }
+  try { const changed = await mutation.run(`run:${id}`, () => runJob(id)); if (changed) toast.success('已触发执行，稍后可在执行日志查看') } catch { }
 }
 
 async function handleCleanLogs() {
   const ok = await confirm({ title: '清空确认', message: '确定清空所有执行日志吗？', confirmText: '确定清空', danger: true })
   if (!ok) return
-  try { await cleanJobLogs(); toast.success('已清空'); loadLogs() } catch { }
+  try { const changed = await mutation.run('clean:logs', cleanJobLogs); if (changed) { toast.success('已清空'); loadLogs() } } catch { }
 }
 
 const formatDate = (d: string) => d ? new Date(d).toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '-') : '—'

@@ -1,16 +1,22 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">用户管理</h2>
+  <PageShell max-width="full" density="compact">
+    <PageHeader title="用户管理" eyebrow="System" description="管理账户资料与启用状态。危险操作会明确提示当前登录账户。" :icon="Users">
+      <template #actions>
       <AppButton variant="primary" :icon="Plus" @click="openDialog()">新增用户</AppButton>
-    </div>
+      </template>
+    </PageHeader>
 
-    <AppCard>
+    <ContentSection title="账户目录" description="搜索、分页并维护系统账户。">
+    <AppCard class="min-w-0">
       <!-- 搜索栏 -->
       <div class="mb-4 flex flex-wrap items-center gap-3">
         <AppSearch v-model="searchUsername" placeholder="搜索用户名..." class="!w-56 max-w-56" @enter="loadUsers" />
         <AppButton variant="primary" :icon="Search" @click="loadUsers">搜索</AppButton>
         <AppButton @click="resetSearch">重置</AppButton>
+      </div>
+
+      <div v-if="userResource.error.value" role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+        <span>{{ userResource.error.value }}</span><AppButton size="sm" @click="loadUsers">重试</AppButton>
       </div>
 
       <AppTable :columns="columns" :data="users" :loading="loading">
@@ -38,6 +44,7 @@
         @change="loadUsers"
       />
     </AppCard>
+    </ContentSection>
 
     <!-- 新增/编辑弹窗 -->
     <AppDialog v-model="dialogVisible" :title="editingUser ? '编辑用户' : '新增用户'" width="480px" @close="resetForm">
@@ -66,7 +73,7 @@
         </AppButton>
       </template>
     </AppDialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
@@ -74,16 +81,21 @@
  * 用户管理页（仅管理员）：分页查询（按用户名搜索）、新增/编辑/删除、启用/禁用。
  * 编辑时用户名不可修改（后端不可变约定），密码字段留空则不更新。
  */
-import { ref, reactive, onMounted } from 'vue'
-import { Plus, Search, Pencil, Trash2 } from 'lucide-vue-next'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { Plus, Search, Pencil, Trash2, Users } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { createLatestResource, createMutationGuard, isCurrentUser, toUserPayload } from '../workspace'
 import type { SysUser } from '@/types'
 import { pageUsers, addUser, updateUser, deleteUser, toggleUserStatus } from '@/api/system'
 import {
   AppButton, AppCard, AppSearch, AppTable, AppSwitch, AppDialog, AppFormItem, AppInput,
-  AppRadioGroup, AppPagination, toast, confirm, type TableColumn
+  AppRadioGroup, AppPagination, PageShell, PageHeader, ContentSection, toast, confirm, type TableColumn
 } from '@/components/ui'
 
-const loading = ref(false)
+const authStore = useAuthStore()
+const userResource = createLatestResource<{ records: SysUser[]; total: number }>()
+const mutation = createMutationGuard()
+const loading = userResource.loading
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const users = ref<SysUser[]>([])
@@ -109,18 +121,16 @@ const form = reactive<SysUser>({
 })
 
 onMounted(loadUsers)
+onUnmounted(() => { userResource.invalidate(); mutation.invalidate() })
 
 async function loadUsers() {
-  loading.value = true
-  try {
-    const res = await pageUsers({ page: page.value, size: pageSize.value, username: searchUsername.value || undefined })
+  await userResource.run(
+    () => pageUsers({ page: page.value, size: pageSize.value, username: searchUsername.value || undefined }),
+    (res) => {
     users.value = res.records
     total.value = res.total
-  } catch {
-    users.value = []
-  } finally {
-    loading.value = false
-  }
+    },
+  )
 }
 
 function resetSearch() {
@@ -159,38 +169,48 @@ async function handleSubmit() {
   submitting.value = true
   try {
     if (editingUser.value) {
-      await updateUser(form)
+      const changed = await mutation.run(`save:${editingUser.value.id}`, () => updateUser(toUserPayload(form, true)))
+      if (!changed) return
       toast.success('修改成功')
     } else {
-      await addUser(form)
+      const changed = await mutation.run('create', () => addUser(toUserPayload(form, false)))
+      if (!changed) return
       toast.success('添加成功')
     }
     dialogVisible.value = false
     loadUsers()
   } catch {
   } finally {
-    submitting.value = false
+    if (mutation.isActive()) submitting.value = false
   }
 }
 
 async function handleDelete(id: number) {
+  const target = users.value.find(user => user.id === id)
+  const current = target ? isCurrentUser(target, authStore.userInfo) : false
   const ok = await confirm({
-    title: '删除确认', message: '确定删除该用户吗？', confirmText: '确定删除', danger: true
+    title: current ? '删除当前账户？' : '删除确认', message: current ? '这是你当前登录的账户，删除后可能立即失去访问权限。仍要继续吗？' : '确定删除该用户吗？', confirmText: '确定删除', danger: true
   })
   if (!ok) return
   try {
-    await deleteUser(id)
+    const changed = await mutation.run(`delete:${id}`, () => deleteUser(id))
+    if (!changed) return
     toast.success('删除成功')
     loadUsers()
   } catch {
-    toast.error('删除失败')
+    if (mutation.isActive()) toast.error('删除失败')
   }
 }
 
 async function handleToggleStatus(row: SysUser, enabled: boolean) {
   const newStatus = enabled ? 1 : 0
+  if (!enabled && isCurrentUser(row, authStore.userInfo)) {
+    const ok = await confirm({ title: '停用当前账户？', message: '停用当前登录账户可能导致你立即失去访问权限。仍要继续吗？', confirmText: '继续停用', danger: true })
+    if (!ok) return
+  }
   try {
-    await toggleUserStatus(row.id!, newStatus)
+    const changed = await mutation.run(`toggle:${row.id}`, () => toggleUserStatus(row.id!, newStatus))
+    if (!changed) return
     row.status = newStatus
     toast.success(enabled ? '用户已启用' : '用户已禁用')
   } catch {

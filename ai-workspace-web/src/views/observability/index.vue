@@ -1,368 +1,67 @@
 <template>
-  <div class="pb-6">
-    <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-      <div>
-        <h2 class="text-lg font-semibold text-zinc-800 dark:text-zinc-100">调用观测</h2>
-        <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">LLM 调用、Token、延迟与成本估算</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <AppInput v-model="filters.from" type="date" class="w-40" />
-        <AppInput v-model="filters.to" type="date" class="w-40" />
-        <AppSelect v-model="filters.module" :options="moduleOptions" class="w-36" placeholder="模块" />
-        <AppSelect v-model="filters.status" :options="statusOptions" class="w-36" placeholder="状态" />
-        <AppButton v-if="isAdmin" variant="secondary" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton>
-        <AppButton :icon="RefreshCw" :loading="loading" @click="refresh">刷新</AppButton>
-      </div>
-    </div>
+  <PageShell>
+    <PageHeader title="调用观测" description="统一查看 LLM 调用、成本、审计与系统监控">
+      <template #actions><AppButton :icon="RefreshCw" @click="refreshAll">刷新当前视图</AppButton><AppButton v-if="isAdmin && activeTab === 'cost'" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton></template>
+    </PageHeader>
+    <AppTabs :tabs="tabs" :model-value="activeTab" @change="selectTab" />
+    <PageToolbar>
+      <AppInput v-model="filters.from" type="date" class="w-40"/><AppInput v-model="filters.to" type="date" class="w-40"/>
+      <AppSelect v-if="activeTab === 'calls'" v-model="filters.module" :options="moduleOptions" class="w-36"/><AppSelect v-if="activeTab === 'calls'" v-model="filters.status" :options="statusOptions" class="w-36"/>
+      <span class="text-xs text-ink-muted">模块与状态筛选仅作用于调用日志；日期作用于概览、调用、成本和审计。</span>
+      <AppButton size="sm" @click="refreshAll">应用筛选</AppButton>
+    </PageToolbar>
 
-    <div class="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-      <MetricCard label="调用次数" :value="summary.totalCalls" :icon="Activity" />
-      <MetricCard label="Token" :value="formatNumber(summary.totalTokens)" :icon="Hash" />
-      <MetricCard label="估算成本" :value="formatCost(summary.totalCost)" :icon="CircleDollarSign" />
-      <MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`" :icon="Timer" />
-      <MetricCard label="错误率" :value="formatPercent(summary.errorRate)" :icon="TriangleAlert" />
-    </div>
+    <template v-if="activeTab === 'overview'">
+      <ResourceState :request="summaryRequest" retry-label="重试概览" @retry="loadSummary" />
+      <StatStrip v-if="!summaryRequest.error.value"><MetricCard label="调用次数" :value="summary.totalCalls"/><MetricCard label="Token" :value="formatNumber(summary.totalTokens)"/><MetricCard label="估算成本" :value="formatCost(summary.totalCost)"/><MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`"/><MetricCard label="错误率" :value="formatPercent(summary.errorRate)"/></StatStrip>
+      <ContentSection title="按模块" class="mt-4"><div class="grid gap-3 md:grid-cols-2"><div v-for="row in summary.byModule" :key="row.module" class="rounded-control border border-line p-3 text-sm">{{ row.module }} · {{ row.totalCalls }} 次 · {{ formatCost(row.totalCost) }}</div><AppEmpty v-if="!summary.byModule.length && !summaryRequest.loading.value" description="暂无模块数据"/></div></ContentSection>
+    </template>
+    <ContentSection v-else-if="activeTab === 'calls'" title="调用日志" description="点击详情查看 request / trace 与错误信息。"><ResourceState :request="callsRequest" retry-label="重试调用日志" @retry="loadCalls"/><div class="overflow-x-auto"><AppTable class="min-w-[70rem]" :columns="callColumns" :data="calls" :loading="callsRequest.loading.value"><template #cell-status="{row}"><AppTag :variant="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ row.status }}</AppTag></template><template #cell-cost="{row}"><CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens"/></template><template #cell-createTime="{row}">{{ formatTime(row.createTime) }}</template><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedCall = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="page" v-model:size="size" :total="total" @change="loadCalls"/></ContentSection>
+    <template v-else-if="activeTab === 'cost'"><ContentSection title="模型排名"><ResourceState :request="rankingRequest" retry-label="重试排名" @retry="loadRanking"/><div v-for="row in ranking" :key="row.modelName" class="border-b border-line py-3 text-sm">{{ row.modelName }} · {{ formatCost(row.totalCost) }} · {{ formatPercent(row.errorRate) }}</div></ContentSection><ContentSection title="模型价格" class="mt-4"><ResourceState :request="pricesRequest" retry-label="重试价格" @retry="loadPrices"/><div class="overflow-x-auto"><AppTable class="min-w-[48rem]" :columns="priceColumns" :data="prices" :loading="pricesRequest.loading.value"><template #cell-actions="{row}"><AppButton v-if="isAdmin" size="sm" variant="ghost" @click="openPriceDialog(row)">编辑</AppButton></template></AppTable></div></ContentSection></template>
+    <ContentSection v-else title="审计日志"><ResourceState :request="auditRequest" retry-label="重试审计日志" @retry="loadAudit"/><div class="overflow-x-auto"><AppTable class="min-w-[64rem]" :columns="auditColumns" :data="audits" :loading="auditRequest.loading.value"><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedAudit = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="auditPage" v-model:size="auditSize" :total="auditTotal" @change="loadAudit"/></ContentSection>
 
-    <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <AppCard title="模型排名">
-        <div class="space-y-3">
-          <div v-for="row in modelRanking" :key="row.modelName" class="flex items-center justify-between gap-4 text-sm">
-            <span class="truncate text-zinc-800 dark:text-zinc-100">{{ row.modelName }}</span>
-            <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ formatCost(row.totalCost) }} · {{ formatPercent(row.errorRate) }}</span>
-          </div>
-          <AppEmpty v-if="!modelRanking.length" description="暂无模型数据" />
-        </div>
-      </AppCard>
-      <AppCard title="按模块">
-        <div class="space-y-3">
-          <div v-for="row in summary.byModule" :key="row.module" class="flex items-center justify-between gap-4 text-sm">
-            <span class="truncate text-zinc-800 dark:text-zinc-100">{{ row.module }}</span>
-            <span class="shrink-0 text-zinc-500 dark:text-zinc-400">{{ row.totalCalls }} 次 · {{ formatCost(row.totalCost) }}</span>
-          </div>
-          <AppEmpty v-if="!summary.byModule.length" description="暂无模块数据" />
-        </div>
-      </AppCard>
-    </div>
-
-    <AppCard title="模型价格" class="mb-4">
-      <AppTable :columns="priceColumns" :data="prices" :loading="priceLoading">
-        <template #cell-inputPricePer1k="{ row }">
-          {{ formatPrice(row.inputPricePer1k, row.currency) }}
-        </template>
-        <template #cell-outputPricePer1k="{ row }">
-          {{ formatPrice(row.outputPricePer1k, row.currency) }}
-        </template>
-        <template #cell-actions="{ row }">
-          <AppButton
-            v-if="isAdmin"
-            size="sm"
-            variant="ghost"
-            :icon="Pencil"
-            @click="openPriceDialog(row)"
-          >
-            编辑
-          </AppButton>
-        </template>
-      </AppTable>
-    </AppCard>
-
-    <AppCard title="调用日志">
-      <AppTable :columns="columns" :data="calls" :loading="loading">
-        <template #cell-status="{ row }">
-          <AppTag :variant="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ row.status }}</AppTag>
-        </template>
-        <template #cell-totalTokens="{ row }">
-          {{ formatNumber(row.totalTokens) }}
-        </template>
-        <template #cell-cost="{ row }">
-          <CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens" />
-        </template>
-        <template #cell-traceId="{ row }">
-          <TraceLink :value="row.traceId || row.requestId" />
-        </template>
-        <template #cell-createTime="{ row }">
-          {{ formatTime(row.createTime) }}
-        </template>
-      </AppTable>
-      <AppPagination
-        v-model:page="page"
-        v-model:size="size"
-        :total="total"
-        class="mt-4"
-        @change="loadCalls"
-      />
-    </AppCard>
-
-    <AppCard title="审计日志" class="mt-4">
-      <AppTable :columns="auditColumns" :data="auditLogs" :loading="auditLoading">
-        <template #cell-resource="{ row }">
-          {{ row.resourceType }}{{ row.resourceId ? ` #${row.resourceId}` : '' }}
-        </template>
-        <template #cell-detail="{ row }">
-          <span class="line-clamp-1 break-all text-xs text-zinc-500 dark:text-zinc-400">{{ row.detail || '-' }}</span>
-        </template>
-        <template #cell-createTime="{ row }">
-          {{ formatTime(row.createTime) }}
-        </template>
-      </AppTable>
-      <AppPagination
-        v-model:page="auditPage"
-        v-model:size="auditSize"
-        :total="auditTotal"
-        class="mt-4"
-        @change="loadAuditLogs"
-      />
-    </AppCard>
-
-    <AppDialog v-model="priceDialogVisible" :title="editingPrice ? '编辑模型价格' : '新增模型价格'" width="520px" @close="resetPriceForm">
-      <div class="space-y-4">
-        <AppFormItem label="供应商">
-          <AppInput v-model="priceForm.provider" placeholder="OpenAI" />
-        </AppFormItem>
-        <AppFormItem label="模型">
-          <AppInput v-model="priceForm.modelName" placeholder="gpt-4.1-mini" />
-        </AppFormItem>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <AppFormItem label="输入单价 / 1K">
-            <AppInput v-model="priceForm.inputPricePer1k" type="number" />
-          </AppFormItem>
-          <AppFormItem label="输出单价 / 1K">
-            <AppInput v-model="priceForm.outputPricePer1k" type="number" />
-          </AppFormItem>
-        </div>
-        <AppFormItem label="币种">
-          <AppInput v-model="priceForm.currency" placeholder="USD" />
-        </AppFormItem>
-      </div>
-      <template #footer>
-        <AppButton @click="priceDialogVisible = false">取消</AppButton>
-        <AppButton variant="primary" :icon="Save" :loading="savingPrice" @click="submitPrice">保存</AppButton>
-      </template>
-    </AppDialog>
-  </div>
+    <ContextPanel :open="!!selectedCall || !!selectedAudit" :title="selectedCall ? '调用详情' : '审计详情'" mode="overlay" :show-pin="false" @close="closeDetail"><dl class="space-y-3 break-all text-sm"><template v-if="selectedCall"><dt class="text-ink-muted">Request ID</dt><dd>{{ selectedCall.requestId || '-' }}</dd><dt class="text-ink-muted">Trace ID</dt><dd>{{ selectedCall.traceId || '-' }}</dd><dt class="text-ink-muted">时间</dt><dd>{{ formatTime(selectedCall.createTime) }}</dd><dt class="text-ink-muted">错误</dt><dd>{{ selectedCall.errorMsg || '-' }}</dd></template><template v-else-if="selectedAudit"><dt class="text-ink-muted">Request ID</dt><dd>{{ selectedAudit.requestId || '-' }}</dd><dt class="text-ink-muted">详情</dt><dd>{{ selectedAudit.detail || '-' }}</dd></template></dl></ContextPanel>
+    <AppDialog v-model="dialogOpen" :title="editingPrice ? '编辑模型价格' : '新增模型价格'" @close="resetPrice"><div class="space-y-3"><AppFormItem label="供应商"><AppInput v-model="priceForm.provider"/></AppFormItem><AppFormItem label="模型"><AppInput v-model="priceForm.modelName"/></AppFormItem><AppFormItem label="输入单价 / 1K"><AppInput v-model="priceForm.inputPricePer1k" type="number"/></AppFormItem><AppFormItem label="输出单价 / 1K"><AppInput v-model="priceForm.outputPricePer1k" type="number"/></AppFormItem><AppFormItem label="币种"><AppInput v-model="priceForm.currency"/></AppFormItem></div><template #footer><AppButton @click="dialogOpen=false">取消</AppButton><AppButton :loading="saving" @click="submitPrice">保存</AppButton></template></AppDialog>
+  </PageShell>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { Activity, CircleDollarSign, Hash, Pencil, Plus, RefreshCw, Save, Timer, TriangleAlert } from 'lucide-vue-next'
+import { computed, defineComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import {
-  getCostSummary,
-  getModelRanking,
-  listModelPrices,
-  pageAuditLogs,
-  pageLLMCallLogs,
-  saveModelPrice,
-  type AuditLog,
-  type CostSummary,
-  type CostSummaryBucket,
-  type LLMCallLog,
-  type ModelPrice
-} from '@/api/observability'
+import { Plus, RefreshCw } from 'lucide-vue-next'
+import { getCostSummary,getModelRanking,listModelPrices,pageAuditLogs,pageLLMCallLogs,saveModelPrice,type AuditLog,type CostSummary,type CostSummaryBucket,type LLMCallLog,type ModelPrice } from '@/api/observability'
 import { useAuthStore } from '@/stores/auth'
-import {
-  AppButton,
-  AppCard,
-  AppDialog,
-  AppEmpty,
-  AppFormItem,
-  AppInput,
-  AppPagination,
-  AppSelect,
-  AppTable,
-  AppTag,
-  CostBadge,
-  MetricCard,
-  TraceLink,
-  toast,
-  type TableColumn
-} from '@/components/ui'
+import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageHeader,PageShell,PageToolbar,StatStrip,toast,type TableColumn } from '@/components/ui'
+import ContextPanel from '@/layout/components/ContextPanel.vue'
+import { createLatestResource,localDateKey,toModelPricePayload } from './workspace'
+import { createMutationGuard } from '@/views/extensions/workspace'
 
-const { isAdmin } = storeToRefs(useAuthStore())
-const today = new Date().toISOString().slice(0, 10)
-const filters = reactive({ from: today, to: today, module: 'all', status: 'all' })
-const loading = ref(false)
-const priceLoading = ref(false)
-const savingPrice = ref(false)
-const calls = ref<LLMCallLog[]>([])
-const auditLogs = ref<AuditLog[]>([])
-const modelRanking = ref<CostSummaryBucket[]>([])
-const prices = ref<ModelPrice[]>([])
-const total = ref(0)
-const page = ref(1)
-const size = ref(10)
-const auditTotal = ref(0)
-const auditPage = ref(1)
-const auditSize = ref(10)
-const auditLoading = ref(false)
-const priceDialogVisible = ref(false)
-const editingPrice = ref<ModelPrice | null>(null)
-const priceForm = reactive({
-  provider: '',
-  modelName: '',
-  inputPricePer1k: '0',
-  outputPricePer1k: '0',
-  currency: 'USD'
-})
-const summary = ref<CostSummary>({
-  totalCalls: 0,
-  errorCalls: 0,
-  totalTokens: 0,
-  totalCost: 0,
-  avgLatency: 0,
-  errorRate: 0,
-  successRate: 0,
-  byDate: [],
-  byModel: [],
-  byModule: []
-})
-
-const moduleOptions = [
-  { label: '全部模块', value: 'all' },
-  { label: 'Chat', value: 'chat' },
-  { label: 'RAG', value: 'rag' },
-  { label: 'Agent', value: 'agent' },
-  { label: 'Agent Team', value: 'agent_team' },
-  { label: 'Workflow', value: 'workflow' }
-]
-
-const statusOptions = [
-  { label: '全部状态', value: 'all' },
-  { label: 'SUCCESS', value: 'SUCCESS' },
-  { label: 'FAILED', value: 'FAILED' }
-]
-
-const columns: TableColumn[] = [
-  { key: 'module', label: '模块', width: '100px' },
-  { key: 'modelName', label: '模型', width: '180px' },
-  { key: 'status', label: '状态', width: '110px', align: 'center' },
-  { key: 'totalTokens', label: 'Token', width: '110px', align: 'right' },
-  { key: 'latencyMs', label: '延迟(ms)', width: '110px', align: 'right' },
-  { key: 'cost', label: '成本', width: '120px', align: 'right' },
-  { key: 'traceId', label: 'Trace', width: '180px' },
-  { key: 'createTime', label: '时间', width: '180px' }
-]
-
-const priceColumns: TableColumn[] = [
-  { key: 'provider', label: '供应商', width: '140px' },
-  { key: 'modelName', label: '模型', width: '220px' },
-  { key: 'inputPricePer1k', label: '输入 / 1K', width: '130px', align: 'right' },
-  { key: 'outputPricePer1k', label: '输出 / 1K', width: '130px', align: 'right' },
-  { key: 'currency', label: '币种', width: '90px', align: 'center' },
-  { key: 'actions', label: '操作', width: '100px', align: 'center' }
-]
-
-const auditColumns: TableColumn[] = [
-  { key: 'action', label: '操作', width: '150px' },
-  { key: 'resource', label: '资源', width: '150px' },
-  { key: 'ip', label: 'IP', width: '130px' },
-  { key: 'requestId', label: 'Request', width: '160px' },
-  { key: 'detail', label: '详情', width: '260px' },
-  { key: 'createTime', label: '时间', width: '180px' }
-]
-
-const refresh = async () => {
-  loading.value = true
-  try {
-    page.value = 1
-    auditPage.value = 1
-    await Promise.all([loadSummary(), loadModelRanking(), loadCalls(), loadAuditLogs(), loadPrices()])
-  } finally {
-    loading.value = false
-  }
-}
-
-const loadSummary = async () => {
-  summary.value = await getCostSummary({ from: filters.from, to: filters.to })
-}
-
-const loadModelRanking = async () => {
-  modelRanking.value = await getModelRanking({ from: filters.from, to: filters.to })
-}
-
-const loadCalls = async () => {
-  const data = await pageLLMCallLogs({
-    page: page.value,
-    size: size.value,
-    from: filters.from,
-    to: filters.to,
-    module: filters.module === 'all' ? undefined : filters.module,
-    status: filters.status === 'all' ? undefined : filters.status
-  })
-  calls.value = data.records
-  total.value = data.total
-}
-
-const loadAuditLogs = async () => {
-  auditLoading.value = true
-  try {
-    const data = await pageAuditLogs({
-      page: auditPage.value,
-      size: auditSize.value,
-      from: filters.from,
-      to: filters.to
-    })
-    auditLogs.value = data.records
-    auditTotal.value = data.total
-  } finally {
-    auditLoading.value = false
-  }
-}
-
-const loadPrices = async () => {
-  priceLoading.value = true
-  try {
-    prices.value = await listModelPrices()
-  } finally {
-    priceLoading.value = false
-  }
-}
-
-const resetPriceForm = () => {
-  editingPrice.value = null
-  priceForm.provider = ''
-  priceForm.modelName = ''
-  priceForm.inputPricePer1k = '0'
-  priceForm.outputPricePer1k = '0'
-  priceForm.currency = 'USD'
-}
-
-const openPriceDialog = (row?: ModelPrice) => {
-  resetPriceForm()
-  if (row) {
-    editingPrice.value = row
-    priceForm.provider = row.provider
-    priceForm.modelName = row.modelName
-    priceForm.inputPricePer1k = String(row.inputPricePer1k)
-    priceForm.outputPricePer1k = String(row.outputPricePer1k)
-    priceForm.currency = row.currency
-  }
-  priceDialogVisible.value = true
-}
-
-const submitPrice = async () => {
-  savingPrice.value = true
-  try {
-    await saveModelPrice({
-      provider: priceForm.provider.trim(),
-      modelName: priceForm.modelName.trim(),
-      inputPricePer1k: Number(priceForm.inputPricePer1k || 0),
-      outputPricePer1k: Number(priceForm.outputPricePer1k || 0),
-      currency: priceForm.currency?.trim() || 'USD'
-    })
-    toast.success('模型价格已保存')
-    priceDialogVisible.value = false
-    await Promise.all([loadPrices(), loadSummary()])
-  } finally {
-    savingPrice.value = false
-  }
-}
-
-const formatNumber = (value: number) => new Intl.NumberFormat('zh-CN').format(value || 0)
-const formatCost = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(6)}`
-const formatPrice = (value: number, currency = 'USD') => `${currency} ${(value || 0).toFixed(8)}`
-const formatPercent = (value: number) => `${((value || 0) * 100).toFixed(2)}%`
-const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN') : '-'
-
-onMounted(refresh)
+const route=useRoute(), router=useRouter(), {isAdmin}=storeToRefs(useAuthStore())
+const tabs=[{label:'概览',name:'overview'},{label:'调用',name:'calls'},{label:'成本',name:'cost'},{label:'审计',name:'audit'},{label:'监控',name:'monitor'}]
+const activeTab=computed(()=>['overview','calls','cost','audit'].includes(String(route.query.tab))?String(route.query.tab):'overview')
+const selectTab=(value:string|number)=>value==='monitor'?router.push('/monitor'):router.replace({query:{...route.query,tab:String(value)}})
+const today=localDateKey(), filters=reactive({from:today,to:today,module:'all',status:'all'})
+const moduleOptions=[{label:'全部模块',value:'all'},{label:'Chat',value:'chat'},{label:'RAG',value:'rag'},{label:'Agent',value:'agent'},{label:'Workflow',value:'workflow'}],statusOptions=[{label:'全部状态',value:'all'},{label:'SUCCESS',value:'SUCCESS'},{label:'FAILED',value:'FAILED'}]
+const emptySummary:CostSummary={totalCalls:0,errorCalls:0,totalTokens:0,totalCost:0,avgLatency:0,errorRate:0,successRate:0,byDate:[],byModel:[],byModule:[]}
+const summary=ref(emptySummary),ranking=ref<CostSummaryBucket[]>([]),calls=ref<LLMCallLog[]>([]),audits=ref<AuditLog[]>([]),prices=ref<ModelPrice[]>([])
+const summaryRequest=createLatestResource<CostSummary>(),rankingRequest=createLatestResource<CostSummaryBucket[]>(),callsRequest=createLatestResource<Awaited<ReturnType<typeof pageLLMCallLogs>>>(),auditRequest=createLatestResource<Awaited<ReturnType<typeof pageAuditLogs>>>(),pricesRequest=createLatestResource<ModelPrice[]>()
+const priceMutations=createMutationGuard()
+const page=ref(1),size=ref(10),total=ref(0),auditPage=ref(1),auditSize=ref(10),auditTotal=ref(0)
+const loadSummary=()=>summaryRequest.run(()=>getCostSummary({from:filters.from,to:filters.to}),v=>summary.value=v)
+const loadRanking=()=>rankingRequest.run(()=>getModelRanking({from:filters.from,to:filters.to}),v=>ranking.value=v)
+const loadCalls=()=>callsRequest.run(()=>pageLLMCallLogs({page:page.value,size:size.value,from:filters.from,to:filters.to,module:filters.module==='all'?undefined:filters.module,status:filters.status==='all'?undefined:filters.status}),v=>{calls.value=v.records;total.value=v.total})
+const loadAudit=()=>auditRequest.run(()=>pageAuditLogs({page:auditPage.value,size:auditSize.value,from:filters.from,to:filters.to}),v=>{audits.value=v.records;auditTotal.value=v.total})
+const loadPrices=()=>pricesRequest.run(listModelPrices,v=>prices.value=v)
+const refreshAll=()=>{ if(activeTab.value==='overview')loadSummary(); else if(activeTab.value==='calls')loadCalls(); else if(activeTab.value==='cost'){loadRanking();loadPrices()} else loadAudit() }
+const selectedCall=ref<LLMCallLog|null>(null),selectedAudit=ref<AuditLog|null>(null),closeDetail=()=>{selectedCall.value=null;selectedAudit.value=null}
+const dialogOpen=ref(false),editingPrice=ref<ModelPrice|null>(null),saving=ref(false),priceForm=reactive({provider:'',modelName:'',inputPricePer1k:'0',outputPricePer1k:'0',currency:'USD'})
+const resetPrice=()=>{editingPrice.value=null;Object.assign(priceForm,{provider:'',modelName:'',inputPricePer1k:'0',outputPricePer1k:'0',currency:'USD'})}
+const openPriceDialog=(row?:ModelPrice)=>{resetPrice();if(row){editingPrice.value=row;Object.assign(priceForm,{provider:row.provider,modelName:row.modelName,inputPricePer1k:String(row.inputPricePer1k),outputPricePer1k:String(row.outputPricePer1k),currency:row.currency})}dialogOpen.value=true}
+const submitPrice=async()=>{await priceMutations.run('price:save',async(ticket)=>{saving.value=true;try{await saveModelPrice(toModelPricePayload({provider:priceForm.provider,modelName:priceForm.modelName,inputPricePer1k:Number(priceForm.inputPricePer1k),outputPricePer1k:Number(priceForm.outputPricePer1k),currency:priceForm.currency}));if(!ticket.isActive())return;dialogOpen.value=false;toast.success('模型价格已保存');loadPrices();loadSummary()}catch(e){if(ticket.isActive())toast.error(e instanceof Error?e.message:'保存失败')}finally{if(ticket.isActive())saving.value=false}})}
+const callColumns:TableColumn[]=[{key:'module',label:'模块'},{key:'modelName',label:'模型'},{key:'status',label:'状态'},{key:'totalTokens',label:'Token'},{key:'latencyMs',label:'延迟(ms)'},{key:'cost',label:'成本'},{key:'createTime',label:'时间'},{key:'actions',label:'操作'}],priceColumns:TableColumn[]=[{key:'provider',label:'供应商'},{key:'modelName',label:'模型'},{key:'inputPricePer1k',label:'输入/1K'},{key:'outputPricePer1k',label:'输出/1K'},{key:'currency',label:'币种'},{key:'actions',label:'操作'}],auditColumns:TableColumn[]=[{key:'action',label:'操作'},{key:'resourceType',label:'资源'},{key:'ip',label:'IP'},{key:'requestId',label:'Request'},{key:'createTime',label:'时间'},{key:'actions',label:'操作'}]
+const ResourceState=defineComponent({props:{request:{type:Object,required:true},retryLabel:{type:String,required:true}},emits:['retry'],setup(p,{emit}){return()=>p.request.error.value?h('div',{role:'alert',class:'mb-3 rounded-control border border-danger/30 bg-danger/5 p-3 text-sm text-danger'},[p.request.error.value,' ',h(AppButton,{size:'sm',variant:'ghost',onClick:()=>emit('retry')},()=>p.retryLabel)]):null}})
+const formatNumber=(v:number)=>new Intl.NumberFormat('zh-CN').format(v||0),formatCost=(v:number)=>`USD ${(v||0).toFixed(6)}`,formatPercent=(v:number)=>`${((v||0)*100).toFixed(2)}%`
+const formatTime=(value?:string)=>value?new Date(value).toLocaleString('zh-CN'):'-'
+onMounted(refreshAll);watch(activeTab, refreshAll);onUnmounted(()=>{[summaryRequest,rankingRequest,callsRequest,auditRequest,pricesRequest].forEach(r=>r.invalidate());priceMutations.invalidate()})
 </script>
