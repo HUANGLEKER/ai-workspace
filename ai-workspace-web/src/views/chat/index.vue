@@ -8,7 +8,14 @@
         @rename="onRename"
         @delete="handleDeleteSession"
         @preferences="updatePreferences"
-      ><template #top><AppButton variant="primary" :icon="Plus" block @click="handleCreateSession">新建对话</AppButton></template></ConversationSidebar>
+      >
+        <template #top>
+          <div class="mb-4 flex items-center px-1">
+            <h2 class="text-base font-semibold text-ink">AI 对话</h2>
+          </div>
+          <AppButton variant="primary" :icon="Plus" block @click="handleCreateSession">新建对话</AppButton>
+        </template>
+      </ConversationSidebar>
     </template>
     <template #workspace>
       <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="inputText = $event" />

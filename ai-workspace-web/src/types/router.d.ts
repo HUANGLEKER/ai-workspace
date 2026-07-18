@@ -7,6 +7,7 @@ declare module 'vue-router' {
     fullPage?: boolean
     requiresAuth?: boolean
     requiresAdmin?: boolean
+    hideGlobalTitle?: boolean
   }
 }
 

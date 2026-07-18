@@ -1,19 +1,43 @@
 <template>
   <PageShell>
-    <PageHeader title="调用观测" description="统一查看 LLM 调用、成本、审计与系统监控">
-      <template #actions><AppButton :icon="RefreshCw" @click="refreshAll">刷新当前视图</AppButton><AppButton v-if="isAdmin && activeTab === 'cost'" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton></template>
-    </PageHeader>
-    <AppTabs :tabs="tabs" :model-value="activeTab" @change="selectTab" />
-    <PageToolbar>
-      <AppInput v-model="filters.from" type="date" class="w-40"/><AppInput v-model="filters.to" type="date" class="w-40"/>
-      <AppSelect v-if="activeTab === 'calls'" v-model="filters.module" :options="moduleOptions" class="w-36"/><AppSelect v-if="activeTab === 'calls'" v-model="filters.status" :options="statusOptions" class="w-36"/>
-      <span class="text-xs text-ink-muted">模块与状态筛选仅作用于调用日志；日期作用于概览、调用、成本和审计。</span>
+    <div class="mb-6">
+      <h1 class="text-2xl font-bold tracking-tight text-ink">调用观测</h1>
+      <p class="mt-1 text-sm text-ink-muted">统一查看 LLM 调用、成本、审计与系统监控</p>
+
+      <div class="mt-6 flex flex-wrap items-center justify-between gap-4">
+        <AppTabs :tabs="tabs" :model-value="activeTab" @change="selectTab" />
+        <div class="flex items-center gap-2">
+          <AppButton :icon="RefreshCw" @click="refreshAll">刷新当前视图</AppButton>
+          <AppButton v-if="isAdmin && activeTab === 'cost'" variant="primary" :icon="Plus" @click="openPriceDialog()">新增价格</AppButton>
+        </div>
+      </div>
+    </div>
+
+    <div class="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-zinc-50/50 p-3 dark:bg-zinc-900/50">
+      <AppInput v-model="filters.from" type="date" class="w-40" />
+      <span class="text-zinc-400">至</span>
+      <AppInput v-model="filters.to" type="date" class="w-40" />
+
+      <template v-if="activeTab === 'calls'">
+        <div class="mx-1 hidden h-5 w-px bg-line sm:block"></div>
+        <AppSelect v-model="filters.module" :options="moduleOptions" class="w-36" />
+        <AppSelect v-model="filters.status" :options="statusOptions" class="w-36" />
+      </template>
+
+      <div class="mx-1 hidden h-5 w-px bg-line sm:block"></div>
       <AppButton size="sm" @click="refreshAll">应用筛选</AppButton>
-    </PageToolbar>
+      <span class="ml-auto hidden text-xs text-ink-muted xl:inline-block">日期条件作用于全部 Tab。</span>
+    </div>
 
     <template v-if="activeTab === 'overview'">
       <ResourceState :request="summaryRequest" retry-label="重试概览" @retry="loadSummary" />
-      <StatStrip v-if="!summaryRequest.error.value"><MetricCard label="调用次数" :value="summary.totalCalls"/><MetricCard label="Token" :value="formatNumber(summary.totalTokens)"/><MetricCard label="估算成本" :value="formatCost(summary.totalCost)"/><MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`"/><MetricCard label="错误率" :value="formatPercent(summary.errorRate)"/></StatStrip>
+      <div v-if="!summaryRequest.error.value" class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
+        <MetricCard label="调用次数" :value="summary.totalCalls" :icon="Activity" />
+        <MetricCard label="Token" :value="formatNumber(summary.totalTokens)" :icon="Hash" />
+        <MetricCard label="估算成本" :value="formatCost(summary.totalCost)" :icon="DollarSign" />
+        <MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`" :icon="Clock" />
+        <MetricCard label="错误率" :value="formatPercent(summary.errorRate)" :icon="AlertTriangle" />
+      </div>
       <ContentSection title="按模块" class="mt-4"><div class="grid gap-3 md:grid-cols-2"><div v-for="row in summary.byModule" :key="row.module" class="rounded-control border border-line p-3 text-sm">{{ row.module }} · {{ row.totalCalls }} 次 · {{ formatCost(row.totalCost) }}</div><AppEmpty v-if="!summary.byModule.length && !summaryRequest.loading.value" description="暂无模块数据"/></div></ContentSection>
     </template>
     <ContentSection v-else-if="activeTab === 'calls'" title="调用日志" description="点击详情查看 request / trace 与错误信息。"><ResourceState :request="callsRequest" retry-label="重试调用日志" @retry="loadCalls"/><div class="overflow-x-auto"><AppTable class="min-w-[70rem]" :columns="callColumns" :data="calls" :loading="callsRequest.loading.value"><template #cell-status="{row}"><AppTag :variant="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ row.status }}</AppTag></template><template #cell-cost="{row}"><CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens"/></template><template #cell-createTime="{row}">{{ formatTime(row.createTime) }}</template><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedCall = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="page" v-model:size="size" :total="total" @change="loadCalls"/></ContentSection>
@@ -29,10 +53,10 @@
 import { computed, defineComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Plus, RefreshCw } from 'lucide-vue-next'
+import { Activity, AlertTriangle, Clock, DollarSign, Hash, Plus, RefreshCw } from 'lucide-vue-next'
 import { getCostSummary,getModelRanking,listModelPrices,pageAuditLogs,pageLLMCallLogs,saveModelPrice,type AuditLog,type CostSummary,type CostSummaryBucket,type LLMCallLog,type ModelPrice } from '@/api/observability'
 import { useAuthStore } from '@/stores/auth'
-import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageHeader,PageShell,PageToolbar,StatStrip,toast,type TableColumn } from '@/components/ui'
+import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageShell,toast,type TableColumn } from '@/components/ui'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import { createLatestResource,localDateKey,toModelPricePayload } from './workspace'
 import { createMutationGuard } from '@/views/extensions/workspace'

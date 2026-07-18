@@ -26,13 +26,13 @@ const router = createRouter({
           path: 'profile',
           name: 'Profile',
           component: () => import('@/views/profile/index.vue'),
-          meta: { title: '个人信息', domain: 'home' }
+          meta: { title: '个人信息', hideGlobalTitle: true, domain: 'home' }
         },
         {
           path: 'chat',
           name: 'Chat',
           component: () => import('@/views/chat/index.vue'),
-          meta: { title: 'AI 对话', domain: 'chat', fullPage: true }
+          meta: { title: 'AI 对话', hideGlobalTitle: true, domain: 'chat', fullPage: true }
         },
         {
           path: 'knowledge/base',
@@ -110,7 +110,7 @@ const router = createRouter({
           path: 'observability',
           name: 'Observability',
           component: () => import('@/views/observability/index.vue'),
-          meta: { title: '调用观测', domain: 'observability' }
+          meta: { title: '调用观测', hideGlobalTitle: true, domain: 'observability' }
         },
         {
           path: 'evaluation/dataset',

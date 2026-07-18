@@ -771,6 +771,10 @@ CREATE TABLE `audit_log` (
   KEY `idx_audit_action` (`action`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='审计日志';
 
+-- mysqldump 已在上方恢复连接字符集；Docker entrypoint 的 mysql 客户端可能默认 latin1。
+-- 种子数据文件按 UTF-8 保存，因此写入中文前必须重新声明客户端字符集。
+/*!50503 SET NAMES utf8mb4 */;
+
 -- ───────────────────────── 种子数据 ─────────────────────────
 
 -- 管理员账号：admin / 123456

@@ -2,21 +2,21 @@
   <PageShell max-width="content" gap="lg">
     <PageHeader title="个人设置" description="管理个人资料、头像和账号安全。" />
 
-    <div class="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-      <ContentSection title="账号概览" description="当前登录账号和访问身份。">
-        <AppCard>
-          <div class="flex flex-col items-center py-3 text-center">
-            <div class="h-24 w-24 shrink-0 overflow-hidden rounded-3xl bg-surface-subtle">
+    <div class="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-[320px_1fr]">
+      <div class="flex flex-col gap-6">
+        <ContentSection title="账号概览" description="当前登录账号和访问身份。">
+          <div class="flex flex-col items-center rounded-2xl border border-line bg-surface p-6 shadow-sm">
+            <div class="h-24 w-24 shrink-0 overflow-hidden rounded-3xl bg-surface-subtle ring-4 ring-surface-raised">
               <img v-if="avatarUrl" :src="avatarUrl" alt="头像" class="h-full w-full object-cover" />
-              <AppAvatar v-else :icon="User" variant="dark" size="lg" class="!h-24 !w-24 !rounded-3xl" />
+              <AppAvatar v-else :icon="User" variant="dark" size="lg" class="!h-full !w-full !rounded-none" />
             </div>
-            <strong class="mt-4 text-lg text-ink">{{ userInfo?.nickname || userInfo?.username }}</strong>
+            <strong class="mt-4 text-xl font-bold tracking-tight text-ink">{{ userInfo?.nickname || userInfo?.username }}</strong>
             <span class="mt-1 text-sm text-ink-muted">@{{ userInfo?.username }}</span>
             <div class="mt-3 flex flex-wrap justify-center gap-2">
-              <AppTag v-for="role in userInfo?.roles || []" :key="role">{{ roleLabel(role) }}</AppTag>
+              <AppTag v-for="role in userInfo?.roles || []" :key="role" class="bg-primary/10 text-primary">{{ roleLabel(role) }}</AppTag>
             </div>
             <AppUpload
-              class="mt-5"
+              class="mt-6 w-full"
               action="/api/auth/avatar"
               accept="image/*"
               :before-upload="beforeAvatarUpload"
@@ -24,27 +24,30 @@
               @success="onAvatarUploaded"
               @error="onAvatarUploadError"
             >
-              <AppButton :icon="Camera" :loading="avatarBusy" :disabled="avatarBusy">更换头像</AppButton>
+              <AppButton :icon="Camera" :loading="avatarBusy" :disabled="avatarBusy" block>更换头像</AppButton>
             </AppUpload>
           </div>
-        </AppCard>
+        </ContentSection>
 
-        <div class="mt-4 rounded-2xl border border-line bg-surface-subtle p-4">
+        <div class="rounded-2xl border border-line bg-surface p-4 shadow-sm">
           <div class="flex items-center justify-between gap-4">
-            <span class="text-sm text-ink-muted">账号状态</span>
+            <div class="flex flex-col">
+              <span class="text-sm font-medium text-ink">账号状态</span>
+              <span class="text-xs text-ink-muted">当前账号的安全状态</span>
+            </div>
             <AppTag :variant="userInfo?.mustChangePwd ? 'warning' : 'success'">
               {{ userInfo?.mustChangePwd ? '需要修改密码' : '正常' }}
             </AppTag>
           </div>
         </div>
-      </ContentSection>
+      </div>
 
-      <div class="flex min-w-0 flex-col gap-6">
+      <div class="flex min-w-0 flex-col gap-8">
         <ContentSection title="基本资料" description="昵称会展示在工作台中，邮箱用于账号联系。">
-          <AppCard>
-            <div class="grid gap-4">
+          <div class="rounded-2xl border border-line bg-surface p-6 shadow-sm">
+            <div class="grid gap-5">
               <AppFormItem label="用户名">
-                <AppInput :model-value="userInfo?.username || ''" disabled />
+                <AppInput :model-value="userInfo?.username || ''" disabled class="bg-surface-subtle" />
               </AppFormItem>
               <AppFormItem label="昵称" required>
                 <AppInput v-model="form.nickname" placeholder="请输入昵称" @input="profileDirty = true" />
@@ -52,23 +55,23 @@
               <AppFormItem label="邮箱">
                 <AppInput v-model="form.email" placeholder="请输入邮箱" @input="profileDirty = true" />
               </AppFormItem>
-              <div class="flex justify-end">
+              <div class="mt-2 flex justify-end border-t border-line pt-5">
                 <AppButton variant="primary" :loading="saving" :disabled="saving" @click="handleSaveProfile">保存修改</AppButton>
               </div>
             </div>
-          </AppCard>
+          </div>
         </ContentSection>
 
         <ContentSection title="账号安全" description="定期更新密码可降低账号被盗风险。">
-          <AppCard>
+          <div class="rounded-2xl border border-line bg-surface p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <div class="text-sm font-medium text-ink">登录密码</div>
-                <div class="mt-1 text-xs text-ink-muted">修改成功后将退出当前登录并重新认证。</div>
+                <div class="mt-1 max-w-sm text-xs text-ink-muted leading-relaxed">修改成功后将退出当前登录并要求重新认证。为了您的账号安全，建议定期更换密码。</div>
               </div>
               <AppButton :icon="Lock" @click="pwdDialogVisible = true">修改密码</AppButton>
             </div>
-          </AppCard>
+          </div>
         </ContentSection>
       </div>
     </div>
@@ -98,7 +101,7 @@ import { Camera, Lock, User } from 'lucide-vue-next'
 import { logout as revokeSession, updatePassword, updateProfile } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import {
-  AppAvatar, AppButton, AppCard, AppDialog, AppFormItem, AppInput, AppTag, AppUpload,
+  AppAvatar, AppButton, AppDialog, AppFormItem, AppInput, AppTag, AppUpload,
   ContentSection, PageHeader, PageShell, toast
 } from '@/components/ui'
 import { parseAvatarUpload, validateAvatarFile } from './workspace'

@@ -9,7 +9,7 @@
       <RailFooter :show-labels="true" @close-mobile="emit('closeMobile')" />
     </aside>
 
-    <aside class="hidden h-full shrink-0 flex-col border-r border-line bg-surface-raised transition-[width] md:flex" :class="collapsed ? 'w-[76px]' : 'w-[264px]'">
+    <aside class="hidden h-full shrink-0 flex-col bg-surface-raised transition-[width] md:flex" :class="collapsed ? 'w-[76px]' : 'w-[264px]'">
       <RailBrand :show-label="!collapsed" />
       <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="产品域导航">
         <RouterLink v-for="domain in domains" :key="domain.id" :to="domain.items[0].path" class="flex items-center gap-3 rounded-control px-3 py-2.5 text-sm transition-colors" :class="[activeDomain?.id === domain.id ? 'bg-accent font-medium text-accent-fg' : 'text-ink-muted hover:bg-surface hover:text-ink', collapsed ? 'justify-center px-0' : '']" :aria-current="activeDomain?.id === domain.id ? 'page' : undefined" :aria-label="domain.label" :title="domain.label"><component :is="domain.items[0].icon" class="h-4 w-4 shrink-0" /><span v-if="!collapsed" class="truncate">{{ domain.label }}</span></RouterLink>
@@ -59,12 +59,12 @@ const handleDrawerKeydown = (event: KeyboardEvent) => {
 
 const RailBrand = defineComponent({
   props: { showLabel: { type: Boolean, default: true } },
-  setup: (componentProps) => () => h('div', { class: 'flex h-[72px] items-center gap-2.5 border-b border-line px-4' }, [h('div', { class: 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary' }, [h(ProductIcon, { class: 'h-5 w-5 text-primary-fg' })]), componentProps.showLabel ? h('span', { class: 'truncate text-sm font-semibold text-ink' }, 'AI Workspace') : null])
+  setup: (componentProps) => () => h('div', { class: 'flex h-[72px] items-center gap-2.5 px-4' }, [h('div', { class: 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary shadow-sm shadow-primary/20' }, [h(ProductIcon, { class: 'h-5 w-5 text-primary-fg' })]), componentProps.showLabel ? h('span', { class: 'truncate text-sm font-semibold text-ink' }, 'AI Workspace') : null])
 })
 const RailFooter = defineComponent({
   props: { showLabels: Boolean },
   emits: ['closeMobile'],
-  setup: (footerProps, { emit: footerEmit }) => () => h('div', { class: 'border-t border-line p-3' }, [
+  setup: (footerProps, { emit: footerEmit }) => () => h('div', { class: 'p-3' }, [
     h('button', { class: ['flex w-full items-center gap-3 rounded-control px-3 py-2 text-ink-muted hover:bg-surface hover:text-ink', footerProps.showLabels ? '' : 'justify-center px-0'], 'aria-label': '切换主题', title: '切换主题', onClick: () => themeStore.cycle() }, [h(themeIcon.value, { class: 'h-4 w-4 shrink-0' }), footerProps.showLabels ? h('span', { class: 'text-sm' }, '切换主题') : null]),
     h(RouterLink, { to: '/profile', class: ['mt-1 flex items-center gap-3 rounded-control px-3 py-2 text-ink-muted hover:bg-surface hover:text-ink', footerProps.showLabels ? '' : 'justify-center px-0'], 'aria-label': '个人资料', title: '个人资料', onClick: () => footerEmit('closeMobile') }, { default: () => [h(User, { class: 'h-4 w-4 shrink-0' }), footerProps.showLabels ? h('span', { class: 'truncate text-sm' }, userName.value) : null] })
   ])

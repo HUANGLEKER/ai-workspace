@@ -589,6 +589,9 @@ CREATE TABLE `model_price` (
   UNIQUE KEY `uk_model_price` (`provider`, `model_name`, `deleted`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='模型价格表';
 
+-- mysqldump 已在上方恢复连接字符集；执行 UTF-8 种子数据前重新声明客户端字符集。
+/*!50503 SET NAMES utf8mb4 */;
+
 -- ───────────────────────── 种子数据 ─────────────────────────
 
 -- 管理员账号：admin / 123456

@@ -33,7 +33,7 @@ const mobileNavOpen = ref(false)
 let mobileNavTrigger: HTMLElement | null = null
 const { preferences, setRailCollapsed } = useWorkspacePreferences()
 const activeDomain = computed(() => getActiveDomain(route.path, authStore.isAdmin))
-const pageTitle = computed(() => (route.meta.title as string) || activeDomain.value?.label || '工作台')
+const pageTitle = computed(() => route.meta.hideGlobalTitle ? '' : ((route.meta.title as string) || activeDomain.value?.label || '工作台'))
 const openCommand = () => window.dispatchEvent(new CustomEvent('workspace:open-command'))
 const toggleMobileNav = () => {
   if (!mobileNavOpen.value) mobileNavTrigger = document.activeElement as HTMLElement | null

@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-full flex-col p-3">
     <slot name="top" />
-    <div class="relative my-3"><Search class="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" /><input v-model="query" class="h-9 w-full rounded-lg bg-zinc-100 pl-9 pr-3 text-sm outline-none dark:bg-zinc-800" placeholder="搜索对话" /></div>
+    <div class="relative mt-3 mb-4"><Search class="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" /><input v-model="query" class="h-9 w-full rounded-lg border border-transparent bg-zinc-100/60 pl-9 pr-3 text-sm text-zinc-700 outline-none transition-all hover:bg-zinc-100 focus:bg-white focus:border-zinc-200 focus:shadow-sm dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:focus:border-zinc-700 dark:focus:bg-zinc-900" placeholder="搜索对话" /></div>
     <div class="min-h-0 flex-1 overflow-y-auto">
       <section v-for="group in groups" :key="group.key" class="mb-4">
         <h3 class="px-2 text-xs font-medium text-zinc-400">{{ group.label }}</h3>
