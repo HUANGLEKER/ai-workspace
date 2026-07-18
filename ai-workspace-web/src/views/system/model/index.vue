@@ -1,6 +1,6 @@
 <template>
   <PageShell max-width="full" density="compact">
-    <PageHeader title="模型管理" eyebrow="System" description="维护模型提供商、服务地址与启用状态；密钥只可替换，永不回显。" :icon="Cpu">
+    <PageHeader title="模型管理" eyebrow="系统管理" description="维护模型提供商、服务地址与启用状态；密钥只可替换，永不回显。" :icon="Cpu">
       <template #actions>
       <AppButton variant="primary" :icon="Plus" @click="openDialog()">新增模型</AppButton>
       </template>

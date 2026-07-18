@@ -115,7 +115,7 @@ const thinkingState = useThinkingPhases()
 const artifact = useArtifactPanel()
 const inspector = createInspectorState()
 const inspectorSnapshot = inspector.snapshot
-const inspectorTitle = computed(() => inspectorSnapshot.value.kind === 'artifact' ? 'Artifact' : '记忆摘要')
+const inspectorTitle = computed(() => inspectorSnapshot.value.kind === 'artifact' ? '内容产物' : '记忆摘要')
 function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
 function closeArtifactInspector() { artifact.close(); inspector.close() }
 function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => {}, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }

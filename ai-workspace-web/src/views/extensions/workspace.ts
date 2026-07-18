@@ -84,12 +84,12 @@ export function toWebhookPayload(endpoint: WebhookEndpointInput): WebhookEndpoin
 
 export function parsePluginManifest(text: string): PluginManifest {
   let value: unknown
-  try { value = JSON.parse(text) } catch { throw new Error('Manifest 必须是合法 JSON') }
-  if (!value || typeof value !== 'object') throw new Error('Manifest 必须是对象')
+  try { value = JSON.parse(text) } catch { throw new Error('插件清单必须是合法 JSON') }
+  if (!value || typeof value !== 'object') throw new Error('插件清单必须是对象')
   const manifest = value as Record<string, unknown>
-  if (typeof manifest.name !== 'string' || !manifest.name.trim()) throw new Error('Manifest 缺少 name')
-  if (typeof manifest.version !== 'string' || !manifest.version.trim()) throw new Error('Manifest 缺少 version')
-  if (!Array.isArray(manifest.tools) || manifest.tools.length === 0) throw new Error('Manifest 至少需要一个 tool')
+  if (typeof manifest.name !== 'string' || !manifest.name.trim()) throw new Error('插件清单缺少 name 字段')
+  if (typeof manifest.version !== 'string' || !manifest.version.trim()) throw new Error('插件清单缺少 version 字段')
+  if (!Array.isArray(manifest.tools) || manifest.tools.length === 0) throw new Error('插件清单至少需要一个 tool 工具定义')
   if (manifest.description != null && typeof manifest.description !== 'string') throw new Error('description 类型错误')
   if (manifest.auth != null) {
     if (!isRecord(manifest.auth)) throw new Error('auth 类型错误')

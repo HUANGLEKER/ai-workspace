@@ -35,7 +35,7 @@
         @click="collapsed = !collapsed"
       >
         <component :is="collapsed ? ChevronDown : ChevronUp" class="h-3.5 w-3.5" />
-        {{ collapsed ? `Show More（${lineCount} 行）` : 'Show Less' }}
+        {{ collapsed ? `展开更多（${lineCount} 行）` : '收起内容' }}
       </button>
 
       <!-- Feature 2：含 Artifact 时显示「在面板中打开」入口 -->
@@ -45,7 +45,7 @@
         @click="$emit('open-artifact', artifacts)"
       >
         <LayoutPanelLeft class="h-3.5 w-3.5" />
-        在 Artifact 面板打开<span class="text-zinc-400">· {{ artifacts.map((a) => a.title).join('、') }}</span>
+        在内容产物面板打开<span class="text-zinc-400">· {{ artifacts.map((a) => a.title).join('、') }}</span>
       </button>
 
       <!-- 消息操作栏：悬停淡入 -->

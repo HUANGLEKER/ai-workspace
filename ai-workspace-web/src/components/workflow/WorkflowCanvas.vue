@@ -20,7 +20,7 @@
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('memory')">记忆</AppButton>
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('rag')">RAG</AppButton>
         <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('agent')">Agent</AppButton>
-        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('code')">Code</AppButton>
+        <AppButton size="sm" variant="secondary" :icon="Plus" @click="addNode('code')">代码</AppButton>
       </div>
       <VueFlow
         v-model:nodes="nodes"
@@ -39,7 +39,7 @@
     <!-- 节点配置面板 -->
     <div class="w-64 shrink-0 overflow-y-auto rounded-panel border border-line bg-surface-raised p-3 shadow-panel">
       <div v-if="!selected" class="text-sm text-zinc-400 dark:text-zinc-500">
-        点击画布节点编辑配置；拖拽节点连接桩可连线。start → … → end 为执行顺序。
+        点击画布节点编辑配置；拖拽节点连接桩可连线。起点 → … → 终点为执行顺序。
       </div>
       <div v-else class="flex flex-col gap-3">
         <div class="flex items-center justify-between">
@@ -56,7 +56,7 @@
 
         <template v-if="selected.kind === 'llm'">
           <AppFormItem label="提示词模板">
-            <AppTextarea v-model="selected.prompt" :rows="5" placeholder="可用 {{input}} 引用输入，{{节点id}} 引用上游输出" @update:model-value="syncLabel" />
+            <AppTextarea v-model="selected.prompt" :rows="5" placeholder="可用 {{input}} 引用输入，并用上游节点 ID 引用输出" @update:model-value="syncLabel" />
           </AppFormItem>
         </template>
 
@@ -74,7 +74,7 @@
 
         <template v-else-if="selected.kind === 'search'">
           <AppFormItem label="搜索词模板">
-            <AppTextarea v-model="selected.query" :rows="3" placeholder="可用 {{input}} 引用输入，{{节点id}} 引用上游输出" @update:model-value="syncLabel" />
+            <AppTextarea v-model="selected.query" :rows="3" placeholder="可用 {{input}} 引用输入，并用上游节点 ID 引用输出" @update:model-value="syncLabel" />
           </AppFormItem>
           <AppFormItem label="结果条数">
             <AppInput :model-value="String(selected.topK ?? 3)" type="number" placeholder="默认 3" @update:model-value="setTopK" />
@@ -163,7 +163,7 @@ function typeLabel(k: NodeKind): string {
     rag: 'RAG',
     agent: 'Agent',
     transform: '转换',
-    code: 'Code',
+    code: '代码',
     end: '终点'
   }[k]
 }

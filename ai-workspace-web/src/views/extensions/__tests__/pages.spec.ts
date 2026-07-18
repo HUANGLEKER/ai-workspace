@@ -164,10 +164,10 @@ describe('extension pages runtime safety', () => {
     api.listPlugins.mockResolvedValue([{ id: 1, name: 'Existing', version: '1', status: 1 }])
     const { default: PluginPage } = await import('@/views/plugin/index.vue')
     const host = await mount(PluginPage, '/plugin')
-    await click(host, '导入 Manifest'); const importing = deferred(); api.importPluginManifest.mockReturnValueOnce(importing.promise)
+    await click(host, '导入清单'); const importing = deferred(); api.importPluginManifest.mockReturnValueOnce(importing.promise)
     const importButton = await click(document, '导入并生成工具'); expect(importButton.disabled).toBe(true)
     importing.reject(new Error('import failed')); await flush()
-    expect(importButton.disabled).toBe(false); expect(document.body.textContent).toContain('导入 Plugin Manifest'); expect(feedback.success).not.toHaveBeenCalled(); expect(api.listPlugins).toHaveBeenCalledTimes(1)
+    expect(importButton.disabled).toBe(false); expect(document.body.textContent).toContain('导入 Plugin 插件清单'); expect(feedback.success).not.toHaveBeenCalled(); expect(api.listPlugins).toHaveBeenCalledTimes(1)
     await click(document, '取消'); api.deletePlugin.mockRejectedValueOnce(new Error('delete failed')); await click(host, '删除'); await flush()
     expect(feedback.success).not.toHaveBeenCalled(); expect(api.listPlugins).toHaveBeenCalledTimes(1)
   })
@@ -208,7 +208,7 @@ describe('extension pages runtime safety', () => {
     ] })
     await router.push('/tool'); await router.isReady()
     const app = createApp(ToolPage); app.use(createPinia()).use(router); app.mount(host); apps.push(app); await flush()
-    for (const [label, path] of [['工具', '/tool'], ['Plugin', '/plugin'], ['MCP', '/mcp'], ['Webhook', '/webhook']] as const) {
+    for (const [label, path] of [['工具', '/tool'], ['Plugin 插件', '/plugin'], ['MCP 服务', '/mcp'], ['Webhook 回调', '/webhook']] as const) {
       expect([...host.querySelectorAll('button')].some(button => button.textContent?.trim() === label)).toBe(true)
       expect(router.resolve(path).matched.length).toBe(1)
       expect(router.resolve(path).path).toBe(path)

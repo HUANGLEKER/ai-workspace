@@ -6,7 +6,7 @@
       <div class="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-200">
         <Loader2 v-if="inProgress" class="h-3.5 w-3.5 animate-spin text-zinc-400" />
         <Sparkles v-else class="h-3.5 w-3.5 text-zinc-400" />
-        <span :class="inProgress ? 'thinking-shimmer' : ''">Thinking...</span>
+        <span :class="inProgress ? 'thinking-shimmer' : ''">思考中…</span>
       </div>
       <!-- 阶段清单：逐项点亮，✓ / 转圈 / 待办三态 -->
       <ul class="flex flex-col gap-1.5 pl-0.5">

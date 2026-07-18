@@ -1,6 +1,6 @@
 <template>
   <PageShell max-width="full" density="compact">
-    <PageHeader title="定时任务" eyebrow="System" description="维护调度任务，并独立查看执行日志与失败信息。" :icon="CalendarClock">
+    <PageHeader title="定时任务" eyebrow="系统管理" description="维护调度任务，并独立查看执行日志与失败信息。" :icon="CalendarClock">
       <template #actions>
       <AppButton v-if="activeTab === 'jobs'" variant="primary" :icon="Plus" @click="openDialog()">新建任务</AppButton>
       <AppButton v-else variant="danger" :icon="Trash2" @click="handleCleanLogs">清空日志</AppButton>

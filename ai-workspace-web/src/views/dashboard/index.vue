@@ -1,7 +1,7 @@
 <template>
   <PageShell gap="lg" class="dashboard-page">
     <PageHeader
-      eyebrow="Workspace Home"
+      eyebrow="工作区首页"
       title="工作台"
       description="从最近上下文继续，或开启一项新的智能任务。"
       :icon="LayoutDashboard"

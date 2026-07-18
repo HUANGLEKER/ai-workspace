@@ -13,7 +13,7 @@
     </AppTabs>
 
     <section class="rounded-panel border border-line bg-surface-raised p-5 shadow-panel" aria-labelledby="marketplace-title">
-      <div class="mb-3 flex items-center justify-between"><h2 id="marketplace-title" class="text-sm font-semibold text-ink">Marketplace</h2><span class="text-xs text-ink-muted">{{ templates.length }} 个模板</span></div>
+      <div class="mb-3 flex items-center justify-between"><h2 id="marketplace-title" class="text-sm font-semibold text-ink">模板市场</h2><span class="text-xs text-ink-muted">{{ templates.length }} 个模板</span></div>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <article v-for="tpl in templates" :key="tpl.id" class="rounded-control border border-line bg-surface p-4">
           <div class="flex items-start justify-between gap-2"><div><h3 class="text-sm font-semibold text-ink">{{ tpl.name }}</h3><p class="text-xs text-ink-muted">{{ tpl.role }}</p></div><AppButton size="sm" variant="ghost" @click="handleImportTemplate(tpl.id)">导入</AppButton></div>
@@ -56,7 +56,7 @@
         <AppTabs :model-value="runWorkspace.snapshot.value.tab" :tabs="runTabs" @update:model-value="selectRunTab">
           <template #timeline><RunTimeline v-if="runWorkspace.steps.value.length" :steps="runWorkspace.steps.value.map(normalizeTimelineStep)" /><AppEmpty v-else description="运行后将在这里显示执行轨迹" /></template>
           <template #output><pre v-if="runWorkspace.output.value" class="whitespace-pre-wrap break-words rounded-control bg-surface p-3 text-sm text-ink">{{ runWorkspace.output.value }}</pre><AppEmpty v-else description="暂无输出" /></template>
-          <template #context><div class="space-y-2 text-sm text-ink-muted"><p>目标：{{ runPanelTitle }}</p><p v-if="runWorkspace.snapshot.value.type === 'agent'">Memory：{{ runUseMemory ? '启用' : '关闭' }}</p><p v-if="runWorkspace.running.value">面板关闭后任务会继续在后台运行。</p></div></template>
+          <template #context><div class="space-y-2 text-sm text-ink-muted"><p>目标：{{ runPanelTitle }}</p><p v-if="runWorkspace.snapshot.value.type === 'agent'">记忆：{{ runUseMemory ? '启用' : '关闭' }}</p><p v-if="runWorkspace.running.value">面板关闭后任务会继续在后台运行。</p></div></template>
         </AppTabs>
       </div>
     </ContextPanel>
@@ -90,7 +90,7 @@ const models = modelLoader.data, toolOptions = toolLoader.data, mcpOptions = mcp
 const templateError = templateLoader.error
 const optionResources = createOptionResourcePresenter({ model: modelLoader, tool: toolLoader, mcp: mcpLoader })
 const resourceTab = ref('agent'), selectedAgentId = ref<number | null>(null), selectedTeamId = ref<number | null>(null)
-const resourceTabs = [{ name: 'agent', label: 'Agent' }, { name: 'team', label: 'Team' }]
+const resourceTabs = [{ name: 'agent', label: 'Agent 智能体' }, { name: 'team', label: 'Team 团队' }]
 const runTabs = [{ name: 'timeline', label: '轨迹' }, { name: 'output', label: '输出' }, { name: 'context', label: '上下文' }]
 const runWorkspace = createRunWorkspaceState(), runInput = ref(''), runUseMemory = ref(false)
 let runController: AbortController | null = null

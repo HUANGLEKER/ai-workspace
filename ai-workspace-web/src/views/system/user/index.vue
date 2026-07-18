@@ -1,6 +1,6 @@
 <template>
   <PageShell max-width="full" density="compact">
-    <PageHeader title="用户管理" eyebrow="System" description="管理账户资料与启用状态。危险操作会明确提示当前登录账户。" :icon="Users">
+    <PageHeader title="用户管理" eyebrow="系统管理" description="管理账户资料与启用状态。危险操作会明确提示当前登录账户。" :icon="Users">
       <template #actions>
       <AppButton variant="primary" :icon="Plus" @click="openDialog()">新增用户</AppButton>
       </template>

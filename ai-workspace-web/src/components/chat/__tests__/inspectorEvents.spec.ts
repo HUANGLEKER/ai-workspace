@@ -25,7 +25,7 @@ describe('ConversationHeader inspector events', () => {
     app.mount(host)
     apps.push(app)
 
-    for (const label of ['检索设置', '引用', 'Artifact', 'Memory']) {
+    for (const label of ['检索设置', '引用', '内容产物', '记忆']) {
       ;(Array.from(host.querySelectorAll('button')).find((button) => button.textContent === label) as HTMLElement).click()
     }
     expect(opened).toEqual(['retrieval', 'citation', 'artifact', 'memory'])

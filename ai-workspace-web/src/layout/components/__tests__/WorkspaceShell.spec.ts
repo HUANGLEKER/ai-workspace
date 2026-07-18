@@ -46,7 +46,7 @@ describe('workspace shell accessibility', () => {
   it('keeps mobile labels visible when desktop rail is collapsed', async () => {
     const host = await mount(ProductRail, { collapsed: true, mobileOpen: true })
     const drawer = host.querySelector('[data-mobile-rail]')!
-    expect(drawer.textContent).toContain('Home')
+    expect(drawer.textContent).toContain('首页')
     expect(drawer.textContent).toContain('切换主题')
   })
 

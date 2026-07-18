@@ -48,9 +48,9 @@ export function useThinkingPhases() {
     clearTimers()
     thinking.value = true
     phases.value = [
-      { key: 'analyze', label: 'Analyzing Request', status: 'active' },
-      { key: 'retrieve', label: 'Retrieving Context', status: 'pending' },
-      { key: 'generate', label: 'Generating Response', status: 'pending' }
+      { key: 'analyze', label: '分析请求', status: 'active' },
+      { key: 'retrieve', label: '检索上下文', status: 'pending' },
+      { key: 'generate', label: '生成回答', status: 'pending' }
     ]
     timers.push(
       setTimeout(() => {

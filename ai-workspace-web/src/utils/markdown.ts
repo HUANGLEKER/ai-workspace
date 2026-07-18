@@ -37,7 +37,7 @@ md.renderer.rules.fence = (tokens, idx) => {
     `<div class="code-block__toolbar">` +
     `<span class="code-block__lang">${lang}</span>` +
     `<button type="button" class="code-block__copy" data-copy aria-label="复制代码">` +
-    `<span class="code-block__copy-text">Copy</span>` +
+    `<span class="code-block__copy-text">复制</span>` +
     `</button>` +
     `</div>` +
     `<pre><code class="language-${lang}">${code}</code></pre>` +

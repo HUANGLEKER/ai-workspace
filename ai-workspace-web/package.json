@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:language": "vitest run src/locales/__tests__/user-visible-language.spec.ts",
     "openapi:check": "node ../scripts/check-openapi-contract.mjs"
   },
   "dependencies": {

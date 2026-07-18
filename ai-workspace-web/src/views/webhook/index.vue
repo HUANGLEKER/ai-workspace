@@ -77,7 +77,7 @@ const eventRequest = createLatestRequest<{ records: WebhookEvent[]; total: numbe
 const mutations = createMutationGuard()
 const loading = endpointRequest.loading
 const eventsLoading = eventRequest.loading
-const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
+const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin 插件' }, { name: 'mcp', label: 'MCP 服务' }, { name: 'webhook', label: 'Webhook 回调' }]
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
 const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)

@@ -112,7 +112,7 @@ const artifact = useArtifactPanel()
 const inspector = createInspectorState()
 const inspectorSnapshot = inspector.snapshot
 const inspectorSources = computed(() => selectInspectorSources(liveSources.value, messages.value))
-const inspectorTitle = computed(() => ({ citation: '引用来源', artifact: 'Artifact', memory: '记忆摘要', retrieval: '检索上下文' }[inspectorSnapshot.value.kind ?? 'retrieval']))
+const inspectorTitle = computed(() => ({ citation: '引用来源', artifact: '内容产物', memory: '记忆摘要', retrieval: '检索上下文' }[inspectorSnapshot.value.kind ?? 'retrieval']))
 function closeInspector() { if (inspectorSnapshot.value.kind === 'artifact') artifact.close(); inspector.close() }
 function closeArtifactInspector() { artifact.close(); inspector.close() }
 function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => { liveSources.value = [] }, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }

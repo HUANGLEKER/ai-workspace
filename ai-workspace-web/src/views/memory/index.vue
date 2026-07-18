@@ -74,7 +74,7 @@ import { AppButton, AppEmpty, AppFormItem, AppInput, AppLoading, AppPagination, 
 import { buildMemoryPageParams, convergeMemoryPage, createMemoryMutationGuard, createMemoryWorkspaceState, toMemoryCreatePayload, toMemoryUpdatePayload } from './workspace'
 
 const memoryTypeOptions = [{ label: '全部类型', value: 'all' }, { label: '偏好', value: 'preference' }, { label: '画像', value: 'profile' }, { label: '项目', value: 'project' }, { label: '技能', value: 'skill' }, { label: '约束', value: 'constraint' }, { label: '决策', value: 'decision' }, { label: '会话', value: 'session' }]
-const scopeTypeOptions = [{ label: '全局', value: 'global' }, { label: 'Chat', value: 'chat' }, { label: 'RAG', value: 'rag' }, { label: 'Agent', value: 'agent' }, { label: 'Workflow', value: 'workflow' }, { label: '项目', value: 'project' }]
+const scopeTypeOptions = [{ label: '全局', value: 'global' }, { label: 'Chat 对话', value: 'chat' }, { label: 'RAG 检索', value: 'rag' }, { label: 'Agent 智能体', value: 'agent' }, { label: 'Workflow 工作流', value: 'workflow' }, { label: '项目', value: 'project' }]
 const statusOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: '1' }, { label: '已禁用', value: '0' }]
 const panel = createMemoryWorkspaceState()
 const mutations = createMemoryMutationGuard()

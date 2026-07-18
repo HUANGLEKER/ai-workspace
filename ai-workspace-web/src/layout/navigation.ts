@@ -50,17 +50,17 @@ export interface NavDomain {
 export const navDomains: NavDomain[] = [
   {
     id: 'home',
-    label: 'Home',
+    label: '首页',
     items: [{ path: '/dashboard', title: '仪表盘', icon: LayoutDashboard }]
   },
   {
     id: 'chat',
-    label: 'Chat',
+    label: '对话',
     items: [{ path: '/chat', title: 'AI 对话', icon: MessageSquare }]
   },
   {
     id: 'knowledge',
-    label: 'Knowledge',
+    label: '知识',
     items: [
       { path: '/knowledge/base', title: '知识库', icon: BookOpen },
       { path: '/knowledge/document', title: '文档管理', icon: FileSearch },
@@ -69,27 +69,27 @@ export const navDomains: NavDomain[] = [
   },
   {
     id: 'memory',
-    label: 'Memory',
+    label: '记忆',
     items: [{ path: '/memory', title: '记忆中心', icon: Brain }]
   },
   {
     id: 'agent',
-    label: 'Agent',
+    label: 'Agent 智能体',
     items: [
       { path: '/prompt', title: '提示词中心', icon: Sparkles },
-      { path: '/agent', title: 'Agent', icon: Cpu }
+      { path: '/agent', title: 'Agent 智能体', icon: Cpu }
     ]
   },
   {
     id: 'workflow',
-    label: 'Workflow',
+    label: 'Workflow 工作流',
     items: [
       { path: '/workflow', title: '工作流', icon: Workflow }
     ]
   },
   {
     id: 'evaluation',
-    label: 'Evaluation',
+    label: '评测',
     items: [
       { path: '/evaluation/dataset', title: '评测数据集', icon: BookOpen },
       { path: '/evaluation/experiment', title: '评测实验', icon: Activity }
@@ -97,7 +97,7 @@ export const navDomains: NavDomain[] = [
   },
   {
     id: 'extensions',
-    label: 'Extensions',
+    label: '扩展',
     items: [
       { path: '/file', title: '文件中心', icon: Folder },
       { path: '/tool', title: '工具中心', icon: Wrench },
@@ -108,7 +108,7 @@ export const navDomains: NavDomain[] = [
   },
   {
     id: 'observability',
-    label: 'Observability',
+    label: '可观测性',
     items: [
       { path: '/observability', title: '调用观测', icon: BarChart3 },
       { path: '/monitor', title: '系统监控', icon: Activity, admin: true }
@@ -116,7 +116,7 @@ export const navDomains: NavDomain[] = [
   },
   {
     id: 'system',
-    label: 'System',
+    label: '系统',
     admin: true,
     items: [
       { path: '/system/user', title: '用户管理', icon: Users },

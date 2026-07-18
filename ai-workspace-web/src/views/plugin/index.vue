@@ -1,15 +1,15 @@
 <template>
   <PageShell>
-    <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Upload" @click="openImport">导入 Manifest</AppButton></template></PageHeader>
+    <PageHeader title="扩展中心" description="统一管理工具、Plugin、MCP 服务与 Webhook。"><template #actions><AppButton variant="primary" :icon="Upload" @click="openImport">导入清单</AppButton></template></PageHeader>
     <AppTabs model-value="plugins" :tabs="extensionTabs" @change="navigateExtension" />
     <PageToolbar>
       <AppSearch v-model="keyword" placeholder="搜索 Plugin 名称或描述" class="!w-72 max-w-72" />
       <AppSelect v-model="statusFilter" :options="statusOptions" />
     </PageToolbar>
 
-    <ContentSection title="Plugin" description="导入经过校验的 Manifest 并生成工具。">
+    <ContentSection title="Plugin 插件" description="导入经过校验的插件清单并生成工具。">
       <div v-if="requestState.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ requestState.error.value }} <AppButton size="sm" variant="ghost" @click="load">重试</AppButton></div>
-      <AppTable :columns="columns" :data="filteredPlugins" :loading="loading" :empty-text="plugins.length ? '没有匹配的 Plugin' : '还没有插件，点击右上角导入 Manifest'">
+      <AppTable :columns="columns" :data="filteredPlugins" :loading="loading" :empty-text="plugins.length ? '没有匹配的 Plugin 插件' : '还没有插件，点击右上角导入清单'">
         <template #cell-status="{ row }">
           <AppTag :variant="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '禁用' }}</AppTag>
         </template>
@@ -24,8 +24,8 @@
       </AppTable>
     </ContentSection>
 
-    <AppDialog v-model="dialogVisible" title="导入 Plugin Manifest" width="720px">
-      <AppFormItem label="Manifest JSON" required>
+    <AppDialog v-model="dialogVisible" title="导入 Plugin 插件清单" width="720px">
+      <AppFormItem label="清单 JSON" required>
         <AppTextarea v-model="manifestText" :rows="16" placeholder='{"name":"github","version":"1.0.0","tools":[...]}' />
       </AppFormItem>
       <template #footer>
@@ -51,7 +51,7 @@ const router = useRouter()
 const requestState = createLatestRequest<Plugin[]>()
 const mutations = createMutationGuard()
 const loading = requestState.loading
-const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin' }, { name: 'mcp', label: 'MCP' }, { name: 'webhook', label: 'Webhook' }]
+const extensionTabs = [{ name: 'tools', label: '工具' }, { name: 'plugins', label: 'Plugin 插件' }, { name: 'mcp', label: 'MCP 服务' }, { name: 'webhook', label: 'Webhook 回调' }]
 const extensionRoutes: Record<string, string> = { tools: '/tool', plugins: '/plugin', mcp: '/mcp', webhook: '/webhook' }
 const navigateExtension = (name: string) => router.push(extensionRoutes[name]!)
 const submitting = ref(false)
@@ -88,7 +88,7 @@ function openImport() {
   manifestText.value = JSON.stringify({
     name: 'github',
     version: '1.0.0',
-    description: 'GitHub integration',
+    description: 'GitHub 集成',
     auth: { type: 'api_key', fields: ['GITHUB_TOKEN'] },
     tools: [
       {
@@ -106,7 +106,7 @@ async function handleImport() {
   try {
     manifest = parsePluginManifest(manifestText.value)
   } catch (error) {
-    toast.warning(error instanceof Error ? error.message : 'Manifest 校验失败')
+    toast.warning(error instanceof Error ? error.message : '插件清单校验失败')
     return
   }
   await mutations.run('plugin:import', async (ticket) => {

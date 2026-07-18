@@ -60,7 +60,7 @@ function feedback(btn: HTMLElement, failed = false) {
   label.textContent = failed ? 'Failed' : 'Copied!'
   btn.classList.add('code-block__copy--done')
   setTimeout(() => {
-    label.textContent = 'Copy'
+    label.textContent = '复制'
     btn.classList.remove('code-block__copy--done')
   }, 1500)
 }

@@ -80,7 +80,7 @@ const router = createRouter({
           path: 'agent',
           name: 'Agent',
           component: () => import('@/views/agent/index.vue'),
-          meta: { title: 'Agent', domain: 'agent' }
+          meta: { title: 'Agent 智能体', domain: 'agent' }
         },
         {
           path: 'tool',

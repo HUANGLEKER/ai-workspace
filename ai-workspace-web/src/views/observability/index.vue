@@ -66,7 +66,7 @@ const tabs=[{label:'概览',name:'overview'},{label:'调用',name:'calls'},{labe
 const activeTab=computed(()=>['overview','calls','cost','audit'].includes(String(route.query.tab))?String(route.query.tab):'overview')
 const selectTab=(value:string|number)=>value==='monitor'?router.push('/monitor'):router.replace({query:{...route.query,tab:String(value)}})
 const today=localDateKey(), filters=reactive({from:today,to:today,module:'all',status:'all'})
-const moduleOptions=[{label:'全部模块',value:'all'},{label:'Chat',value:'chat'},{label:'RAG',value:'rag'},{label:'Agent',value:'agent'},{label:'Workflow',value:'workflow'}],statusOptions=[{label:'全部状态',value:'all'},{label:'SUCCESS',value:'SUCCESS'},{label:'FAILED',value:'FAILED'}]
+const moduleOptions=[{label:'全部模块',value:'all'},{label:'Chat 对话',value:'chat'},{label:'RAG 检索',value:'rag'},{label:'Agent 智能体',value:'agent'},{label:'Workflow 工作流',value:'workflow'}],statusOptions=[{label:'全部状态',value:'all'},{label:'成功',value:'SUCCESS'},{label:'失败',value:'FAILED'}]
 const emptySummary:CostSummary={totalCalls:0,errorCalls:0,totalTokens:0,totalCost:0,avgLatency:0,errorRate:0,successRate:0,byDate:[],byModel:[],byModule:[]}
 const summary=ref(emptySummary),ranking=ref<CostSummaryBucket[]>([]),calls=ref<LLMCallLog[]>([]),audits=ref<AuditLog[]>([]),prices=ref<ModelPrice[]>([])
 const summaryRequest=createLatestResource<CostSummary>(),rankingRequest=createLatestResource<CostSummaryBucket[]>(),callsRequest=createLatestResource<Awaited<ReturnType<typeof pageLLMCallLogs>>>(),auditRequest=createLatestResource<Awaited<ReturnType<typeof pageAuditLogs>>>(),pricesRequest=createLatestResource<ModelPrice[]>()
