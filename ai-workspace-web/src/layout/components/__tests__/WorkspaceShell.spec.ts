@@ -73,10 +73,13 @@ describe('workspace shell accessibility', () => {
     expect(host.querySelector('[aria-label="折叠产品导航"]')).not.toBeNull()
   })
 
-  it('reports unknown service state and labels the account menu', async () => {
-    const host = await mount(GlobalHeader, { title: '工作台' })
-    expect(host.textContent).toContain('状态未知')
-    expect(host.querySelector('[aria-label="账户菜单"]')).not.toBeNull()
+  it('shows the resolved service state and hides unavailable health checks', async () => {
+    const healthy = await mount(GlobalHeader, { title: '工作台', serviceHealthy: true })
+    expect(healthy.textContent).toContain('服务正常')
+
+    const unavailable = await mount(GlobalHeader, { title: '工作台', showServiceStatus: false })
+    expect(unavailable.textContent).not.toContain('状态未知')
+    expect(healthy.querySelector('[aria-label="账户菜单"]')).not.toBeNull()
   })
 
   it('keeps profile access in the account menu', async () => {
