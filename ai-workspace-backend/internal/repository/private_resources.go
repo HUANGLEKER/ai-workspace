@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -85,6 +86,7 @@ type WorkflowRepository interface {
 	ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error)
 	FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error)
 	SaveApproval(approval *model.WorkflowApproval) error
+	DecideApproval(approvalID, approverID int64, status, comment string) error
 }
 
 type agentRepo struct{ repo OwnedRepository[model.Agent] }
@@ -337,9 +339,7 @@ func (r *workflowRepo) CreateApproval(approval *model.WorkflowApproval) error {
 }
 
 func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error) {
-	q := r.db.Model(&model.WorkflowApproval{}).
-		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
-		Where("workflow_run.user_id = ?", userID)
+	q := r.db.Model(&model.WorkflowApproval{}).Where("approver_id = ?", userID)
 	if status != "" {
 		q = q.Where("workflow_approval.status = ?", status)
 	}
@@ -350,10 +350,7 @@ func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.Workf
 
 func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error) {
 	var approval model.WorkflowApproval
-	err := r.db.Model(&model.WorkflowApproval{}).
-		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
-		Where("workflow_approval.id = ? AND workflow_run.user_id = ?", approvalID, userID).
-		First(&approval).Error
+	err := r.db.Where("id = ? AND approver_id = ?", approvalID, userID).First(&approval).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, common.ErrNotFound("workflow approval")
 	}
@@ -362,4 +359,42 @@ func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.Workf
 
 func (r *workflowRepo) SaveApproval(approval *model.WorkflowApproval) error {
 	return r.db.Save(approval).Error
+}
+
+func (r *workflowRepo) DecideApproval(approvalID, approverID int64, status, comment string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var approval model.WorkflowApproval
+		if err := tx.Where("id = ? AND approver_id = ?", approvalID, approverID).First(&approval).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("workflow approval")
+			}
+			return err
+		}
+		result := tx.Model(&model.WorkflowApproval{}).
+			Where("id = ? AND status = ?", approvalID, model.WorkflowApprovalStatusPending).
+			Updates(map[string]any{"status": status, "comment": comment})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.NewBizError(common.CodeBadRequest, "审批已处理")
+		}
+		runValues := map[string]any{"end_time": time.Now()}
+		if status == model.WorkflowApprovalStatusRejected {
+			runValues["status"] = model.WorkflowRunStatusFailed
+			runValues["error_msg"] = "审批拒绝: " + comment
+		} else {
+			runValues["status"] = model.WorkflowRunStatusSuccess
+		}
+		runResult := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND status = ?", approval.RunID, model.WorkflowRunStatusApprovalRequired).
+			Updates(runValues)
+		if runResult.Error != nil {
+			return runResult.Error
+		}
+		if runResult.RowsAffected != 1 {
+			return common.NewBizError(common.CodeBadRequest, "工作流运行状态已变化")
+		}
+		return nil
+	})
 }

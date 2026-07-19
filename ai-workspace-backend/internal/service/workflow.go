@@ -187,31 +187,7 @@ func (s *WorkflowService) Reject(approvalID, userID int64, comment string) error
 }
 
 func (s *WorkflowService) updateApproval(approvalID, userID int64, status, comment string) error {
-	approval, err := s.repo.FindApprovalOwned(approvalID, userID)
-	if err != nil {
-		return err
-	}
-	if approval.Status != model.WorkflowApprovalStatusPending {
-		return common.NewBizError(common.CodeBadRequest, "审批已处理")
-	}
-	approval.Status = status
-	approval.Comment = comment
-	if err = s.repo.SaveApproval(approval); err != nil {
-		return err
-	}
-	run, err := s.repo.FindRunOwned(approval.RunID, userID)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	if status == model.WorkflowApprovalStatusRejected {
-		run.Status = model.WorkflowRunStatusFailed
-		run.ErrorMsg = "审批拒绝: " + comment
-	} else {
-		run.Status = model.WorkflowRunStatusSuccess
-	}
-	run.EndTime = &now
-	return s.repo.SaveRun(run)
+	return s.repo.DecideApproval(approvalID, userID, status, comment)
 }
 
 func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) error {
