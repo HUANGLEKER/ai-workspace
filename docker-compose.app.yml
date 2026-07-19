@@ -10,6 +10,13 @@ services:
     volumes:
       # 容器内使用 Docker 专用配置，主机名指向 compose 服务名。
       - ./ai-workspace-backend/config.docker.yaml:/app/config.yaml:ro
+    environment:
+      APP_JWT_SECRET: ${APP_JWT_SECRET:?APP_JWT_SECRET is required}
+      APP_SECURITY_SECRET_KEY: ${APP_SECURITY_SECRET_KEY:?APP_SECURITY_SECRET_KEY is required}
+      # Existing mysql-data volumes keep their current root password; this must match it.
+      APP_DATABASE_DSN: "root:${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}@tcp(mysql:3306)/ai_workspace?charset=utf8mb4&parseTime=True&loc=Local"
+      APP_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      APP_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
     restart: unless-stopped
     networks:
       - ai-workspace-net
