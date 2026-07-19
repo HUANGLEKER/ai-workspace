@@ -141,6 +141,13 @@ async def _agent_events(req: AgentRunRequest):
     for _ in range(MAX_ITERATIONS):
         ai = await runnable.ainvoke(messages)
         messages.append(ai)
+        usage = getattr(ai, "usage_metadata", None) or {}
+        if usage:
+            yield ("usage", {
+                "prompt_tokens": int(usage.get("input_tokens") or 0),
+                "completion_tokens": int(usage.get("output_tokens") or 0),
+                "total_tokens": int(usage.get("total_tokens") or 0),
+            })
         if ai.content:
             output = ai.content if isinstance(ai.content, str) else str(ai.content)
             yield ("step", {"type": "llm", "content": output})
@@ -177,7 +184,7 @@ async def run_agent(req: AgentRunRequest) -> AgentRunResponse:
     async for kind, payload in _agent_events(req):
         if kind == "step":
             steps.append(payload)
-        else:
+        elif kind == "answer":
             output = payload
     return AgentRunResponse(session_id=req.session_id, output=output, steps=steps)
 
@@ -193,6 +200,8 @@ async def run_agent_stream(req: AgentRunRequest):
             async for kind, payload in _agent_events(req):
                 if kind == "step":
                     frame = {"type": "step", "session_id": req.session_id, "step": payload}
+                elif kind == "usage":
+                    frame = {"type": "usage", "session_id": req.session_id, **payload}
                 else:
                     frame = {"type": "answer", "session_id": req.session_id, "output": payload}
                 yield f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"

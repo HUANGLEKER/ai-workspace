@@ -179,6 +179,7 @@ func RunAgentStream(c *gin.Context) {
 
 	start := time.Now()
 	answer := ""
+	var promptTokens, completionTokens int64
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
@@ -186,11 +187,19 @@ func RunAgentStream(c *gin.Context) {
 		// step / answer / error / [DONE] 帧统一透传，由前端 streamSSE.extract 分拣
 		if strings.HasPrefix(line, "data: ") {
 			var frame struct {
-				Type   string `json:"type"`
-				Output string `json:"output"`
+				Type             string `json:"type"`
+				Output           string `json:"output"`
+				PromptTokens     int64  `json:"prompt_tokens"`
+				CompletionTokens int64  `json:"completion_tokens"`
 			}
-			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil && frame.Type == "answer" {
-				answer = frame.Output
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil {
+				if frame.Type == "answer" {
+					answer = frame.Output
+				}
+				if frame.Type == "usage" {
+					promptTokens += frame.PromptTokens
+					completionTokens += frame.CompletionTokens
+				}
 			}
 		}
 		fmt.Fprintf(w, "%s\n\n", line)
@@ -217,11 +226,13 @@ func RunAgentStream(c *gin.Context) {
 		zap.L().Warn("保存 Agent 流式运行结果失败", zap.Int64("runId", streamRun.ID), zap.Error(err))
 	}
 	recordLLMCall(ctx, service.LLMCallInput{
-		UserID:    userID,
-		Module:    "agent",
-		ModelName: modelName,
-		LatencyMS: time.Since(start).Milliseconds(),
-		Status:    observabilityStatus(streamErr, ctx),
-		ErrorMsg:  observabilityError(streamErr, ctx),
+		UserID:           userID,
+		Module:           "agent",
+		ModelName:        modelName,
+		PromptTokens:     promptTokens,
+		CompletionTokens: completionTokens,
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(streamErr, ctx),
+		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 }
