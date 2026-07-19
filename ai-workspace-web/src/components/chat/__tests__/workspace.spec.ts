@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { createInspectorState, groupConversations, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '../workspace'
+import { describe, expect, it, vi } from 'vitest'
+import { createInspectorState, groupConversations, openWelcomePrompt, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '../workspace'
 
 describe('groupConversations', () => {
   it('groups recent conversations into stable time sections', () => {
@@ -39,6 +39,52 @@ describe('conversation context coordination', () => {
     const live = [{ document_id: 'live' }] as any
     expect(selectInspectorSources(live, [{ sources: old }, {}, { sources: latest }])).toBe(live)
     expect(selectInspectorSources([], [{ sources: old }, {}, { sources: latest }])).toBe(latest)
+  })
+})
+
+describe('welcome prompt coordination', () => {
+  it('creates and selects a session before exposing a welcome prompt', async () => {
+    const calls: string[] = []
+
+    await openWelcomePrompt('帮我规划接口', {
+      available: true,
+      createSession: async () => { calls.push('create'); return { id: 7 } },
+      selectSession: async (session) => { calls.push(`select:${session.id}`) },
+      setPrompt: (prompt) => { calls.push(`prompt:${prompt}`) },
+      onUnavailable: () => calls.push('unavailable')
+    })
+
+    expect(calls).toEqual(['create', 'select:7', 'prompt:帮我规划接口'])
+  })
+
+  it('reports an unavailable prerequisite without creating a session', async () => {
+    const calls: string[] = []
+    const created = vi.fn()
+
+    await openWelcomePrompt('基于知识库回答', {
+      available: false,
+      createSession: created,
+      selectSession: async () => {},
+      setPrompt: () => {},
+      onUnavailable: () => calls.push('unavailable')
+    })
+
+    expect(created).not.toHaveBeenCalled()
+    expect(calls).toEqual(['unavailable'])
+  })
+
+  it('does not expose the prompt when session creation fails', async () => {
+    const setPrompt = vi.fn()
+
+    await expect(openWelcomePrompt('总结文档', {
+      available: true,
+      createSession: async () => { throw new Error('offline') },
+      selectSession: async () => {},
+      setPrompt,
+      onUnavailable: () => {}
+    })).rejects.toThrow('offline')
+
+    expect(setPrompt).not.toHaveBeenCalled()
   })
 })
 

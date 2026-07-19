@@ -12,7 +12,7 @@
       /><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton></template>
       </ConversationSidebar>
     </template>
-    <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="inputText = $event" />
+    <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="handleWelcomePrompt" />
     <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" show-retrieval :show-citation="inspectorSources.length > 0" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-retrieval="inspector.open('retrieval')" @open-citation="inspector.open('citation')" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
@@ -79,7 +79,7 @@ import { extractMemory, type MemoryReference } from '@/api/memory'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
 import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
 import CitationPanel from '@/components/chat/CitationPanel.vue'
-import { createInspectorState, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '@/components/chat/workspace'
+import { createInspectorState, openWelcomePrompt, resetConversationContext, selectInspectorSources, shouldResetDeletedSession } from '@/components/chat/workspace'
 import { useRagStore } from '@/stores/rag'
 import { AppButton, AppSelect, toast, confirm } from '@/components/ui'
 import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
@@ -206,6 +206,20 @@ async function handleCreateSession() {
   try {
     const session = await ragStore.createSession()
     selectSession(session)
+  } catch {
+    toast.error('创建问答失败')
+  }
+}
+
+async function handleWelcomePrompt(prompt: string) {
+  try {
+    await openWelcomePrompt(prompt, {
+      available: !!selectedKbId.value,
+      createSession: ragStore.createSession,
+      selectSession,
+      setPrompt: (value) => { inputText.value = value },
+      onUnavailable: () => toast.warning('请先选择知识库')
+    })
   } catch {
     toast.error('创建问答失败')
   }

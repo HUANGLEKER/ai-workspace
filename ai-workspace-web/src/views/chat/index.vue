@@ -18,7 +18,7 @@
       </ConversationSidebar>
     </template>
     <template #workspace>
-      <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="inputText = $event" />
+      <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="handleWelcomePrompt" />
       <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
@@ -93,7 +93,7 @@ import WelcomeWorkspace from '@/components/chat/WelcomeWorkspace.vue'
 import ConversationMessages from '@/components/chat/ConversationMessages.vue'
 import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
-import { createInspectorState, resetConversationContext, shouldResetDeletedSession } from '@/components/chat/workspace'
+import { createInspectorState, openWelcomePrompt, resetConversationContext, shouldResetDeletedSession } from '@/components/chat/workspace'
 import UnifiedComposer from '@/components/chat/UnifiedComposer.vue'
 import { useStreamingMarkdown } from '@/composables/useStreamingMarkdown'
 import { useThinkingPhases } from '@/composables/useThinkingPhases'
@@ -195,6 +195,20 @@ async function handleCreateSession() {
   try {
     const session = await chatStore.createSession()
     selectSession(session)
+  } catch {
+    toast.error('创建对话失败')
+  }
+}
+
+async function handleWelcomePrompt(prompt: string) {
+  try {
+    await openWelcomePrompt(prompt, {
+      available: true,
+      createSession: chatStore.createSession,
+      selectSession,
+      setPrompt: (value) => { inputText.value = value },
+      onUnavailable: () => {}
+    })
   } catch {
     toast.error('创建对话失败')
   }

@@ -27,6 +27,24 @@ export function resetConversationContext(actions: { clearMemory: () => void; cle
   actions.resetInspector()
 }
 
+export interface WelcomePromptActions<T> {
+  available: boolean
+  createSession: () => Promise<T>
+  selectSession: (session: T) => Promise<void>
+  setPrompt: (prompt: string) => void
+  onUnavailable: () => void
+}
+
+export async function openWelcomePrompt<T>(prompt: string, actions: WelcomePromptActions<T>) {
+  if (!actions.available) {
+    actions.onUnavailable()
+    return
+  }
+  const session = await actions.createSession()
+  await actions.selectSession(session)
+  actions.setPrompt(prompt)
+}
+
 export function shouldResetDeletedSession(currentId: number | null | undefined, deletedId: number) {
   return currentId != null && currentId === deletedId
 }
