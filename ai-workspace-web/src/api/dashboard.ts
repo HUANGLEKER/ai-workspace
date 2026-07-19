@@ -24,6 +24,9 @@ export interface DashboardStats {
 export const getDashboardStats = () =>
   request.get<unknown, DashboardStats>('/dashboard/stats')
 
+export const getDashboardSystemStats = () =>
+  request.get<unknown, DashboardStats>('/dashboard/system-stats')
+
 export interface DashboardKPI { key: string; label: string; value: number }
 export interface DashboardRecentItem { id: number; title: string; updatedAt: string; path: string }
 export interface DashboardActivity { resourceId: number; type: string; title: string; occurredAt: string; path: string }

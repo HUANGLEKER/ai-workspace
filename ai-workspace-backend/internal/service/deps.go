@@ -65,6 +65,10 @@ func (minioStore) PresignedURL(ctx context.Context, objectName string, expiry ti
 // Init 组装全部 service 单例，必须在 database/redis/fastapi/minio 初始化之后调用。
 func Init() {
 	db := database.DB
+	sqlDB, err := db.DB()
+	if err != nil {
+		panic("获取数据库连接池失败: " + err.Error())
+	}
 	ChatSvc = NewChatService(db, fastapi.Client)
 	RagSvc = NewRagService(db)
 	KBSvc = NewKBService(db, fastapi.Client, minioStore{})
@@ -83,6 +87,6 @@ func Init() {
 	UsageSvc = NewUsageService(db)
 	ObservabilitySvc = NewObservabilityService(db)
 	FileSvc = NewFileService(db, minioStore{})
-	MonitorSvc = NewMonitorService(fastapi.Client.BaseURL(), redisPkg.Client)
+	MonitorSvc = NewMonitorService(fastapi.Client.BaseURL(), redisPkg.Client, sqlDB)
 	EvalSvc = NewEvalService(db, fastapi.Client)
 }

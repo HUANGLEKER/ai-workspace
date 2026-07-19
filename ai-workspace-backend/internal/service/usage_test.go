@@ -91,3 +91,26 @@ func TestUserTotals(t *testing.T) {
 		t.Fatalf("期望 total=140 today=40，实际 total=%d today=%d", total, today)
 	}
 }
+
+func TestSystemTotalsIncludesEveryLLMModule(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.AutoMigrate(&model.LLMCallLog{}); err != nil {
+		t.Fatalf("迁移 llm_call_log 失败: %v", err)
+	}
+	logs := []model.LLMCallLog{
+		{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: 10, CompletionTokens: 5, Status: "SUCCESS"},
+		{UserID: userB, Module: "rag", ModelName: "m1", PromptTokens: 20, CompletionTokens: 7, Status: "SUCCESS"},
+		{UserID: userB, Module: "workflow", ModelName: "m2", PromptTokens: 30, CompletionTokens: 8, Status: "SUCCESS"},
+	}
+	if err := db.Create(&logs).Error; err != nil {
+		t.Fatalf("写入调用日志失败: %v", err)
+	}
+
+	total, today, err := NewUsageService(db).SystemTotals()
+	if err != nil {
+		t.Fatalf("查询系统用量失败: %v", err)
+	}
+	if total != 80 || today != 80 {
+		t.Fatalf("期望 total=today=80，实际 total=%d today=%d", total, today)
+	}
+}

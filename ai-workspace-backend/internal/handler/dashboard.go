@@ -23,6 +23,16 @@ func DashboardStats(c *gin.Context) {
 	common.OK(c, stats)
 }
 
+// DashboardSystemStats GET /api/dashboard/system-stats — 返回管理员可见的全系统统计数据
+func DashboardSystemStats(c *gin.Context) {
+	stats, err := service.DashboardSvc.GetSystemStats()
+	if err != nil {
+		common.ServerError(c, err.Error())
+		return
+	}
+	common.OK(c, stats)
+}
+
 func DashboardWorkspace(c *gin.Context) {
 	workspace, err := service.DashboardSvc.GetWorkspace(middleware.CurrentUserID(c))
 	if err != nil {

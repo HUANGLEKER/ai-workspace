@@ -17,6 +17,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DashboardStatsResponse'
+  /api/dashboard/system-stats:
+    get:
+      summary: Get administrator system-wide dashboard statistics
+      description: Requires the administrator role.
+      tags: [Dashboard]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Standard result containing system-wide dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardStatsResponse'
+        '403':
+          description: Administrator role required
   /api/dashboard/workspace:
     get:
       summary: Get current user dashboard workspace

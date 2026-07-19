@@ -19,6 +19,10 @@ type DashboardRepository interface {
 	RecentKnowledgeBases(userID int64, limit int) ([]model.KbKnowledgeBase, error)
 	RecentWorkflows(userID int64, limit int) ([]model.Workflow, error)
 	RecentAgents(userID int64, limit int) ([]model.Agent, error)
+	CountAllTodaySessions(start time.Time) (int64, error)
+	CountAllKnowledgeBases() (int64, error)
+	CountAllDocuments() (int64, error)
+	CountAllFiles() (int64, error)
 }
 
 func (r *gormDashboardRepo) CountAgents(userID int64) (int64, error) {
@@ -50,6 +54,30 @@ type gormDashboardRepo struct {
 
 func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 	return &gormDashboardRepo{db: db}
+}
+
+func (r *gormDashboardRepo) CountAllTodaySessions(start time.Time) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.ChatSession{}).Where("create_time >= ?", start).Count(&count).Error
+	return count, err
+}
+
+func (r *gormDashboardRepo) CountAllKnowledgeBases() (int64, error) {
+	var count int64
+	err := r.db.Model(&model.KbKnowledgeBase{}).Count(&count).Error
+	return count, err
+}
+
+func (r *gormDashboardRepo) CountAllDocuments() (int64, error) {
+	var count int64
+	err := r.db.Model(&model.KbDocument{}).Count(&count).Error
+	return count, err
+}
+
+func (r *gormDashboardRepo) CountAllFiles() (int64, error) {
+	var count int64
+	err := r.db.Model(&model.FileInfo{}).Count(&count).Error
+	return count, err
 }
 
 func (r *gormDashboardRepo) CountTodaySessions(userID int64, start time.Time) (int64, error) {

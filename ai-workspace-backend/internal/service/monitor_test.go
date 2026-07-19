@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,59 @@ import (
 	"github.com/aiworkspace/backend/internal/config"
 	goredis "github.com/redis/go-redis/v9"
 )
+
+type fakeDatabasePinger struct{ err error }
+
+func (f fakeDatabasePinger) PingContext(context.Context) error { return f.err }
+
+type deadlineDatabasePinger struct{ sawDeadline bool }
+
+func (f *deadlineDatabasePinger) PingContext(ctx context.Context) error {
+	_, f.sawDeadline = ctx.Deadline()
+	return errors.New("user:secret@private-db:3306 unavailable")
+}
+
+func TestMonitorHealthIncludesMySQL(t *testing.T) {
+	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
+	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
+	services := svc.GetServiceHealth()
+	for _, item := range services {
+		if item.Name == "MySQL" {
+			if item.Status != "UP" {
+				t.Fatalf("MySQL status=%q, want UP", item.Status)
+			}
+			return
+		}
+	}
+	t.Fatal("健康状态缺少 MySQL")
+}
+
+func TestMonitorHealthReportsMySQLDown(t *testing.T) {
+	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
+	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{err: errors.New("database unavailable")})
+	services := svc.GetServiceHealth()
+	for _, item := range services {
+		if item.Name == "MySQL" {
+			if item.Status != "DOWN" || item.Message != "数据库连接不可用" {
+				t.Fatalf("MySQL DOWN 映射错误: %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("健康状态缺少 MySQL")
+}
+
+func TestMonitorMySQLProbeUsesDeadlineAndHidesConnectionDetails(t *testing.T) {
+	pinger := &deadlineDatabasePinger{}
+	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), pinger)
+	result := svc.checkDatabase()
+	if !pinger.sawDeadline {
+		t.Fatal("MySQL PingContext 必须携带 deadline")
+	}
+	if strings.Contains(result.Message, "secret") || strings.Contains(result.Message, "private-db") {
+		t.Fatalf("响应泄露连接信息: %q", result.Message)
+	}
+}
 
 func TestGetServiceHealthIncludesMeiliSearch(t *testing.T) {
 	fastAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -40,7 +95,7 @@ func TestGetServiceHealthIncludesMeiliSearch(t *testing.T) {
 		},
 	}
 
-	svc := NewMonitorService(fastAPI.URL, goredis.NewClient(&goredis.Options{Addr: config.Global.Redis.Addr}))
+	svc := NewMonitorService(fastAPI.URL, goredis.NewClient(&goredis.Options{Addr: config.Global.Redis.Addr}), fakeDatabasePinger{})
 	services := svc.GetServiceHealth()
 
 	names := make([]string, 0, len(services))

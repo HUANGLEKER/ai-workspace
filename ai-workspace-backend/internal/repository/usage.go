@@ -21,6 +21,18 @@ type UsageRepository interface {
 	ReplaceDay(date string, rows []DailyUsageRow) error
 	HistoricalTokens(userID int64, today string) (int64, error)
 	TodayTokens(userID int64, start, end time.Time) (int64, error)
+	SystemTokens(start, end time.Time) (total int64, today int64, err error)
+}
+
+func (r *gormUsageRepo) SystemTokens(start, end time.Time) (total int64, today int64, err error) {
+	if err = r.db.Model(&model.LLMCallLog{}).
+		Select("COALESCE(SUM(prompt_tokens + completion_tokens), 0)").Scan(&total).Error; err != nil {
+		return 0, 0, err
+	}
+	err = r.db.Model(&model.LLMCallLog{}).
+		Where("create_time >= ? AND create_time < ?", start, end).
+		Select("COALESCE(SUM(prompt_tokens + completion_tokens), 0)").Scan(&today).Error
+	return total, today, err
 }
 
 type gormUsageRepo struct {

@@ -11,6 +11,7 @@ import (
 	"github.com/shirou/gopsutil/v3/cpu"
 	"github.com/shirou/gopsutil/v3/disk"
 	"github.com/shirou/gopsutil/v3/mem"
+	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/config"
 	goredis "github.com/redis/go-redis/v9"
@@ -23,11 +24,16 @@ var MonitorSvc *MonitorService
 type MonitorService struct {
 	aiBaseURL string
 	redis     *goredis.Client
+	database  DatabasePinger
+}
+
+type DatabasePinger interface {
+	PingContext(context.Context) error
 }
 
 // NewMonitorService 构造服务
-func NewMonitorService(aiBaseURL string, redisClient *goredis.Client) *MonitorService {
-	return &MonitorService{aiBaseURL: aiBaseURL, redis: redisClient}
+func NewMonitorService(aiBaseURL string, redisClient *goredis.Client, database DatabasePinger) *MonitorService {
+	return &MonitorService{aiBaseURL: aiBaseURL, redis: redisClient, database: database}
 }
 
 // ServerInfo 服务器运行时指标快照，对应 Spring Boot ServerInfoVO
@@ -131,6 +137,7 @@ func (s *MonitorService) GetServerInfo() ServerInfo {
 func (s *MonitorService) GetServiceHealth() []ServiceHealth {
 	cfg := config.Global
 	services := []ServiceHealth{
+		s.checkDatabase(),
 		s.checkRedis(),
 		checkHTTP("FastAPI", s.aiBaseURL+"/health"),
 		checkHTTP("MinIO", fmt.Sprintf("http://%s/minio/health/live", cfg.MinIO.Endpoint)),
@@ -139,6 +146,19 @@ func (s *MonitorService) GetServiceHealth() []ServiceHealth {
 		services = append(services, checkHTTP("MeiliSearch", strings.TrimRight(cfg.MeiliSearch.URL, "/")+"/health"))
 	}
 	return services
+}
+
+func (s *MonitorService) checkDatabase() ServiceHealth {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := s.database.PingContext(ctx)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		zap.L().Warn("MySQL 健康探测失败", zap.Error(err))
+		return ServiceHealth{Name: "MySQL", Status: "DOWN", Latency: latency, Message: "数据库连接不可用"}
+	}
+	return ServiceHealth{Name: "MySQL", Status: "UP", Latency: latency}
 }
 
 // checkRedis 用 PING 命令探测 Redis 健康状态

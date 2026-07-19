@@ -68,11 +68,13 @@ describe('dashboard view model', () => {
     })
   })
 
-  it('treats UP without probe evidence as unprobed instead of online', () => {
-    expect(mapDashboardService({ key: 'mysql', label: 'MySQL', status: 'UP' })).toMatchObject({
-      displayStatus: 'UNKNOWN',
-      statusLabel: '状态未探测',
-      reportLabel: '后端报告：UP'
+  it('preserves real health probe states', () => {
+    expect(mapDashboardService({ name: 'MySQL', target: '', status: 'UP', latency: 3, message: null })).toMatchObject({
+      key: 'mysql',
+      displayStatus: 'UP',
+      statusLabel: '正常',
+      reportLabel: '探测延迟：3 ms'
     })
+    expect(mapDashboardService({ name: 'Redis', target: '', status: 'DOWN', latency: 8, message: 'offline' })).toMatchObject({ displayStatus: 'DOWN', statusLabel: '异常' })
   })
 })

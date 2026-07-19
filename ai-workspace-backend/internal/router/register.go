@@ -191,6 +191,10 @@ func registerDashboardRoutes(rg *gin.RouterGroup) {
 	rg.GET("/dashboard/workspace", handler.DashboardWorkspace)
 }
 
+func registerDashboardAdminRoutes(rg *gin.RouterGroup) {
+	rg.GET("/dashboard/system-stats", handler.DashboardSystemStats)
+}
+
 func registerMonitorRoutes(rg *gin.RouterGroup) {
 	g := rg.Group("/monitor")
 	g.GET("/server", handler.MonitorServer)

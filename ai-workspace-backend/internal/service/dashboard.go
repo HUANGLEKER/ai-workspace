@@ -131,6 +131,32 @@ func (s *DashboardService) GetStats(userID int64) (DashboardStats, error) {
 	}, nil
 }
 
+func (s *DashboardService) GetSystemStats() (DashboardStats, error) {
+	now := time.Now()
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	todaySessions, err := s.repo.CountAllTodaySessions(startOfToday)
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	kbCount, err := s.repo.CountAllKnowledgeBases()
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	docCount, err := s.repo.CountAllDocuments()
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	fileCount, err := s.repo.CountAllFiles()
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	tokenTotal, todayTokens, err := UsageSvc.SystemTotals()
+	if err != nil {
+		return DashboardStats{}, err
+	}
+	return DashboardStats{TodaySessions: todaySessions, KbCount: kbCount, DocCount: docCount, FileCount: fileCount, TokenTotal: tokenTotal, TodayTokens: todayTokens}, nil
+}
+
 func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error) {
 	stats, err := s.GetStats(userID)
 	if err != nil {
@@ -180,6 +206,5 @@ func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error
 	if len(workspace.Activities) > 8 {
 		workspace.Activities = workspace.Activities[:8]
 	}
-	workspace.SystemStatus = []DashboardSystemStatus{{Key: "mysql", Label: "MySQL", Status: "UP"}, {Key: "redis", Label: "Redis", Status: "UNKNOWN"}, {Key: "embedding", Label: "Embedding", Status: "UNKNOWN"}, {Key: "vectorIndex", Label: "Vector index", Status: "UNKNOWN"}, {Key: "memory", Label: "Memory", Status: "UNKNOWN"}}
 	return workspace, nil
 }

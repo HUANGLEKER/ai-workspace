@@ -54,6 +54,7 @@ func Setup(r *gin.Engine) {
 
 	// ── 仅管理员接口 ─────────────────────────────────────────────────
 	admin := api.Group("", middleware.JWTAuth(), middleware.AdminRequired())
+	registerDashboardAdminRoutes(admin)
 	registerMonitorRoutes(admin)
 	registerJobRoutes(admin)
 }

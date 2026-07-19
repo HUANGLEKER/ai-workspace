@@ -103,18 +103,18 @@
       </AppCard>
     </ContentSection>
 
-    <ContentSection title="服务与用量" description="展示后端返回的服务报告与个人资源用量。">
-      <div class="grid gap-4 lg:grid-cols-2">
-        <AppCard title="服务状态">
+    <ContentSection title="服务与用量" :description="authStore.isAdmin ? '展示真实依赖探测与全系统资源用量。' : '展示个人资源用量。'">
+      <div class="grid gap-4" :class="authStore.isAdmin ? 'lg:grid-cols-2' : ''">
+        <AppCard v-if="authStore.isAdmin" title="服务状态">
           <AppLoading v-if="loading" />
-          <AppEmpty v-else-if="systemStatus.length === 0" description="暂未获取服务状态。" />
+          <AppEmpty v-else-if="serviceHealth.length === 0" description="暂未获取服务状态。" />
           <div v-else class="space-y-3">
             <div v-for="service in serviceViews" :key="service.key" class="flex items-center justify-between gap-4 text-sm">
               <span>
                 <span class="block text-ink-muted">{{ service.label }}</span>
                 <span class="mt-0.5 block text-xs text-ink-muted">{{ service.reportLabel }}</span>
               </span>
-              <AppTag :variant="service.displayStatus === 'DOWN' ? 'danger' : 'warning'">{{ service.statusLabel }}</AppTag>
+              <AppTag :variant="service.displayStatus === 'UP' ? 'success' : 'danger'">{{ service.statusLabel }}</AppTag>
             </div>
           </div>
         </AppCard>
@@ -137,12 +137,13 @@ import { useRouter } from 'vue-router'
 import { ArrowRight, BookOpen, Bot, Clock3, LayoutDashboard, MessageSquare, Zap } from 'lucide-vue-next'
 import {
   getDashboardStats,
+  getDashboardSystemStats,
   getDashboardWorkspace,
   type DashboardActivity,
   type DashboardRecentItem,
-  type DashboardStats,
-  type DashboardSystemStatus
+  type DashboardStats
 } from '@/api/dashboard'
+import { getServiceHealth, type ServiceHealth } from '@/api/monitor'
 import {
   AppButton,
   AppCard,
@@ -167,7 +168,7 @@ const dashboardStats = ref<DashboardStats | null>(null)
 type RecentWorkView = DashboardRecentItem & { type: string }
 const recentWork = ref<RecentWorkView[]>([])
 const activities = ref<DashboardActivity[]>([])
-const systemStatus = ref<DashboardSystemStatus[]>([])
+const serviceHealth = ref<ServiceHealth[]>([])
 const agentCount = ref<number | null>(null)
 
 const todayText = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
@@ -175,13 +176,13 @@ const greeting = new Date().getHours() < 12 ? '早上好' : new Date().getHours(
 const displayName = computed(() => authStore.userInfo?.nickname || authStore.userInfo?.username || '欢迎回来')
 const quickActions = computed(() => buildQuickActions(authStore.isAdmin))
 const activityViews = computed(() => activities.value.map(mapDashboardActivity))
-const serviceViews = computed(() => systemStatus.value.map(mapDashboardService))
+const serviceViews = computed(() => serviceHealth.value.map(mapDashboardService))
 
 const fmtTokens = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}k` : String(value)
 const knownValue = (value?: number | null) => value == null ? '—' : value
 const stats = computed<{ label: string; value: string | number; hint: string; icon: Component }[]>(() => [
   { label: '今日对话', value: knownValue(dashboardStats.value?.todaySessions), hint: '当天创建的会话', icon: MessageSquare },
-  { label: '知识库', value: knownValue(dashboardStats.value?.kbCount), hint: '个人可用知识库', icon: BookOpen },
+  { label: '知识库', value: knownValue(dashboardStats.value?.kbCount), hint: authStore.isAdmin ? '全系统知识库' : '个人可用知识库', icon: BookOpen },
   { label: '今日 Token', value: dashboardStats.value ? fmtTokens(dashboardStats.value.todayTokens) : '—', hint: '当天真实消耗', icon: Zap },
   { label: 'Agent', value: knownValue(agentCount.value), hint: '可运行的智能体', icon: Bot }
 ])
@@ -205,7 +206,17 @@ function activityToneClass(tone: ActivityTone): string {
 async function loadDashboard() {
   loading.value = true
   errorMessage.value = ''
-  const [statsResult, workspaceResult] = await Promise.allSettled([getDashboardStats(), getDashboardWorkspace()])
+  dashboardStats.value = null
+  recentWork.value = []
+  activities.value = []
+  serviceHealth.value = []
+  agentCount.value = null
+  const statsRequest = authStore.isAdmin ? getDashboardSystemStats : getDashboardStats
+  const [statsResult, workspaceResult, healthResult] = await Promise.allSettled([
+    statsRequest(),
+    getDashboardWorkspace(),
+    authStore.isAdmin ? getServiceHealth() : Promise.resolve([] as ServiceHealth[])
+  ])
 
   if (statsResult.status === 'fulfilled') dashboardStats.value = statsResult.value
   if (workspaceResult.status === 'fulfilled') {
@@ -216,16 +227,18 @@ async function loadDashboard() {
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
       .slice(0, 6)
     activities.value = workspace.activities ?? []
-    systemStatus.value = workspace.systemStatus ?? []
   }
+  if (healthResult.status === 'fulfilled') serviceHealth.value = healthResult.value
 
-  if (statsResult.status === 'rejected' || workspaceResult.status === 'rejected') {
+  const healthFailed = authStore.isAdmin && healthResult.status === 'rejected'
+  if (statsResult.status === 'rejected' || workspaceResult.status === 'rejected' || healthFailed) {
     errorMessage.value = statsResult.status === 'rejected' && workspaceResult.status === 'rejected'
       ? '工作台数据加载失败，请稍后重试。'
       : '部分工作台数据暂时不可用，已保留成功加载的内容。'
     console.error('[dashboard] failed to load', {
       stats: statsResult.status === 'rejected' ? statsResult.reason : undefined,
-      workspace: workspaceResult.status === 'rejected' ? workspaceResult.reason : undefined
+      workspace: workspaceResult.status === 'rejected' ? workspaceResult.reason : undefined,
+      health: healthResult.status === 'rejected' ? healthResult.reason : undefined
     })
   }
   loading.value = false

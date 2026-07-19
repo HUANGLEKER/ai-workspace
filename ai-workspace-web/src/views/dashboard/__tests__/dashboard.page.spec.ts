@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   getDashboardStats: vi.fn(),
+  getDashboardSystemStats: vi.fn(),
   getDashboardWorkspace: vi.fn(),
+  getServiceHealth: vi.fn(),
   push: vi.fn(),
   auth: {
     isAdmin: false,
@@ -20,8 +22,10 @@ vi.hoisted(() => {
 
 vi.mock('@/api/dashboard', () => ({
   getDashboardStats: mocks.getDashboardStats,
+  getDashboardSystemStats: mocks.getDashboardSystemStats,
   getDashboardWorkspace: mocks.getDashboardWorkspace
 }))
+vi.mock('@/api/monitor', () => ({ getServiceHealth: mocks.getServiceHealth }))
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
   return { ...actual, useRouter: () => ({ push: mocks.push }) }
@@ -97,9 +101,7 @@ describe('dashboard page data states', () => {
     expect(host.textContent).not.toContain('加载中')
     expect(host.textContent).toContain('产品知识库')
     expect(host.textContent).toContain('1.2k')
-    expect(host.textContent).toContain('状态未探测')
-    expect(host.textContent).toContain('后端报告：UP')
-    expect(host.textContent).not.toContain('在线')
+    expect(host.textContent).not.toContain('服务状态')
   })
 
   it('keeps workspace data when stats fails', async () => {
@@ -120,7 +122,7 @@ describe('dashboard page data states', () => {
     expect(host.textContent).toContain('部分工作台数据暂时不可用')
     expect(host.textContent).toContain('1.2k')
     expect(host.textContent).toContain('暂无最近任务')
-    expect(host.textContent).toContain('暂未获取服务状态')
+    expect(host.textContent).not.toContain('服务状态')
   })
 
   it('shows a full error and retries both requests', async () => {
@@ -186,9 +188,37 @@ describe('dashboard page data states', () => {
     host.remove()
 
     mocks.auth.isAdmin = true
+    mocks.getDashboardSystemStats.mockResolvedValue({ ...stats, tokenTotal: 9800, todayTokens: 3200 })
+    mocks.getServiceHealth.mockResolvedValue([
+      { name: 'MySQL', target: '', status: 'UP', latency: 3, message: null },
+      { name: 'Redis', target: '', status: 'DOWN', latency: 8, message: 'offline' }
+    ])
     host = await mountPage()
     await flush()
     expect(host.textContent).toContain('系统监控')
     expect(host.textContent).toContain('管理员')
+    expect(mocks.getDashboardSystemStats).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardStats).toHaveBeenCalledTimes(1)
+    expect(mocks.getServiceHealth).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('9.8k')
+    expect(host.textContent).toContain('正常')
+    expect(host.textContent).toContain('异常')
+  })
+
+  it('clears stale administrator usage and health when a refresh fails', async () => {
+    mocks.auth.isAdmin = true
+    mocks.getDashboardSystemStats.mockResolvedValueOnce({ ...stats, tokenTotal: 9800 }).mockRejectedValueOnce(new Error('stats down'))
+    mocks.getDashboardWorkspace.mockRejectedValueOnce(new Error('workspace down')).mockResolvedValueOnce(workspace)
+    mocks.getServiceHealth.mockResolvedValueOnce([{ name: 'MySQL', target: '', status: 'UP', latency: 3, message: null }]).mockRejectedValueOnce(new Error('health down'))
+    const host = await mountPage()
+    await flush()
+    expect(host.textContent).toContain('9.8k')
+    expect(host.textContent).toContain('正常')
+
+    findButton(host, '重新加载')!.click()
+    await flush()
+    expect(host.textContent).toContain('部分工作台数据暂时不可用')
+    expect(host.textContent).not.toContain('9.8k')
+    expect(host.textContent).not.toContain('正常')
   })
 })

@@ -9,7 +9,8 @@ import {
   type LucideIcon
 } from 'lucide-vue-next'
 
-import type { DashboardActivity, DashboardSystemStatus } from '@/api/dashboard'
+import type { DashboardActivity } from '@/api/dashboard'
+import type { ServiceHealth } from '@/api/monitor'
 
 export interface DashboardQuickAction {
   path: string
@@ -69,19 +70,21 @@ export function resolveDashboardTarget(item: DashboardTargetInput): RouteLocatio
   }
 }
 
-export interface DashboardServiceView extends DashboardSystemStatus {
-  displayStatus: 'DOWN' | 'UNKNOWN'
-  statusLabel: '异常' | '状态未探测'
+export interface DashboardServiceView {
+  key: string
+  label: string
+  displayStatus: 'UP' | 'DOWN'
+  statusLabel: '正常' | '异常'
   reportLabel: string
 }
 
-export function mapDashboardService(service: DashboardSystemStatus): DashboardServiceView {
-  const down = service.status === 'DOWN'
+export function mapDashboardService(service: ServiceHealth): DashboardServiceView {
   return {
-    ...service,
-    displayStatus: down ? 'DOWN' : 'UNKNOWN',
-    statusLabel: down ? '异常' : '状态未探测',
-    reportLabel: `后端报告：${service.status}`
+    key: service.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    label: service.name,
+    displayStatus: service.status,
+    statusLabel: service.status === 'UP' ? '正常' : '异常',
+    reportLabel: service.status === 'UP' ? `探测延迟：${service.latency} ms` : (service.message || '服务不可用')
   }
 }
 

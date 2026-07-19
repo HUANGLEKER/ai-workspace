@@ -75,6 +75,11 @@ func (s *UsageService) UserTotals(userID int64) (total int64, today int64, err e
 	return total + today, today, nil
 }
 
+func (s *UsageService) SystemTotals() (total int64, today int64, err error) {
+	start, end := dayBounds(time.Now())
+	return s.repo.SystemTokens(start, end)
+}
+
 // UsageJobHandler 适配 scheduler.JobHandler 接口的每日聚合任务（invoke_target: usageDailyJob）。
 // 每次执行重算最近 2 天（跨零点运行时昨日数据完整、今日已有部分也得到刷新）。
 type UsageJobHandler struct{}
