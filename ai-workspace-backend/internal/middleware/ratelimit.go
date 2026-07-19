@@ -14,13 +14,22 @@ import (
 	"github.com/aiworkspace/backend/pkg/redis"
 )
 
-const modelHeader = "X-AI-Workspace-Model"
+const resolvedModelKey = "resolved_llm_model"
 
 func modelName(value string) string {
 	if model := strings.TrimSpace(value); model != "" {
 		return model
 	}
 	return "default"
+}
+
+// SetResolvedModel 仅供服务端资源解析器写入；客户端 Header 不能作为配额安全边界。
+func SetResolvedModel(c *gin.Context, model string) { c.Set(resolvedModelKey, modelName(model)) }
+
+func resolvedModel(c *gin.Context) string {
+	value, _ := c.Get(resolvedModelKey)
+	model, _ := value.(string)
+	return modelName(model)
 }
 
 func quotaLimit(normal, admin int, isAdmin bool) int {
@@ -61,16 +70,21 @@ func LLMDailyQuota() gin.HandlerFunc {
 	}
 }
 
-// ModelRateLimit 按用户和模型限制调用频率；模型由受控请求头传入，缺失时归入 default。
-func ModelRateLimit() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		model := modelName(c.GetHeader(modelHeader))
-		c.Set("llm_model", model)
-		key := fmt.Sprintf("rl:model:%d:%s:%d", CurrentUserID(c), model, time.Now().Unix()/60)
-		if redisWindowLimit(c, key, config.Global.RateLimit.ModelPerMinute, 65*time.Second, "该模型请求过于频繁，请稍后再试") {
-			c.Next()
+// EnforceModelRateLimit 在 handler 完成归属校验并解析真实模型后执行限流。
+// 返回 false 表示响应已写入且请求必须停止。
+func EnforceModelRateLimit(c *gin.Context, model string) bool {
+	SetResolvedModel(c, model)
+	key := fmt.Sprintf("rl:model:%d:%s:%d", CurrentUserID(c), resolvedModel(c), time.Now().Unix()/60)
+	return redisWindowLimit(c, key, config.Global.RateLimit.ModelPerMinute, 65*time.Second, "该模型请求过于频繁，请稍后再试")
+}
+
+func EnforceModelRateLimits(c *gin.Context, models []string) bool {
+	for _, model := range models {
+		if !EnforceModelRateLimit(c, model) {
+			return false
 		}
 	}
+	return true
 }
 
 // LLMRateLimit 基于 Redis 固定窗口（每分钟）限流，仅挂在直通 LLM 的高成本端点上。

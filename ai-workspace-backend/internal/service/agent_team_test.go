@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/aiworkspace/backend/internal/common"
@@ -54,6 +55,30 @@ func TestAgentTeamServiceRejectsCrossUserTeamAccess(t *testing.T) {
 
 	_, err := svc.GetTeamOwned(team.ID, 2)
 	assertBizCode(t, err, common.CodeForbidden)
+}
+
+func TestResolveOwnedModelsUsesMemberAgentDefinitions(t *testing.T) {
+	db := newTestDB(t)
+	svc := NewAgentTeamService(db, &fakeAI{})
+	agent1 := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: userA}, Name: "A", Model: "expensive"}
+	agent2 := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: userA}, Name: "B", Model: "expensive"}
+	if err := db.Create(&agent1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&agent2).Error; err != nil {
+		t.Fatal(err)
+	}
+	team := model.AgentTeam{Name: "T", RoutingMode: "supervisor", Config: fmt.Sprintf(`{"agents":[%d,{"id":%d}]}`, agent1.ID, agent2.ID)}
+	if err := svc.CreateTeam(&team, userA); err != nil {
+		t.Fatal(err)
+	}
+	models, err := svc.ResolveOwnedModels(team.ID, userA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0] != "expensive" {
+		t.Fatalf("unexpected models: %v", models)
+	}
 }
 
 func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {

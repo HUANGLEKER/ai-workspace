@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"errors"
+
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"gorm.io/gorm"
@@ -22,8 +24,9 @@ type EvalRepository interface {
 	// Dataset
 	PageDataset(userID int64, query EvalDatasetQuery) (*common.PageResult[model.EvalDataset], error)
 	FindDatasetOwned(id, userID int64) (*model.EvalDataset, error)
+	ValidateTargetOwned(targetType string, targetID, userID int64) error
 	CreateDataset(dataset *model.EvalDataset) error
-	
+
 	// Case
 	ListCasesByDataset(datasetID int64) ([]model.EvalCase, error)
 	PageCases(datasetID int64, pageNum, pageSize int) (*common.PageResult[model.EvalCase], error)
@@ -34,7 +37,7 @@ type EvalRepository interface {
 	FindExperimentOwned(id, userID int64) (*model.EvalExperiment, error)
 	CreateExperiment(exp *model.EvalExperiment) error
 	UpdateExperimentStatus(id int64, status string, summary string) error
-	
+
 	// Result
 	ListResultsByExperiment(experimentID int64) ([]model.EvalResult, error)
 	BatchCreateResults(results []model.EvalResult) error
@@ -85,6 +88,30 @@ func (r *evalRepo) PageDataset(userID int64, query EvalDatasetQuery) (*common.Pa
 
 func (r *evalRepo) FindDatasetOwned(id, userID int64) (*model.EvalDataset, error) {
 	return r.datasetRepo.FindOwned(id, userID, "eval_dataset")
+}
+
+func (r *evalRepo) ValidateTargetOwned(targetType string, targetID, userID int64) error {
+	var owner model.Owned
+	switch targetType {
+	case "prompt":
+		owner = &model.Prompt{}
+	case "rag":
+		owner = &model.KbKnowledgeBase{}
+	case "agent":
+		owner = &model.Agent{}
+	case "workflow":
+		owner = &model.Workflow{}
+	default:
+		return common.NewBizError(common.CodeBadRequest, "不支持的评测目标类型")
+	}
+	result := r.db.Where("id = ? AND "+owner.OwnerColumn()+" = ?", targetID, userID).First(owner)
+	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+		return common.ErrForbidden()
+	}
+	if result.Error != nil {
+		return result.Error
+	}
+	return nil
 }
 
 func (r *evalRepo) CreateDataset(dataset *model.EvalDataset) error {

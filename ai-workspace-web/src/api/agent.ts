@@ -106,6 +106,7 @@ export function runAgentStream(
     onStep: (step: AgentStep) => void
     onAnswer: (output: string) => void
     onMemory?: (memories: unknown[]) => void
+    onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void
     onDone: () => void
     onError: (err: string) => void
   },
@@ -122,6 +123,7 @@ export function runAgentStream(
         if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
         else if (frame.type === 'answer') handlers.onAnswer(frame.output ?? '')
         else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
+        else if (frame.type === 'usage') handlers.onUsage?.({ promptTokens: frame.prompt_tokens ?? 0, completionTokens: frame.completion_tokens ?? 0, totalTokens: frame.total_tokens ?? 0 })
         else if (frame.type === 'error') handlers.onError(frame.error ?? '运行出错')
       } catch {
         /* 忽略无法解析的帧 */

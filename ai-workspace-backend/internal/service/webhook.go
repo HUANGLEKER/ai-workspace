@@ -6,13 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/repository"
+	cryptopkg "github.com/aiworkspace/backend/pkg/crypto"
 )
 
 var WebhookSvc *WebhookService
@@ -58,6 +61,7 @@ func (s *WebhookService) CreateEndpoint(endpoint *model.WebhookEndpoint, userID 
 	}
 	endpoint.ID = 0
 	endpoint.CreateBy = userID
+	endpoint.Secret = cryptopkg.EncryptIfNeeded(endpoint.Secret)
 	if endpoint.Status == 0 {
 		endpoint.Status = model.WebhookEndpointStatusEnabled
 	}
@@ -75,25 +79,29 @@ func (s *WebhookService) PageEvents(userID int64, page common.PageQuery) (*commo
 	return s.repo.PageEvents(userID, page)
 }
 
-func (s *WebhookService) Trigger(ctx context.Context, path, eventType string, body []byte, signature string) (*WebhookTriggerResult, error) {
+func (s *WebhookService) Trigger(ctx context.Context, path, eventType, eventID string, timestamp int64, body []byte, signature string) (*WebhookTriggerResult, error) {
 	endpoint, err := s.repo.FindEndpointByPath(path)
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(eventID) == "" || timestamp <= 0 || time.Since(time.Unix(timestamp, 0)) > 5*time.Minute || time.Until(time.Unix(timestamp, 0)) > 5*time.Minute {
+		return nil, common.NewBizError(common.CodeBadRequest, "Webhook 时间戳或事件 ID 无效")
+	}
+	if !VerifyWebhookSignature(cryptopkg.Decrypt(endpoint.Secret), timestamp, eventID, body, signature) {
+		return nil, common.ErrForbidden()
+	}
 	event := &model.WebhookEvent{
 		EndpointID: endpoint.ID,
+		EventID:    eventID,
 		EventType:  eventType,
 		Payload:    string(body),
 		Status:     model.WebhookEventStatusReceived,
 	}
 	if err := s.repo.CreateEvent(event); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique constraint") {
+			return nil, common.NewBizError(common.CodeConflict, "Webhook 事件已处理")
+		}
 		return nil, err
-	}
-	if !VerifyWebhookSignature(endpoint.Secret, body, signature) {
-		event.Status = model.WebhookEventStatusFailed
-		event.ErrorMsg = "invalid signature"
-		_ = s.repo.SaveEvent(event)
-		return nil, common.ErrForbidden()
 	}
 	normalized := normalizeWebhookInput(eventType, body)
 	result, err := s.workflow.Run(ctx, endpoint.TargetID, endpoint.CreateBy, normalized, nil)
@@ -113,13 +121,14 @@ func (s *WebhookService) Trigger(ctx context.Context, path, eventType string, bo
 	return &WebhookTriggerResult{Event: *event, Result: result}, nil
 }
 
-func VerifyWebhookSignature(secret string, body []byte, signature string) bool {
+func VerifyWebhookSignature(secret string, timestamp int64, eventID string, body []byte, signature string) bool {
 	signature = strings.TrimSpace(signature)
 	if !strings.HasPrefix(signature, "sha256=") {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
+	_, _ = fmt.Fprintf(mac, "v1\n%d\n%s\n", timestamp, eventID)
+	_, _ = mac.Write(body)
 	expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(expected), []byte(signature))
 }

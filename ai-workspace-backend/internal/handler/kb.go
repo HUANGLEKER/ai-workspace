@@ -86,6 +86,7 @@ func ListDocuments(c *gin.Context) {
 
 // UploadDocument POST /api/document/upload — multipart/form-data，含 kbId 字段
 func UploadDocument(c *gin.Context) {
+	limitMultipartBody(c, config.Global.Upload.MaxSizeMB)
 	kbID, err := strconv.ParseInt(c.PostForm("kbId"), 10, 64)
 	if err != nil || kbID <= 0 {
 		common.BadRequest(c, "kbId 无效")

@@ -24,7 +24,7 @@ func newRepoTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.RagSession{}, &model.RagMessage{},
-		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
+		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{}, &model.KbLifecycleTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
 		&model.SysJob{}, &model.SysJobLog{}, &model.UsageDaily{},
 	); err != nil {
@@ -137,5 +137,42 @@ func TestUserRepositoryFindByIDReturnsNotFound(t *testing.T) {
 	var bizErr *common.BusinessError
 	if !errors.As(err, &bizErr) || bizErr.Code != common.CodeNotFound {
 		t.Fatalf("expected not found business error, got %v", err)
+	}
+}
+
+func TestKBLifecycleTaskClaimIsConditionalAndAttemptsCountClaims(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewKBRepository(db)
+	task := &model.KbLifecycleTask{KbID: 1, TaskType: model.KBTaskTypeBuild, IdempotencyKey: "claim-once", Status: model.TaskStatusPending}
+	if err := repo.CreateLifecycleTask(task); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimLifecycleTask(task.ID, "owner-1", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("first claim: claimed=%v err=%v", claimed, err)
+	}
+	claimed, err = repo.ClaimLifecycleTask(task.ID, "owner-2", time.Minute)
+	if err != nil || claimed {
+		t.Fatalf("second claim: claimed=%v err=%v", claimed, err)
+	}
+	if err := db.Model(&model.KbLifecycleTask{}).Where("id = ?", task.ID).Update("lease_until", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = repo.ClaimLifecycleTask(task.ID, "owner-2", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("expired lease reclaim: claimed=%v err=%v", claimed, err)
+	}
+	if err := repo.FinishLifecycleTask(task.ID, "owner-1", model.TaskStatusSuccess, ""); err == nil {
+		t.Fatal("stale owner must not finish reclaimed task")
+	}
+	if err := repo.FinishLifecycleTask(task.ID, "owner-2", model.TaskStatusSuccess, ""); err != nil {
+		t.Fatal(err)
+	}
+	var got model.KbLifecycleTask
+	if err := db.First(&got, task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Attempts != 2 || got.Status != model.TaskStatusSuccess {
+		t.Fatalf("unexpected task: %+v", got)
 	}
 }

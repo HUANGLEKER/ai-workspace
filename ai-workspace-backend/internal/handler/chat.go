@@ -167,9 +167,10 @@ func ChatSend(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
-	// 请求未指定模型时回退到会话创建时绑定的模型
-	if req.Model == "" {
-		req.Model = sess.ModelName
+	// 配额与实际调用均使用持久化会话绑定模型，客户端字段只作兼容输入，不能选择限流桶。
+	req.Model = sess.ModelName
+	if !middleware.EnforceModelRateLimit(c, req.Model) {
+		return
 	}
 
 	// 持久化用户消息，确保即使后续流失败也有记录

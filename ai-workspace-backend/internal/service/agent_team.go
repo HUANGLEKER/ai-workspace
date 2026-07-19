@@ -14,8 +14,9 @@ import (
 var AgentTeamSvc *AgentTeamService
 
 type AgentTeamService struct {
-	repo repository.AgentTeamRepository
-	ai   RunCaller
+	repo      repository.AgentTeamRepository
+	agentRepo repository.AgentRepository
+	ai        RunCaller
 }
 
 type AgentTeamRunResult struct {
@@ -42,7 +43,53 @@ type agentTeamStepPayload struct {
 }
 
 func NewAgentTeamService(db *gorm.DB, ai RunCaller) *AgentTeamService {
-	return &AgentTeamService{repo: repository.NewAgentTeamRepository(db), ai: ai}
+	return &AgentTeamService{repo: repository.NewAgentTeamRepository(db), agentRepo: repository.NewAgentRepository(db), ai: ai}
+}
+
+func (s *AgentTeamService) ResolveOwnedModels(teamID, userID int64) ([]string, error) {
+	team, err := s.GetTeamOwned(teamID, userID)
+	if err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Agents []json.RawMessage `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(team.Config), &cfg); err != nil {
+		return nil, common.NewBizError(common.CodeBadRequest, "Agent Team 配置无效")
+	}
+	seen := map[string]bool{}
+	models := make([]string, 0)
+	for _, raw := range cfg.Agents {
+		var id int64
+		if json.Unmarshal(raw, &id) != nil {
+			var item struct {
+				ID int64 `json:"id"`
+			}
+			if json.Unmarshal(raw, &item) != nil {
+				continue
+			}
+			id = item.ID
+		}
+		if id <= 0 {
+			continue
+		}
+		agent, err := s.agentRepo.FindOwned(id, userID)
+		if err != nil {
+			return nil, err
+		}
+		modelName := agent.Model
+		if modelName == "" {
+			modelName = "default"
+		}
+		if !seen[modelName] {
+			seen[modelName] = true
+			models = append(models, modelName)
+		}
+	}
+	if len(models) == 0 {
+		models = append(models, "default")
+	}
+	return models, nil
 }
 
 func (s *AgentTeamService) ListTemplates(userID int64) ([]model.AgentTemplate, error) {

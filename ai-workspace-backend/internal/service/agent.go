@@ -119,3 +119,15 @@ func (s *AgentService) Run(ctx context.Context, agentID, userID int64, input, se
 	}
 	return data, nil
 }
+
+func (s *AgentService) StartStreamRun(agentID, userID int64, input string) (*model.AgentStreamRun, error) {
+	run := &model.AgentStreamRun{AgentID: agentID, UserID: userID, Input: input, Status: model.AgentRunStatusRunning}
+	if err := s.repo.CreateStreamRun(run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+func (s *AgentService) FinishStreamRun(id int64, output, status, errorMsg string) error {
+	return s.repo.FinishStreamRun(id, output, status, errorMsg)
+}

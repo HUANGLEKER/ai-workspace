@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS `webhook_event` (
   `update_time` DATETIME(3) DEFAULT NULL,
   `deleted` BIGINT NOT NULL DEFAULT 0,
   `endpoint_id` BIGINT NOT NULL,
+  `event_id` VARCHAR(128) NOT NULL,
   `event_type` VARCHAR(128) NOT NULL,
   `payload` JSON NOT NULL,
   `status` VARCHAR(32) NOT NULL,
@@ -30,5 +31,6 @@ CREATE TABLE IF NOT EXISTS `webhook_event` (
   `run_id` BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `idx_webhook_event_endpoint_id` (`endpoint_id`),
+  UNIQUE KEY `uk_webhook_event_id` (`endpoint_id`, `event_id`),
   KEY `idx_webhook_event_deleted` (`deleted`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

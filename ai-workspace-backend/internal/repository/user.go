@@ -12,6 +12,7 @@ import (
 type UserRepository interface {
 	PageUsers(pageNum, pageSize int, username string) (common.PageResult[model.SysUser], error)
 	CountByUsername(username string) (int64, error)
+	FindByUsername(username string) (*model.SysUser, error)
 	Create(user *model.SysUser) error
 	FindByID(id int64) (*model.SysUser, error)
 	Save(user *model.SysUser) error
@@ -46,6 +47,15 @@ func (r *gormUserRepo) CountByUsername(username string) (int64, error) {
 	return count, err
 }
 
+func (r *gormUserRepo) FindByUsername(username string) (*model.SysUser, error) {
+	var user model.SysUser
+	err := r.db.Where("username = ?", username).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("user")
+	}
+	return &user, err
+}
+
 func (r *gormUserRepo) Create(user *model.SysUser) error {
 	return r.db.Create(user).Error
 }
@@ -71,12 +81,13 @@ func (r *gormUserRepo) DeleteByID(id int64) error {
 }
 
 func (r *gormUserRepo) UpdateStatus(id int64, status int8) error {
-	return r.db.Model(&model.SysUser{}).Where("id = ?", id).Update("status", status).Error
+	return r.db.Model(&model.SysUser{}).Where("id = ?", id).
+		Updates(map[string]any{"status": status, "auth_epoch": gorm.Expr("auth_epoch + 1")}).Error
 }
 
 func (r *gormUserRepo) UpdatePassword(userID int64, passwordHash string) error {
 	return r.db.Model(&model.SysUser{}).Where("id = ?", userID).
-		Updates(map[string]any{"password": passwordHash, "must_change_pwd": 0}).Error
+		Updates(map[string]any{"password": passwordHash, "must_change_pwd": 0, "auth_epoch": gorm.Expr("auth_epoch + 1")}).Error
 }
 
 func (r *gormUserRepo) UpdateProfile(userID int64, nickname, email string) error {

@@ -62,6 +62,89 @@ func TestKBOwnership(t *testing.T) {
 	}
 }
 
+func TestDeleteKBCleansDocumentsMetadataObjectsAndIndexes(t *testing.T) {
+	s, ai, store := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	doc.FilePath = "kb/object.pdf"
+	if err := kbDB(s).Save(doc).Error; err != nil {
+		t.Fatalf("save document: %v", err)
+	}
+	if err := kbDB(s).Create(&model.KbChunkMetadata{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "c1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := kbDB(s).Create(&model.KbEntity{KbID: kb.ID, DocumentID: doc.ID, Name: "entity"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := kbDB(s).Create(&model.KbRelation{KbID: kb.ID, DocumentID: doc.ID, Source: "a", Target: "b"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := kbDB(s).Create(&model.KbChunkTask{DocumentID: doc.ID, TaskStatus: model.TaskStatusSuccess}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Delete(kb.ID, userA); err != nil {
+		t.Fatalf("delete KB: %v", err)
+	}
+	if len(store.deleted) != 1 || store.deleted[0] != doc.FilePath {
+		t.Fatalf("deleted objects=%v", store.deleted)
+	}
+	if ai.callCount() != 1 || ai.calls[0] != "/embedding/delete" {
+		t.Fatalf("index calls=%v", ai.calls)
+	}
+	for _, value := range []any{&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}, &model.KbChunkTask{}} {
+		var count int64
+		if err := kbDB(s).Model(value).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("%T still has %d live rows", value, count)
+		}
+	}
+	var lifecycle model.KbLifecycleTask
+	if err := kbDB(s).Where("kb_id = ? AND task_type = ?", kb.ID, model.KBTaskTypeDelete).First(&lifecycle).Error; err != nil {
+		t.Fatalf("delete lifecycle task missing: %v", err)
+	}
+	if lifecycle.Status != model.TaskStatusSuccess {
+		t.Fatalf("lifecycle status=%s", lifecycle.Status)
+	}
+}
+
+func TestRetryLifecycleTasksCompletesFailedKBDelete(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	ai.sendErr = errors.New("index unavailable")
+	if err := s.Delete(kb.ID, userA); err == nil {
+		t.Fatal("delete should expose external failure")
+	}
+	var failed model.KbLifecycleTask
+	if err := kbDB(s).Where("kb_id = ?", kb.ID).First(&failed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != model.TaskStatusFailed {
+		t.Fatalf("status=%s", failed.Status)
+	}
+
+	ai.sendErr = nil
+	if err := s.RetryLifecycleTasks(); err != nil {
+		t.Fatalf("retry lifecycle tasks: %v", err)
+	}
+	if err := kbDB(s).First(&failed, failed.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != model.TaskStatusSuccess {
+		t.Fatalf("status=%s", failed.Status)
+	}
+	var kbCount int64
+	if err := kbDB(s).Model(&model.KbKnowledgeBase{}).Count(&kbCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if kbCount != 0 {
+		t.Fatalf("knowledge base still live: %d", kbCount)
+	}
+}
+
 // 嵌入成功路径：task RUNNING→SUCCESS，doc →DONE，调用了 /embedding/build
 func TestBuildEmbeddingSuccess(t *testing.T) {
 	s, ai, _ := newKBSvc(t)

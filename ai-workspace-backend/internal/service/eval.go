@@ -98,6 +98,9 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 	if _, err := s.repo.FindDatasetOwned(exp.DatasetID, userID); err != nil {
 		return nil, err
 	}
+	if err := s.repo.ValidateTargetOwned(exp.TargetType, exp.TargetID, userID); err != nil {
+		return nil, err
+	}
 	exp.CreateBy = userID
 	exp.Status = "RUNNING"
 	if err := s.repo.CreateExperiment(exp); err != nil {

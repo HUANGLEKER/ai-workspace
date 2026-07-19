@@ -55,7 +55,7 @@ type RateLimitConfig struct {
 	LLMDailyQuota int `mapstructure:"llm_daily_quota"`
 	// 管理员日额度；<=0 时回退 LLMDailyQuota。
 	LLMDailyQuotaAdmin int `mapstructure:"llm_daily_quota_admin"`
-	// 同一用户、同一模型每分钟额度；模型由 X-AI-Workspace-Model 提供，缺失时归入 default。
+	// 同一用户、同一服务端解析模型每分钟额度；无法解析时归入 default。
 	ModelPerMinute int `mapstructure:"model_per_minute"`
 }
 
@@ -69,8 +69,9 @@ type UploadConfig struct {
 }
 
 type ServerConfig struct {
-	Port int    `mapstructure:"port"`
-	Mode string `mapstructure:"mode"`
+	Port           int      `mapstructure:"port"`
+	Mode           string   `mapstructure:"mode"`
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
 }
 
 type DatabaseConfig struct {
@@ -143,6 +144,23 @@ func Load(cfgFile string) error {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
 	Global.Database.DSN = NormalizeMySQLDSN(Global.Database.DSN)
+	return Global.Validate()
+}
+
+func (c *Config) Validate() error {
+	if strings.ToLower(c.Server.Mode) != "release" {
+		return nil
+	}
+	const defaultJWT = "ai-workspace-jwt-secret-change-in-production"
+	if strings.TrimSpace(c.JWT.Secret) == "" || c.JWT.Secret == defaultJWT || len(c.JWT.Secret) < 32 {
+		return fmt.Errorf("jwt.secret must be a non-default secret of at least 32 characters in release mode")
+	}
+	if strings.TrimSpace(c.Security.SecretKey) == "" || c.Security.SecretKey == c.JWT.Secret || len(c.Security.SecretKey) < 32 {
+		return fmt.Errorf("security.secret_key must be independent and at least 32 characters in release mode")
+	}
+	if c.MinIO.AccessKey == "minioadmin" || c.MinIO.SecretKey == "minioadmin" {
+		return fmt.Errorf("default MinIO credentials are forbidden in release mode")
+	}
 	return nil
 }
 

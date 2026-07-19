@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/config"
+	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/router"
 	"github.com/aiworkspace/backend/internal/scheduler"
 	"github.com/aiworkspace/backend/internal/service"
@@ -27,6 +28,20 @@ import (
 	redisPkg "github.com/aiworkspace/backend/pkg/redis"
 	"github.com/aiworkspace/backend/pkg/tracing"
 )
+
+type userAuthStateProvider struct {
+	service *service.UserService
+}
+
+func (p userAuthStateProvider) GetAuthState(userID int64) (middleware.AuthState, error) {
+	state, err := p.service.GetAuthState(userID)
+	if err != nil {
+		return middleware.AuthState{}, err
+	}
+	return middleware.AuthState{
+		UserID: state.UserID, Enabled: state.Enabled, AuthEpoch: state.AuthEpoch, Roles: state.Roles,
+	}, nil
+}
 
 func main() {
 	cfgFile := flag.String("config", "config.yaml", "配置文件路径")
@@ -96,11 +111,15 @@ func main() {
 
 	// ── 6.2 组装注入化的 service 单例（依赖 MySQL/FastAPI/MinIO 均已就绪）──
 	service.Init()
+	middleware.SetAuthStateProvider(userAuthStateProvider{service: service.UserSvc})
 
 	// ── 6.5 重置上次进程退出时中断的嵌入任务（RUNNING→FAILED）────────
 	// 嵌入是裸 goroutine，重启即丢；不重置会留下永久 RUNNING 的僵尸记录
 	if err := service.KBSvc.RecoverInterruptedTasks(); err != nil {
 		zap.L().Warn("重置中断嵌入任务失败", zap.Error(err))
+	}
+	if err := service.KBSvc.RetryLifecycleTasks(); err != nil {
+		zap.L().Warn("恢复知识库生命周期任务失败", zap.Error(err))
 	}
 
 	// ── 7. 注册 JobHandler 并启动调度器 ──────────────────────────────
@@ -123,6 +142,9 @@ func main() {
 	// ── 8. 配置 Gin 并注册路由 ───────────────────────────────────────
 	gin.SetMode(config.Global.Server.Mode)
 	r := gin.New() // 不用 gin.Default()，所有中间件由 router.Setup 统一注册
+	if err := r.SetTrustedProxies(config.Global.Server.TrustedProxies); err != nil {
+		zap.L().Fatal("配置可信代理失败", zap.Error(err))
+	}
 	router.Setup(r)
 
 	// ── 9. 启动 HTTP 服务（支持优雅退出）────────────────────────────

@@ -5,10 +5,13 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
+	cryptopkg "github.com/aiworkspace/backend/pkg/crypto"
 	"gorm.io/gorm"
 )
 
@@ -35,8 +38,9 @@ func webhookDB(s *WebhookService) *gorm.DB {
 	return s.repo.(interface{ DB() *gorm.DB }).DB()
 }
 
-func webhookSignature(secret string, body []byte) string {
+func webhookSignature(secret string, timestamp int64, eventID string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "v1\n%d\n%s\n", timestamp, eventID)
 	mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
@@ -44,6 +48,7 @@ func webhookSignature(secret string, body []byte) string {
 func TestWebhookTriggerVerifiesSignatureAndRunsWorkflow(t *testing.T) {
 	runner := &fakeWorkflowRunner{}
 	s := NewWebhookService(newTestDB(t), runner)
+	_ = cryptopkg.Init("webhook-test-key")
 	endpoint := model.WebhookEndpoint{
 		Name:       "GitHub Push",
 		Path:       "github-push",
@@ -56,8 +61,9 @@ func TestWebhookTriggerVerifiesSignatureAndRunsWorkflow(t *testing.T) {
 		t.Fatalf("创建 webhook endpoint 失败: %v", err)
 	}
 	body := []byte(`{"ref":"main"}`)
+	timestamp := time.Now().Unix()
 
-	result, err := s.Trigger(context.Background(), "github-push", "github.push", body, webhookSignature("secret", body))
+	result, err := s.Trigger(context.Background(), "github-push", "github.push", "evt-1", timestamp, body, webhookSignature("secret", timestamp, "evt-1", body))
 	if err != nil {
 		t.Fatalf("触发 webhook 应成功: %v", err)
 	}
@@ -76,23 +82,46 @@ func TestWebhookTriggerVerifiesSignatureAndRunsWorkflow(t *testing.T) {
 func TestWebhookTriggerRejectsInvalidSignature(t *testing.T) {
 	runner := &fakeWorkflowRunner{}
 	s := NewWebhookService(newTestDB(t), runner)
+	_ = cryptopkg.Init("webhook-test-key")
 	endpoint := model.WebhookEndpoint{Name: "Push", Path: "push", EventType: "push", Secret: "secret", TargetType: "workflow", TargetID: 1}
 	if err := s.CreateEndpoint(&endpoint, userA); err != nil {
 		t.Fatalf("创建 webhook endpoint 失败: %v", err)
 	}
 
-	_, err := s.Trigger(context.Background(), "push", "push", []byte(`{"ok":true}`), "sha256=bad")
+	_, err := s.Trigger(context.Background(), "push", "push", "evt-bad", time.Now().Unix(), []byte(`{"ok":true}`), "sha256=bad")
 
 	assertBizCode(t, err, common.CodeForbidden)
 	if runner.calls != 0 {
 		t.Fatalf("签名失败不应触发 workflow")
 	}
-	var event model.WebhookEvent
-	if err := webhookDB(s).Where("endpoint_id = ?", endpoint.ID).First(&event).Error; err != nil {
-		t.Fatalf("应记录失败事件: %v", err)
+	var count int64
+	webhookDB(s).Model(&model.WebhookEvent{}).Where("endpoint_id = ?", endpoint.ID).Count(&count)
+	if count != 0 {
+		t.Fatalf("签名验证前不应持久化请求体")
 	}
-	if event.Status != model.WebhookEventStatusFailed {
-		t.Fatalf("失败事件状态错误: %+v", event)
+}
+
+func TestWebhookTriggerRejectsReplayAndExpiredTimestamp(t *testing.T) {
+	runner := &fakeWorkflowRunner{}
+	s := NewWebhookService(newTestDB(t), runner)
+	_ = cryptopkg.Init("webhook-test-key")
+	endpoint := model.WebhookEndpoint{Name: "Push", Path: "replay", EventType: "push", Secret: "secret", TargetType: "workflow", TargetID: 1}
+	if err := s.CreateEndpoint(&endpoint, userA); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Secret == "secret" {
+		t.Fatal("secret 应加密存储")
+	}
+	body, now := []byte(`{"ok":true}`), time.Now().Unix()
+	sig := webhookSignature("secret", now, "evt-replay", body)
+	if _, err := s.Trigger(context.Background(), "replay", "push", "evt-replay", now, body, sig); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Trigger(context.Background(), "replay", "push", "evt-replay", now, body, sig)
+	assertBizCode(t, err, common.CodeConflict)
+	old := time.Now().Add(-6 * time.Minute).Unix()
+	if _, err := s.Trigger(context.Background(), "replay", "push", "evt-old", old, body, webhookSignature("secret", old, "evt-old", body)); err == nil {
+		t.Fatal("过期时间戳应被拒绝")
 	}
 }
 

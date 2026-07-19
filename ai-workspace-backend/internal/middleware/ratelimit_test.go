@@ -1,6 +1,11 @@
 package middleware
 
-import "testing"
+import (
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
 
 func TestQuotaLimitUsesAdminOverrideOnlyWhenConfigured(t *testing.T) {
 	if got := quotaLimit(20, 100, true); got != 100 {
@@ -11,11 +16,15 @@ func TestQuotaLimitUsesAdminOverrideOnlyWhenConfigured(t *testing.T) {
 	}
 }
 
-func TestModelNameDefaultsAndTrims(t *testing.T) {
-	if got := modelName(""); got != "default" {
+func TestResolvedModelIgnoresUntrustedHeader(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/", nil)
+	c.Request.Header.Set("X-AI-Workspace-Model", "cheap-forged")
+	if got := resolvedModel(c); got != "default" {
 		t.Fatalf("got %q", got)
 	}
-	if got := modelName("  gpt-4.1-mini "); got != "gpt-4.1-mini" {
+	SetResolvedModel(c, "  expensive-server-model ")
+	if got := resolvedModel(c); got != "expensive-server-model" {
 		t.Fatalf("got %q", got)
 	}
 }

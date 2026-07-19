@@ -24,6 +24,7 @@
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 DROP TABLE IF EXISTS `agent`;
+DROP TABLE IF EXISTS `agent_stream_run`;
 DROP TABLE IF EXISTS `agent_run_step`;
 DROP TABLE IF EXISTS `agent_run`;
 DROP TABLE IF EXISTS `agent_team`;
@@ -46,6 +47,21 @@ CREATE TABLE `agent` (
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent定义表';
+CREATE TABLE `agent_stream_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `agent_id` bigint NOT NULL COMMENT 'Agent ID',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `input` text COMMENT '运行输入',
+  `output` text COMMENT '已生成输出',
+  `status` varchar(32) NOT NULL COMMENT 'RUNNING/SUCCESS/FAILED',
+  `error_msg` text COMMENT '失败原因',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL,
+  `update_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_agent_stream_run_agent_id` (`agent_id`),
+  KEY `idx_agent_stream_run_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='单 Agent 流式运行记录';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -241,6 +257,26 @@ CREATE TABLE `kb_chunk_task` (
   PRIMARY KEY (`id`),
   KEY `idx_document_id` (`document_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档切片任务表';
+DROP TABLE IF EXISTS `kb_lifecycle_task`;
+CREATE TABLE `kb_lifecycle_task` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `document_id` bigint NOT NULL DEFAULT '0' COMMENT '构建任务文档ID',
+  `task_type` varchar(32) NOT NULL COMMENT 'KB_DELETE/KB_BUILD',
+  `idempotency_key` varchar(128) NOT NULL COMMENT '幂等键',
+  `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/SUCCESS/FAILED',
+  `attempts` int NOT NULL DEFAULT '0',
+  `error_msg` text COMMENT '失败原因',
+  `lease_owner` varchar(128) NOT NULL DEFAULT '' COMMENT '任务租约所有者',
+  `lease_until` datetime(3) DEFAULT NULL COMMENT '任务租约到期时间',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL,
+  `update_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_kb_lifecycle_task_kb_id` (`kb_id`),
+  KEY `idx_kb_lifecycle_task_document_id` (`document_id`),
+  UNIQUE KEY `uk_kb_lifecycle_task` (`idempotency_key`,`deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库生命周期任务';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_chunk_metadata`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -339,6 +375,7 @@ CREATE TABLE `kb_knowledge_base` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `kb_name` varchar(100) NOT NULL COMMENT '知识库名称',
   `description` text COMMENT '描述',
+  `status` varchar(20) NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/DELETING',
   `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
@@ -517,6 +554,7 @@ CREATE TABLE `sys_user` (
   `status` tinyint NOT NULL DEFAULT '1' COMMENT '状态 1正常 0禁用',
   `remark` varchar(500) DEFAULT NULL COMMENT '备注',
   `must_change_pwd` tinyint NOT NULL DEFAULT '0' COMMENT '是否强制改密',
+  `auth_epoch` bigint NOT NULL DEFAULT '1' COMMENT '认证版本，安全属性变化时递增',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
@@ -579,6 +617,7 @@ DROP TABLE IF EXISTS `webhook_event`;
 CREATE TABLE `webhook_event` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `endpoint_id` bigint NOT NULL COMMENT 'Webhook端点ID',
+  `event_id` varchar(128) NOT NULL COMMENT '调用方事件ID',
   `event_type` varchar(128) NOT NULL COMMENT '事件类型',
   `payload` json NOT NULL COMMENT '事件载荷',
   `status` varchar(32) NOT NULL COMMENT 'RECEIVED/SUCCESS/FAILED',
@@ -588,7 +627,8 @@ CREATE TABLE `webhook_event` (
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
-  KEY `idx_webhook_event_endpoint_id` (`endpoint_id`)
+  KEY `idx_webhook_event_endpoint_id` (`endpoint_id`),
+  UNIQUE KEY `uk_webhook_event_id` (`endpoint_id`,`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Webhook事件表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

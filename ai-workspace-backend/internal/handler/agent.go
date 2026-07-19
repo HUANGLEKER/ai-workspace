@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -99,7 +100,14 @@ func RunAgent(c *gin.Context) {
 	}
 	userID := middleware.CurrentUserID(c)
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "agent", id, req.UseMemory)
-	agent, _ := service.AgentSvc.GetOwned(id, userID)
+	agent, err := service.AgentSvc.GetOwned(id, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	if !middleware.EnforceModelRateLimit(c, agent.Model) {
+		return
+	}
 	start := time.Now()
 	result, err := service.AgentSvc.Run(c.Request.Context(), id, userID, req.Input, req.SessionID, middleware.IsAdmin(c), memoryContext)
 	modelName := ""
@@ -147,6 +155,14 @@ func RunAgentStream(c *gin.Context) {
 		return
 	}
 	modelName, _ := body["model"].(string)
+	if !middleware.EnforceModelRateLimit(c, modelName) {
+		return
+	}
+	streamRun, err := service.AgentSvc.StartStreamRun(id, userID, req.Input)
+	if err != nil {
+		common.ServerError(c, "创建 Agent 运行记录失败")
+		return
+	}
 
 	prepareSSE(c)
 
@@ -163,11 +179,38 @@ func RunAgentStream(c *gin.Context) {
 	}
 
 	start := time.Now()
+	answer := ""
+	var partialAnswer strings.Builder
+	var promptTokens, completionTokens int64
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
 		// step / answer / error / [DONE] 帧统一透传，由前端 streamSSE.extract 分拣
+		if strings.HasPrefix(line, "data: ") {
+			var frame struct {
+				Type             string `json:"type"`
+				Output           string `json:"output"`
+				PromptTokens     int64  `json:"prompt_tokens"`
+				CompletionTokens int64  `json:"completion_tokens"`
+				Step             struct {
+					Type    string `json:"type"`
+					Content string `json:"content"`
+				} `json:"step"`
+			}
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil {
+				if frame.Type == "answer" {
+					answer = frame.Output
+				}
+				if frame.Type == "step" && frame.Step.Type == "llm" && frame.Step.Content != "" {
+					partialAnswer.WriteString(frame.Step.Content)
+				}
+				if frame.Type == "usage" {
+					promptTokens += frame.PromptTokens
+					completionTokens += frame.CompletionTokens
+				}
+			}
+		}
 		fmt.Fprintf(w, "%s\n\n", line)
 		if canFlush {
 			flusher.Flush()
@@ -182,12 +225,32 @@ func RunAgentStream(c *gin.Context) {
 			flusher.Flush()
 		}
 	}
-	recordLLMCall(ctx, service.LLMCallInput{
-		UserID:    userID,
-		Module:    "agent",
-		ModelName: modelName,
-		LatencyMS: time.Since(start).Milliseconds(),
-		Status:    observabilityStatus(streamErr, ctx),
-		ErrorMsg:  observabilityError(streamErr, ctx),
+	runStatus := model.AgentRunStatusSuccess
+	runError := ""
+	if streamErr != nil || ctx.Err() != nil {
+		runStatus = model.AgentRunStatusFailed
+		if streamErr != nil {
+			runError = streamErr.Error()
+		} else {
+			runError = ctx.Err().Error()
+		}
+	}
+	if answer == "" {
+		answer = partialAnswer.String()
+	}
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer persistCancel()
+	if err := service.AgentSvc.FinishStreamRun(streamRun.ID, answer, runStatus, runError); err != nil {
+		zap.L().Warn("保存 Agent 流式运行结果失败", zap.Int64("runId", streamRun.ID), zap.Error(err))
+	}
+	recordLLMCall(persistCtx, service.LLMCallInput{
+		UserID:           userID,
+		Module:           "agent",
+		ModelName:        modelName,
+		PromptTokens:     promptTokens,
+		CompletionTokens: completionTokens,
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(streamErr, ctx),
+		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 }

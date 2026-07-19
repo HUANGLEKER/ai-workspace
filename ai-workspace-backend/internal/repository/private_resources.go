@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -16,6 +17,8 @@ type AgentRepository interface {
 	Create(a *model.Agent) error
 	Save(a *model.Agent) error
 	DeleteByID(id int64) error
+	CreateStreamRun(run *model.AgentStreamRun) error
+	FinishStreamRun(id int64, output, status, errorMsg string) error
 }
 
 type PromptRepository interface {
@@ -38,8 +41,8 @@ type ToolRepository interface {
 }
 
 type PluginRepository interface {
-	DB() *gorm.DB
 	ListByUser(userID int64) ([]model.Plugin, error)
+	CountToolsByPlugin(userID int64, pluginName string) (int64, error)
 	FindOwned(id, userID int64) (*model.Plugin, error)
 	Create(p *model.Plugin) error
 	DeleteByID(id int64) error
@@ -85,9 +88,13 @@ type WorkflowRepository interface {
 	ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error)
 	FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error)
 	SaveApproval(approval *model.WorkflowApproval) error
+	DecideApproval(approvalID, approverID int64, status, comment string) error
 }
 
-type agentRepo struct{ repo OwnedRepository[model.Agent] }
+type agentRepo struct {
+	repo OwnedRepository[model.Agent]
+	db   *gorm.DB
+}
 type promptRepo struct{ repo OwnedRepository[model.Prompt] }
 type toolRepo struct{ repo OwnedRepository[model.Tool] }
 type pluginRepo struct {
@@ -107,7 +114,7 @@ type workflowRepo struct {
 }
 
 func NewAgentRepository(db *gorm.DB) AgentRepository {
-	return &agentRepo{repo: NewOwnedRepository[model.Agent](db)}
+	return &agentRepo{repo: NewOwnedRepository[model.Agent](db), db: db}
 }
 
 func NewPromptRepository(db *gorm.DB) PromptRepository {
@@ -141,9 +148,14 @@ func (r *agentRepo) FindByID(id int64) (*model.Agent, error) { return r.repo.Fin
 func (r *agentRepo) FindOwned(id, userID int64) (*model.Agent, error) {
 	return r.repo.FindOwned(id, userID, "Agent")
 }
-func (r *agentRepo) Create(a *model.Agent) error { return r.repo.Create(a) }
-func (r *agentRepo) Save(a *model.Agent) error   { return r.repo.Save(a) }
-func (r *agentRepo) DeleteByID(id int64) error   { return r.repo.DeleteByID(id) }
+func (r *agentRepo) Create(a *model.Agent) error                     { return r.repo.Create(a) }
+func (r *agentRepo) Save(a *model.Agent) error                       { return r.repo.Save(a) }
+func (r *agentRepo) DeleteByID(id int64) error                       { return r.repo.DeleteByID(id) }
+func (r *agentRepo) CreateStreamRun(run *model.AgentStreamRun) error { return r.db.Create(run).Error }
+func (r *agentRepo) FinishStreamRun(id int64, output, status, errorMsg string) error {
+	return r.db.Model(&model.AgentStreamRun{}).Where("id = ?", id).
+		Updates(map[string]any{"output": output, "status": status, "error_msg": errorMsg}).Error
+}
 
 func (r *promptRepo) ListByUser(userID int64, keyword, category string) ([]model.Prompt, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB {
@@ -185,9 +197,15 @@ func (r *toolRepo) ListEnabledByNames(userID int64, names []string) ([]model.Too
 	})
 }
 
-func (r *pluginRepo) DB() *gorm.DB { return r.db }
 func (r *pluginRepo) ListByUser(userID int64) ([]model.Plugin, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+}
+func (r *pluginRepo) CountToolsByPlugin(userID int64, pluginName string) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.Tool{}).
+		Where("create_by = ? AND config LIKE ?", userID, `%"plugin":"`+pluginName+`"%`).
+		Count(&count).Error
+	return count, err
 }
 func (r *pluginRepo) FindOwned(id, userID int64) (*model.Plugin, error) {
 	return r.repo.FindOwned(id, userID, "plugin")
@@ -331,9 +349,7 @@ func (r *workflowRepo) CreateApproval(approval *model.WorkflowApproval) error {
 }
 
 func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error) {
-	q := r.db.Model(&model.WorkflowApproval{}).
-		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
-		Where("workflow_run.user_id = ?", userID)
+	q := r.db.Model(&model.WorkflowApproval{}).Where("approver_id = ?", userID)
 	if status != "" {
 		q = q.Where("workflow_approval.status = ?", status)
 	}
@@ -344,10 +360,7 @@ func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.Workf
 
 func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error) {
 	var approval model.WorkflowApproval
-	err := r.db.Model(&model.WorkflowApproval{}).
-		Joins("JOIN workflow_run ON workflow_run.id = workflow_approval.run_id").
-		Where("workflow_approval.id = ? AND workflow_run.user_id = ?", approvalID, userID).
-		First(&approval).Error
+	err := r.db.Where("id = ? AND approver_id = ?", approvalID, userID).First(&approval).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, common.ErrNotFound("workflow approval")
 	}
@@ -356,4 +369,42 @@ func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.Workf
 
 func (r *workflowRepo) SaveApproval(approval *model.WorkflowApproval) error {
 	return r.db.Save(approval).Error
+}
+
+func (r *workflowRepo) DecideApproval(approvalID, approverID int64, status, comment string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var approval model.WorkflowApproval
+		if err := tx.Where("id = ? AND approver_id = ?", approvalID, approverID).First(&approval).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("workflow approval")
+			}
+			return err
+		}
+		result := tx.Model(&model.WorkflowApproval{}).
+			Where("id = ? AND status = ?", approvalID, model.WorkflowApprovalStatusPending).
+			Updates(map[string]any{"status": status, "comment": comment})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.NewBizError(common.CodeBadRequest, "审批已处理")
+		}
+		runValues := map[string]any{"end_time": time.Now()}
+		if status == model.WorkflowApprovalStatusRejected {
+			runValues["status"] = model.WorkflowRunStatusFailed
+			runValues["error_msg"] = "审批拒绝: " + comment
+		} else {
+			runValues["status"] = model.WorkflowRunStatusSuccess
+		}
+		runResult := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND status = ?", approval.RunID, model.WorkflowRunStatusApprovalRequired).
+			Updates(runValues)
+		if runResult.Error != nil {
+			return runResult.Error
+		}
+		if runResult.RowsAffected != 1 {
+			return common.NewBizError(common.CodeBadRequest, "工作流运行状态已变化")
+		}
+		return nil
+	})
 }

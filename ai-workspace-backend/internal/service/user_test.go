@@ -5,7 +5,50 @@ import (
 	"testing"
 
 	"github.com/aiworkspace/backend/internal/model"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func TestUpdatePasswordIncrementsAuthEpoch(t *testing.T) {
+	db := newTestDB(t)
+	hash, err := bcrypt.GenerateFromPassword([]byte("old-password"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	user := &model.SysUser{Username: "epoch-user", Password: string(hash), Status: 1, AuthEpoch: 4}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	svc := NewUserService(db, &fakeStore{})
+	if err := svc.UpdatePassword(user.ID, "old-password", "new-password"); err != nil {
+		t.Fatalf("update password: %v", err)
+	}
+	var updated model.SysUser
+	if err := db.First(&updated, user.ID).Error; err != nil {
+		t.Fatalf("reload user: %v", err)
+	}
+	if updated.AuthEpoch != 5 {
+		t.Fatalf("auth epoch=%d, want 5", updated.AuthEpoch)
+	}
+}
+
+func TestUpdateStatusIncrementsAuthEpoch(t *testing.T) {
+	db := newTestDB(t)
+	user := &model.SysUser{Username: "disabled-user", Password: "x", Status: 1, AuthEpoch: 8}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	svc := NewUserService(db, &fakeStore{})
+	if err := svc.UpdateStatus(user.ID, 0); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	var updated model.SysUser
+	if err := db.First(&updated, user.ID).Error; err != nil {
+		t.Fatalf("reload user: %v", err)
+	}
+	if updated.AuthEpoch != 9 {
+		t.Fatalf("auth epoch=%d, want 9", updated.AuthEpoch)
+	}
+}
 
 func TestUploadAvatarUsesBytesReader(t *testing.T) {
 	store := &fakeStore{}

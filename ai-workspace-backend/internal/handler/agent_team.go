@@ -123,9 +123,17 @@ func RunAgentTeam(c *gin.Context) {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	start := time.Now()
-	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, middleware.CurrentUserID(c), req.Input)
 	userID := middleware.CurrentUserID(c)
+	models, err := service.AgentTeamSvc.ResolveOwnedModels(id, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	if !middleware.EnforceModelRateLimits(c, models) {
+		return
+	}
+	start := time.Now()
+	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, userID, req.Input)
 	var usage service.TokenUsage
 	if result != nil {
 		usage = service.TokenUsageFromAgentSteps(result.Steps)
