@@ -19,6 +19,7 @@ DROP TABLE IF EXISTS `memory_item`;
 DROP TABLE IF EXISTS `memory_embedding_task`;
 DROP TABLE IF EXISTS `kb_knowledge_base`;
 DROP TABLE IF EXISTS `kb_document`;
+DROP TABLE IF EXISTS `kb_lifecycle_task`;
 DROP TABLE IF EXISTS `kb_chunk_task`;
 DROP TABLE IF EXISTS `file_info`;
 DROP TABLE IF EXISTS `rag_session`;

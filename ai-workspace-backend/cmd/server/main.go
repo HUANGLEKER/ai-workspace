@@ -118,6 +118,9 @@ func main() {
 	if err := service.KBSvc.RecoverInterruptedTasks(); err != nil {
 		zap.L().Warn("重置中断嵌入任务失败", zap.Error(err))
 	}
+	if err := service.KBSvc.RetryLifecycleTasks(); err != nil {
+		zap.L().Warn("恢复知识库生命周期任务失败", zap.Error(err))
+	}
 
 	// ── 7. 注册 JobHandler 并启动调度器 ──────────────────────────────
 	scheduler.Registry.Register("sampleJob", &scheduler.SampleJobHandler{})

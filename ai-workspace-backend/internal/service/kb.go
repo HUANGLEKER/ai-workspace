@@ -203,7 +203,62 @@ func (s *KBService) Delete(id, userID int64) error {
 	if _, err := s.GetOwned(id, userID); err != nil {
 		return err
 	}
-	return s.repo.DeleteKB(id)
+	task := &model.KbLifecycleTask{
+		KbID: id, TaskType: model.KBTaskTypeDelete,
+		IdempotencyKey: fmt.Sprintf("kb-delete-%d", id), Status: model.TaskStatusPending,
+	}
+	if err := s.repo.CreateLifecycleTask(task); err != nil {
+		return err
+	}
+	return s.processKBDeleteTask(task)
+}
+
+func (s *KBService) RetryLifecycleTasks() error {
+	tasks, err := s.repo.ListRetryableLifecycleTasks()
+	if err != nil {
+		return err
+	}
+	for i := range tasks {
+		if tasks[i].TaskType != model.KBTaskTypeDelete {
+			continue
+		}
+		if err := s.processKBDeleteTask(&tasks[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
+	if err := s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusRunning, ""); err != nil {
+		return err
+	}
+	docs, err := s.repo.ListDocumentsByKB(task.KbID)
+	if err != nil {
+		_ = s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		return err
+	}
+	documentIDs := make([]int64, 0, len(docs))
+	for _, doc := range docs {
+		if err := s.store.Delete(context.Background(), doc.FilePath); err != nil {
+			_ = s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+			return fmt.Errorf("delete KB object %s: %w", doc.FilePath, err)
+		}
+		body := map[string]any{
+			"document_id": strconv.FormatInt(doc.ID, 10),
+			"kb_id":       strconv.FormatInt(task.KbID, 10),
+		}
+		if err := s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
+			_ = s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+			return fmt.Errorf("delete KB index for document %d: %w", doc.ID, err)
+		}
+		documentIDs = append(documentIDs, doc.ID)
+	}
+	if err := s.repo.DeleteKBCascade(task.KbID, documentIDs); err != nil {
+		_ = s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		return err
+	}
+	return s.repo.UpdateLifecycleTask(task.ID, model.TaskStatusSuccess, "")
 }
 
 // GetOwned 校验知识库归属，防止 IDOR 越权

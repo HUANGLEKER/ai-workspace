@@ -30,6 +30,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
+		&model.KbLifecycleTask{},
 		&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{},
 		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},

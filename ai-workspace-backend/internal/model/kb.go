@@ -39,6 +39,20 @@ type KbChunkTask struct {
 
 func (KbChunkTask) TableName() string { return "kb_chunk_task" }
 
+const KBTaskTypeDelete = "KB_DELETE"
+
+type KbLifecycleTask struct {
+	BaseModel
+	KbID           int64  `gorm:"column:kb_id;index;not null" json:"kbId"`
+	TaskType       string `gorm:"column:task_type;size:32;not null" json:"taskType"`
+	IdempotencyKey string `gorm:"column:idempotency_key;size:128;not null;uniqueIndex:uk_kb_lifecycle_task" json:"idempotencyKey"`
+	Status         string `gorm:"column:status;size:20;not null" json:"status"`
+	Attempts       int    `gorm:"column:attempts;not null;default:0" json:"attempts"`
+	ErrorMsg       string `gorm:"column:error_msg;type:text" json:"errorMsg"`
+}
+
+func (KbLifecycleTask) TableName() string { return "kb_lifecycle_task" }
+
 // KbChunkMetadata 保存每个 RAG chunk 的精确引用信息，由 FastAPI 索引完成后回传。
 type KbChunkMetadata struct {
 	BaseModel

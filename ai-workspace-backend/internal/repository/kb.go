@@ -16,6 +16,7 @@ type KBRepository interface {
 	CreateKB(kb *model.KbKnowledgeBase) error
 	SaveKB(kb *model.KbKnowledgeBase) error
 	DeleteKB(id int64) error
+	DeleteKBCascade(kbID int64, documentIDs []int64) error
 	FindKBOwned(id, userID int64) (*model.KbKnowledgeBase, error)
 	PageDocuments(kbID int64, pageNum, pageSize int) (common.PageResult[model.KbDocument], error)
 	CreateDocument(doc *model.KbDocument) error
@@ -28,6 +29,9 @@ type KBRepository interface {
 	ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error
 	RecoverInterruptedTasks() (taskRows, docRows int64, err error)
 	ReconcileStuck(maxAge time.Duration) (int64, error)
+	CreateLifecycleTask(task *model.KbLifecycleTask) error
+	UpdateLifecycleTask(taskID int64, status, errorMsg string) error
+	ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error)
 }
 
 type gormKBRepo struct {
@@ -56,6 +60,25 @@ func (r *gormKBRepo) SaveKB(kb *model.KbKnowledgeBase) error {
 
 func (r *gormKBRepo) DeleteKB(id int64) error {
 	return r.db.Delete(&model.KbKnowledgeBase{}, id).Error
+}
+
+func (r *gormKBRepo) DeleteKBCascade(kbID int64, documentIDs []int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if len(documentIDs) > 0 {
+			for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
+				if err := tx.Where("kb_id = ?", kbID).Delete(value).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("document_id IN ?", documentIDs).Delete(&model.KbChunkTask{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("kb_id = ?", kbID).Delete(&model.KbDocument{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&model.KbKnowledgeBase{}, kbID).Error
+	})
 }
 
 func (r *gormKBRepo) FindKBOwned(id, userID int64) (*model.KbKnowledgeBase, error) {
@@ -167,4 +190,20 @@ func (r *gormKBRepo) ReconcileStuck(maxAge time.Duration) (int64, error) {
 		return docRes.RowsAffected, taskRes.Error
 	}
 	return docRes.RowsAffected, nil
+}
+
+func (r *gormKBRepo) CreateLifecycleTask(task *model.KbLifecycleTask) error {
+	return r.db.Create(task).Error
+}
+
+func (r *gormKBRepo) UpdateLifecycleTask(taskID int64, status, errorMsg string) error {
+	return r.db.Model(&model.KbLifecycleTask{}).Where("id = ?", taskID).
+		Updates(map[string]any{"status": status, "error_msg": errorMsg, "attempts": gorm.Expr("attempts + 1")}).Error
+}
+
+func (r *gormKBRepo) ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error) {
+	var tasks []model.KbLifecycleTask
+	err := r.db.Where("status IN ?", []string{model.TaskStatusPending, model.TaskStatusRunning, model.TaskStatusFailed}).
+		Order("id ASC").Find(&tasks).Error
+	return tasks, err
 }

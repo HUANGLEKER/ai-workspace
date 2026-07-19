@@ -241,6 +241,22 @@ CREATE TABLE `kb_chunk_task` (
   PRIMARY KEY (`id`),
   KEY `idx_document_id` (`document_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='文档切片任务表';
+DROP TABLE IF EXISTS `kb_lifecycle_task`;
+CREATE TABLE `kb_lifecycle_task` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kb_id` bigint NOT NULL COMMENT '知识库ID',
+  `task_type` varchar(32) NOT NULL COMMENT 'KB_DELETE',
+  `idempotency_key` varchar(128) NOT NULL COMMENT '幂等键',
+  `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/SUCCESS/FAILED',
+  `attempts` int NOT NULL DEFAULT '0',
+  `error_msg` text COMMENT '失败原因',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL,
+  `update_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_kb_lifecycle_task_kb_id` (`kb_id`),
+  UNIQUE KEY `uk_kb_lifecycle_task` (`idempotency_key`,`deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库生命周期任务';
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `kb_chunk_metadata`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
