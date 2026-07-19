@@ -147,6 +147,11 @@ func RunAgentStream(c *gin.Context) {
 		return
 	}
 	modelName, _ := body["model"].(string)
+	streamRun, err := service.AgentSvc.StartStreamRun(id, userID, req.Input)
+	if err != nil {
+		common.ServerError(c, "创建 Agent 运行记录失败")
+		return
+	}
 
 	prepareSSE(c)
 
@@ -163,11 +168,21 @@ func RunAgentStream(c *gin.Context) {
 	}
 
 	start := time.Now()
+	answer := ""
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
 		// step / answer / error / [DONE] 帧统一透传，由前端 streamSSE.extract 分拣
+		if strings.HasPrefix(line, "data: ") {
+			var frame struct {
+				Type   string `json:"type"`
+				Output string `json:"output"`
+			}
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil && frame.Type == "answer" {
+				answer = frame.Output
+			}
+		}
 		fmt.Fprintf(w, "%s\n\n", line)
 		if canFlush {
 			flusher.Flush()
@@ -181,6 +196,15 @@ func RunAgentStream(c *gin.Context) {
 		if canFlush {
 			flusher.Flush()
 		}
+	}
+	runStatus := model.AgentRunStatusSuccess
+	runError := ""
+	if streamErr != nil && ctx.Err() == nil {
+		runStatus = model.AgentRunStatusFailed
+		runError = streamErr.Error()
+	}
+	if err := service.AgentSvc.FinishStreamRun(streamRun.ID, answer, runStatus, runError); err != nil {
+		zap.L().Warn("保存 Agent 流式运行结果失败", zap.Int64("runId", streamRun.ID), zap.Error(err))
 	}
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:    userID,

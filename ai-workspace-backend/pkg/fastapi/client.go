@@ -39,6 +39,7 @@ type Error struct {
 	Code       int
 	Message    string
 	Body       string
+	RequestID  string
 	Err        error
 }
 
@@ -50,7 +51,10 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("FastAPI %s 调用失败: %v", e.Path, e.Err)
 	}
 	if e.StatusCode > 0 {
-		return fmt.Sprintf("FastAPI %s 返回 HTTP %d: %s", e.Path, e.StatusCode, e.Body)
+		if e.RequestID != "" {
+			return fmt.Sprintf("FastAPI %s 返回 HTTP %d（request_id=%s）", e.Path, e.StatusCode, e.RequestID)
+		}
+		return fmt.Sprintf("FastAPI %s 返回 HTTP %d", e.Path, e.StatusCode)
 	}
 	return fmt.Sprintf("FastAPI %s 返回业务错误 [%d]: %s", e.Path, e.Code, e.Message)
 }
@@ -168,7 +172,11 @@ func (c *fastapiClient) SendMethod(ctx context.Context, method, path string, bod
 // 调用方通过 ctx 取消可中止流；onLine 中调用方应将行内容写入 gin.ResponseWriter 并 Flush。
 // 空行（SSE 帧分隔符）会被跳过，保证回调仅接收 "data: ..." 格式的有效行。
 func (c *fastapiClient) Stream(ctx context.Context, path string, body any, onLine func(line string) error) error {
-	resp, err := c.doPost(ctx, c.streamClient, path, body)
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("序列化请求体失败: %w", err)
+	}
+	resp, err := c.doJSONOnce(ctx, c.streamClient, http.MethodPost, path, data)
 	if err != nil {
 		return err
 	}
@@ -246,9 +254,9 @@ func (c *fastapiClient) doJSONOnce(ctx context.Context, client *http.Client, met
 		return nil, &Error{Path: path, Err: err}
 	}
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		resp.Body.Close()
-		return nil, &Error{Path: path, StatusCode: resp.StatusCode, Body: string(body)}
+		return nil, &Error{Path: path, StatusCode: resp.StatusCode, RequestID: resp.Header.Get(reqid.Header)}
 	}
 	return resp, nil
 }

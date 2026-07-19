@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,5 +111,38 @@ func TestPostForDataReturnsStructuredBusinessError(t *testing.T) {
 	}
 	if apiErr.Path != "/workflow/run" || apiErr.Code != 422 || apiErr.Message != "invalid workflow definition" {
 		t.Fatalf("structured error mismatch: %+v", apiErr)
+	}
+}
+
+func TestStreamDoesNotRetryTransientHTTPError(t *testing.T) {
+	attempts := 0
+	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		http.Error(w, `{"llm_config":{"api_key":"sk-secret"}}`, http.StatusBadGateway)
+	})
+	err := client.Stream(context.Background(), "/agent/run/stream", map[string]string{"input": "run"}, func(string) error { return nil })
+	if err == nil {
+		t.Fatal("Stream returned nil error")
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts=%d, want 1", attempts)
+	}
+}
+
+func TestHTTPErrorRedactsBodyAndKeepsRequestID(t *testing.T) {
+	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(reqid.Header, "downstream-rid")
+		http.Error(w, `{"llm_config":{"api_key":"sk-secret"}}`, http.StatusUnprocessableEntity)
+	})
+	_, err := client.PostForData(context.Background(), "/chat", map[string]string{"input": "run"})
+	var apiErr *Error
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error=%T, want *Error", err)
+	}
+	if apiErr.RequestID != "downstream-rid" {
+		t.Fatalf("requestID=%q", apiErr.RequestID)
+	}
+	if strings.Contains(err.Error(), "sk-secret") || strings.Contains(err.Error(), "llm_config") {
+		t.Fatalf("sensitive downstream body leaked: %v", err)
 	}
 }

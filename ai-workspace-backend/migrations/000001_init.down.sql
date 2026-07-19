@@ -28,6 +28,7 @@ DROP TABLE IF EXISTS `chat_session`;
 DROP TABLE IF EXISTS `chat_model`;
 DROP TABLE IF EXISTS `chat_message`;
 DROP TABLE IF EXISTS `agent_run_step`;
+DROP TABLE IF EXISTS `agent_stream_run`;
 DROP TABLE IF EXISTS `agent_run`;
 DROP TABLE IF EXISTS `agent_team`;
 DROP TABLE IF EXISTS `agent_template`;

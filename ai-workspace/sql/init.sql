@@ -24,6 +24,7 @@
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 DROP TABLE IF EXISTS `agent`;
+DROP TABLE IF EXISTS `agent_stream_run`;
 DROP TABLE IF EXISTS `agent_run_step`;
 DROP TABLE IF EXISTS `agent_run`;
 DROP TABLE IF EXISTS `agent_team`;
@@ -46,6 +47,21 @@ CREATE TABLE `agent` (
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent定义表';
+CREATE TABLE `agent_stream_run` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `agent_id` bigint NOT NULL COMMENT 'Agent ID',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `input` text COMMENT '运行输入',
+  `output` text COMMENT '已生成输出',
+  `status` varchar(32) NOT NULL COMMENT 'RUNNING/SUCCESS/FAILED',
+  `error_msg` text COMMENT '失败原因',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL,
+  `update_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_agent_stream_run_agent_id` (`agent_id`),
+  KEY `idx_agent_stream_run_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='单 Agent 流式运行记录';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;

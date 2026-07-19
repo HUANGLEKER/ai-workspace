@@ -19,3 +19,15 @@ type Agent struct {
 }
 
 func (Agent) TableName() string { return "agent" }
+
+type AgentStreamRun struct {
+	BaseModel
+	AgentID  int64  `gorm:"column:agent_id;index;not null" json:"agentId"`
+	UserID   int64  `gorm:"column:user_id;index;not null" json:"userId"`
+	Input    string `gorm:"column:input;type:text" json:"input"`
+	Output   string `gorm:"column:output;type:text" json:"output"`
+	Status   string `gorm:"column:status;size:32;not null" json:"status"`
+	ErrorMsg string `gorm:"column:error_msg;type:text" json:"errorMsg"`
+}
+
+func (AgentStreamRun) TableName() string { return "agent_stream_run" }

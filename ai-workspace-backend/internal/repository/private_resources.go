@@ -17,6 +17,8 @@ type AgentRepository interface {
 	Create(a *model.Agent) error
 	Save(a *model.Agent) error
 	DeleteByID(id int64) error
+	CreateStreamRun(run *model.AgentStreamRun) error
+	FinishStreamRun(id int64, output, status, errorMsg string) error
 }
 
 type PromptRepository interface {
@@ -89,7 +91,10 @@ type WorkflowRepository interface {
 	DecideApproval(approvalID, approverID int64, status, comment string) error
 }
 
-type agentRepo struct{ repo OwnedRepository[model.Agent] }
+type agentRepo struct {
+	repo OwnedRepository[model.Agent]
+	db   *gorm.DB
+}
 type promptRepo struct{ repo OwnedRepository[model.Prompt] }
 type toolRepo struct{ repo OwnedRepository[model.Tool] }
 type pluginRepo struct {
@@ -109,7 +114,7 @@ type workflowRepo struct {
 }
 
 func NewAgentRepository(db *gorm.DB) AgentRepository {
-	return &agentRepo{repo: NewOwnedRepository[model.Agent](db)}
+	return &agentRepo{repo: NewOwnedRepository[model.Agent](db), db: db}
 }
 
 func NewPromptRepository(db *gorm.DB) PromptRepository {
@@ -143,9 +148,14 @@ func (r *agentRepo) FindByID(id int64) (*model.Agent, error) { return r.repo.Fin
 func (r *agentRepo) FindOwned(id, userID int64) (*model.Agent, error) {
 	return r.repo.FindOwned(id, userID, "Agent")
 }
-func (r *agentRepo) Create(a *model.Agent) error { return r.repo.Create(a) }
-func (r *agentRepo) Save(a *model.Agent) error   { return r.repo.Save(a) }
-func (r *agentRepo) DeleteByID(id int64) error   { return r.repo.DeleteByID(id) }
+func (r *agentRepo) Create(a *model.Agent) error                     { return r.repo.Create(a) }
+func (r *agentRepo) Save(a *model.Agent) error                       { return r.repo.Save(a) }
+func (r *agentRepo) DeleteByID(id int64) error                       { return r.repo.DeleteByID(id) }
+func (r *agentRepo) CreateStreamRun(run *model.AgentStreamRun) error { return r.db.Create(run).Error }
+func (r *agentRepo) FinishStreamRun(id int64, output, status, errorMsg string) error {
+	return r.db.Model(&model.AgentStreamRun{}).Where("id = ?", id).
+		Updates(map[string]any{"output": output, "status": status, "error_msg": errorMsg}).Error
+}
 
 func (r *promptRepo) ListByUser(userID int64, keyword, category string) ([]model.Prompt, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB {
