@@ -15,6 +15,7 @@ type KBRepository interface {
 	ListByUser(userID int64) ([]model.KbKnowledgeBase, error)
 	CreateKB(kb *model.KbKnowledgeBase) error
 	SaveKB(kb *model.KbKnowledgeBase) error
+	BeginKBDelete(id int64, task *model.KbLifecycleTask) error
 	DeleteKB(id int64) error
 	DeleteKBCascade(kbID int64, documentIDs []int64) error
 	FindKBOwned(id, userID int64) (*model.KbKnowledgeBase, error)
@@ -30,8 +31,10 @@ type KBRepository interface {
 	RecoverInterruptedTasks() (taskRows, docRows int64, err error)
 	ReconcileStuck(maxAge time.Duration) (int64, error)
 	CreateLifecycleTask(task *model.KbLifecycleTask) error
-	UpdateLifecycleTask(taskID int64, status, errorMsg string) error
+	ClaimLifecycleTask(taskID int64) (bool, error)
+	FinishLifecycleTask(taskID int64, status, errorMsg string) error
 	ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error)
+	HasActiveDeleteTask(kbID int64) (bool, error)
 }
 
 type gormKBRepo struct {
@@ -56,6 +59,19 @@ func (r *gormKBRepo) CreateKB(kb *model.KbKnowledgeBase) error {
 
 func (r *gormKBRepo) SaveKB(kb *model.KbKnowledgeBase) error {
 	return r.db.Save(kb).Error
+}
+
+func (r *gormKBRepo) BeginKBDelete(id int64, task *model.KbLifecycleTask) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.KbKnowledgeBase{}).Where("id = ? AND status = ?", id, model.KBStatusActive).Update("status", model.KBStatusDeleting)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return common.NewBizError(common.CodeConflict, "知识库正在删除")
+		}
+		return tx.Create(task).Error
+	})
 }
 
 func (r *gormKBRepo) DeleteKB(id int64) error {
@@ -196,14 +212,28 @@ func (r *gormKBRepo) CreateLifecycleTask(task *model.KbLifecycleTask) error {
 	return r.db.Create(task).Error
 }
 
-func (r *gormKBRepo) UpdateLifecycleTask(taskID int64, status, errorMsg string) error {
-	return r.db.Model(&model.KbLifecycleTask{}).Where("id = ?", taskID).
-		Updates(map[string]any{"status": status, "error_msg": errorMsg, "attempts": gorm.Expr("attempts + 1")}).Error
+func (r *gormKBRepo) ClaimLifecycleTask(taskID int64) (bool, error) {
+	leaseCutoff := time.Now().Add(-10 * time.Minute)
+	res := r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND (status IN ? OR (status = ? AND update_time < ?))", taskID, []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, leaseCutoff).
+		Updates(map[string]any{"status": model.TaskStatusRunning, "error_msg": "", "attempts": gorm.Expr("attempts + 1")})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *gormKBRepo) FinishLifecycleTask(taskID int64, status, errorMsg string) error {
+	return r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND status = ?", taskID, model.TaskStatusRunning).
+		Updates(map[string]any{"status": status, "error_msg": errorMsg}).Error
 }
 
 func (r *gormKBRepo) ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error) {
 	var tasks []model.KbLifecycleTask
-	err := r.db.Where("status IN ?", []string{model.TaskStatusPending, model.TaskStatusRunning, model.TaskStatusFailed}).
+	leaseCutoff := time.Now().Add(-10 * time.Minute)
+	err := r.db.Where("status IN ? OR (status = ? AND update_time < ?)", []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, leaseCutoff).
 		Order("id ASC").Find(&tasks).Error
 	return tasks, err
+}
+
+func (r *gormKBRepo) HasActiveDeleteTask(kbID int64) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.KbLifecycleTask{}).Where("kb_id = ? AND task_type = ? AND status <> ?", kbID, model.KBTaskTypeDelete, model.TaskStatusSuccess).Count(&count).Error
+	return count > 0, err
 }

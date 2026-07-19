@@ -78,6 +78,15 @@ func EnforceModelRateLimit(c *gin.Context, model string) bool {
 	return redisWindowLimit(c, key, config.Global.RateLimit.ModelPerMinute, 65*time.Second, "该模型请求过于频繁，请稍后再试")
 }
 
+func EnforceModelRateLimits(c *gin.Context, models []string) bool {
+	for _, model := range models {
+		if !EnforceModelRateLimit(c, model) {
+			return false
+		}
+	}
+	return true
+}
+
 // LLMRateLimit 基于 Redis 固定窗口（每分钟）限流，仅挂在直通 LLM 的高成本端点上。
 // key 按「用户 + 路由模板」隔离，限额来自 config.yaml 的 ratelimit.llm_per_minute（<=0 表示关闭）。
 // Redis 不可用时 fail-open 放行：限流是成本保护，不能成为 chat 的可用性单点。

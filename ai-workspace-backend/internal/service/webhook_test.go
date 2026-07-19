@@ -117,9 +117,8 @@ func TestWebhookTriggerRejectsReplayAndExpiredTimestamp(t *testing.T) {
 	if _, err := s.Trigger(context.Background(), "replay", "push", "evt-replay", now, body, sig); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Trigger(context.Background(), "replay", "push", "evt-replay", now, body, sig); err == nil {
-		t.Fatal("重复事件 ID 应被拒绝")
-	}
+	_, err := s.Trigger(context.Background(), "replay", "push", "evt-replay", now, body, sig)
+	assertBizCode(t, err, common.CodeConflict)
 	old := time.Now().Add(-6 * time.Minute).Unix()
 	if _, err := s.Trigger(context.Background(), "replay", "push", "evt-old", old, body, webhookSignature("secret", old, "evt-old", body)); err == nil {
 		t.Fatal("过期时间戳应被拒绝")

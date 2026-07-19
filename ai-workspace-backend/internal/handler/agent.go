@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -179,6 +180,7 @@ func RunAgentStream(c *gin.Context) {
 
 	start := time.Now()
 	answer := ""
+	var partialAnswer strings.Builder
 	var promptTokens, completionTokens int64
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
@@ -191,10 +193,17 @@ func RunAgentStream(c *gin.Context) {
 				Output           string `json:"output"`
 				PromptTokens     int64  `json:"prompt_tokens"`
 				CompletionTokens int64  `json:"completion_tokens"`
+				Step             struct {
+					Type    string `json:"type"`
+					Content string `json:"content"`
+				} `json:"step"`
 			}
 			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil {
 				if frame.Type == "answer" {
 					answer = frame.Output
+				}
+				if frame.Type == "step" && frame.Step.Type == "llm" && frame.Step.Content != "" {
+					partialAnswer.WriteString(frame.Step.Content)
 				}
 				if frame.Type == "usage" {
 					promptTokens += frame.PromptTokens
@@ -218,14 +227,23 @@ func RunAgentStream(c *gin.Context) {
 	}
 	runStatus := model.AgentRunStatusSuccess
 	runError := ""
-	if streamErr != nil && ctx.Err() == nil {
+	if streamErr != nil || ctx.Err() != nil {
 		runStatus = model.AgentRunStatusFailed
-		runError = streamErr.Error()
+		if streamErr != nil {
+			runError = streamErr.Error()
+		} else {
+			runError = ctx.Err().Error()
+		}
 	}
+	if answer == "" {
+		answer = partialAnswer.String()
+	}
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer persistCancel()
 	if err := service.AgentSvc.FinishStreamRun(streamRun.ID, answer, runStatus, runError); err != nil {
 		zap.L().Warn("保存 Agent 流式运行结果失败", zap.Int64("runId", streamRun.ID), zap.Error(err))
 	}
-	recordLLMCall(ctx, service.LLMCallInput{
+	recordLLMCall(persistCtx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "agent",
 		ModelName:        modelName,

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -125,11 +124,12 @@ func RunAgentTeam(c *gin.Context) {
 		return
 	}
 	userID := middleware.CurrentUserID(c)
-	if _, err = service.AgentTeamSvc.GetTeamOwned(id, userID); err != nil {
+	models, err := service.AgentTeamSvc.ResolveOwnedModels(id, userID)
+	if err != nil {
 		handleBizError(c, err)
 		return
 	}
-	if !middleware.EnforceModelRateLimit(c, fmt.Sprintf("agent-team:%d", id)) {
+	if !middleware.EnforceModelRateLimits(c, models) {
 		return
 	}
 	start := time.Now()

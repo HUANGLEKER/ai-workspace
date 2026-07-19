@@ -98,6 +98,9 @@ func (s *WebhookService) Trigger(ctx context.Context, path, eventType, eventID s
 		Status:     model.WebhookEventStatusReceived,
 	}
 	if err := s.repo.CreateEvent(event); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique constraint") {
+			return nil, common.NewBizError(common.CodeConflict, "Webhook 事件已处理")
+		}
 		return nil, err
 	}
 	normalized := normalizeWebhookInput(eventType, body)

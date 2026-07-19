@@ -6,6 +6,7 @@ type KbKnowledgeBase struct {
 	UserOwnedModel
 	KbName      string `gorm:"column:kb_name;size:100"        json:"kbName"`
 	Description string `gorm:"column:description;size:500"    json:"description"`
+	Status      string `gorm:"column:status;size:20;not null;default:ACTIVE" json:"status"`
 }
 
 func (KbKnowledgeBase) TableName() string { return "kb_knowledge_base" }
@@ -39,11 +40,17 @@ type KbChunkTask struct {
 
 func (KbChunkTask) TableName() string { return "kb_chunk_task" }
 
-const KBTaskTypeDelete = "KB_DELETE"
+const (
+	KBTaskTypeDelete = "KB_DELETE"
+	KBTaskTypeBuild  = "KB_BUILD"
+	KBStatusActive   = "ACTIVE"
+	KBStatusDeleting = "DELETING"
+)
 
 type KbLifecycleTask struct {
 	BaseModel
 	KbID           int64  `gorm:"column:kb_id;index;not null" json:"kbId"`
+	DocumentID     int64  `gorm:"column:document_id;index" json:"documentId"`
 	TaskType       string `gorm:"column:task_type;size:32;not null" json:"taskType"`
 	IdempotencyKey string `gorm:"column:idempotency_key;size:128;not null;uniqueIndex:uk_kb_lifecycle_task" json:"idempotencyKey"`
 	Status         string `gorm:"column:status;size:20;not null" json:"status"`

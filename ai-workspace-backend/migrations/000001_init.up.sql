@@ -243,7 +243,8 @@ CREATE TABLE `kb_chunk_task` (
 CREATE TABLE `kb_lifecycle_task` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `kb_id` bigint NOT NULL COMMENT '知识库ID',
-  `task_type` varchar(32) NOT NULL COMMENT 'KB_DELETE',
+  `document_id` bigint NOT NULL DEFAULT '0' COMMENT '构建任务文档ID',
+  `task_type` varchar(32) NOT NULL COMMENT 'KB_DELETE/KB_BUILD',
   `idempotency_key` varchar(128) NOT NULL COMMENT '幂等键',
   `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/SUCCESS/FAILED',
   `attempts` int NOT NULL DEFAULT '0',
@@ -253,6 +254,7 @@ CREATE TABLE `kb_lifecycle_task` (
   `update_time` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_kb_lifecycle_task_kb_id` (`kb_id`),
+  KEY `idx_kb_lifecycle_task_document_id` (`document_id`),
   UNIQUE KEY `uk_kb_lifecycle_task` (`idempotency_key`,`deleted`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='知识库生命周期任务';
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -279,6 +281,7 @@ CREATE TABLE `kb_knowledge_base` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `kb_name` varchar(100) NOT NULL COMMENT '知识库名称',
   `description` text COMMENT '描述',
+  `status` varchar(20) NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/DELETING',
   `create_by` bigint DEFAULT NULL COMMENT '创建人ID',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',

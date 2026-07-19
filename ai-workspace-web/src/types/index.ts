@@ -144,6 +144,7 @@ export interface KnowledgeBase {
   id: number
   kbName: string
   description: string
+  status: 'ACTIVE' | 'DELETING'
   createBy: number
   createTime: string
   documentCount?: number
