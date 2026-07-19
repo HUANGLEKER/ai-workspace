@@ -28,10 +28,10 @@ func (s *PluginService) ListByUser(userID int64) ([]model.Plugin, error) {
 		return nil, err
 	}
 	for index := range plugins {
-		var count int64
-		_ = s.repo.DB().Model(&model.Tool{}).
-			Where("create_by = ? AND config LIKE ?", userID, fmt.Sprintf("%%\"plugin\":\"%s\"%%", plugins[index].Name)).
-			Count(&count).Error
+		count, countErr := s.repo.CountToolsByPlugin(userID, plugins[index].Name)
+		if countErr != nil {
+			return nil, countErr
+		}
 		plugins[index].ToolCount = int(count)
 	}
 	return plugins, nil

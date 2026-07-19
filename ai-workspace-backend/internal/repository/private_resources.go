@@ -38,8 +38,8 @@ type ToolRepository interface {
 }
 
 type PluginRepository interface {
-	DB() *gorm.DB
 	ListByUser(userID int64) ([]model.Plugin, error)
+	CountToolsByPlugin(userID int64, pluginName string) (int64, error)
 	FindOwned(id, userID int64) (*model.Plugin, error)
 	Create(p *model.Plugin) error
 	DeleteByID(id int64) error
@@ -185,9 +185,15 @@ func (r *toolRepo) ListEnabledByNames(userID int64, names []string) ([]model.Too
 	})
 }
 
-func (r *pluginRepo) DB() *gorm.DB { return r.db }
 func (r *pluginRepo) ListByUser(userID int64) ([]model.Plugin, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+}
+func (r *pluginRepo) CountToolsByPlugin(userID int64, pluginName string) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.Tool{}).
+		Where("create_by = ? AND config LIKE ?", userID, `%"plugin":"`+pluginName+`"%`).
+		Count(&count).Error
+	return count, err
 }
 func (r *pluginRepo) FindOwned(id, userID int64) (*model.Plugin, error) {
 	return r.repo.FindOwned(id, userID, "plugin")

@@ -18,7 +18,8 @@ func TestEvalServiceRunExperimentPersistsFastAPIResultsByCaseID(t *testing.T) {
 		]
 	}`)
 	ai := &fakeAI{postData: payload}
-	svc := NewEvalService(newTestDB(t), ai)
+	db := newTestDB(t)
+	svc := NewEvalService(db, ai)
 
 	dataset := &model.EvalDataset{Name: "Prompt smoke", DatasetType: "prompt"}
 	if err := svc.CreateDataset(dataset, 5); err != nil {
@@ -30,11 +31,15 @@ func TestEvalServiceRunExperimentPersistsFastAPIResultsByCaseID(t *testing.T) {
 	if err := svc.CreateCase(&model.EvalCase{BaseModel: model.BaseModel{ID: 22}, DatasetID: dataset.ID, Input: `{"question":"second"}`}, 5); err != nil {
 		t.Fatalf("create case 2: %v", err)
 	}
+	prompt := &model.Prompt{UserOwnedModel: model.UserOwnedModel{CreateBy: 5}, Title: "Evaluation prompt"}
+	if err := db.Create(prompt).Error; err != nil {
+		t.Fatalf("create prompt: %v", err)
+	}
 
 	exp, err := svc.RunExperiment(context.Background(), &model.EvalExperiment{
 		DatasetID:  dataset.ID,
 		TargetType: "prompt",
-		TargetID:   99,
+		TargetID:   prompt.ID,
 		Config:     `{"prompt_template":"{{question}}"}`,
 	}, 5)
 	if err != nil {
@@ -75,6 +80,28 @@ func TestEvalServiceCompareExperimentsReturnsOrderedSummaries(t *testing.T) {
 	}
 	if cmp.BetterExperimentID != expA.ID || cmp.ScoreDelta != 0.2 {
 		t.Fatalf("compare mismatch: %+v", cmp)
+	}
+}
+
+func TestEvalServiceRunExperimentRejectsForeignTarget(t *testing.T) {
+	db := newTestDB(t)
+	ai := &fakeAI{}
+	svc := NewEvalService(db, ai)
+	dataset := &model.EvalDataset{Name: "Private dataset", DatasetType: "agent"}
+	if err := svc.CreateDataset(dataset, 5); err != nil {
+		t.Fatalf("create dataset: %v", err)
+	}
+	foreignAgent := &model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 9}, Name: "Foreign agent"}
+	if err := db.Create(foreignAgent).Error; err != nil {
+		t.Fatalf("create foreign agent: %v", err)
+	}
+
+	_, err := svc.RunExperiment(context.Background(), &model.EvalExperiment{
+		DatasetID: dataset.ID, TargetType: "agent", TargetID: foreignAgent.ID,
+	}, 5)
+	assertBizCode(t, err, 403)
+	if ai.callCount() != 0 {
+		t.Fatalf("foreign target reached FastAPI: calls=%d", ai.callCount())
 	}
 }
 

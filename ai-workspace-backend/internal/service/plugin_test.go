@@ -6,15 +6,11 @@ import (
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
-	"gorm.io/gorm"
 )
 
-func pluginDB(s *PluginService) *gorm.DB {
-	return s.repo.(interface{ DB() *gorm.DB }).DB()
-}
-
 func TestImportPluginManifestCreatesPluginAndTools(t *testing.T) {
-	s := NewPluginService(newTestDB(t))
+	db := newTestDB(t)
+	s := NewPluginService(db)
 	manifest := model.PluginManifest{
 		Name:        "github",
 		Version:     "1.0.0",
@@ -34,7 +30,7 @@ func TestImportPluginManifestCreatesPluginAndTools(t *testing.T) {
 		t.Fatalf("plugin 字段错误: %+v", plugin)
 	}
 	var tools []model.Tool
-	if err := pluginDB(s).Where("create_by = ?", userA).Order("name ASC").Find(&tools).Error; err != nil {
+	if err := db.Where("create_by = ?", userA).Order("name ASC").Find(&tools).Error; err != nil {
 		t.Fatalf("查询生成工具失败: %v", err)
 	}
 	if len(tools) != 2 {
@@ -49,13 +45,15 @@ func TestImportPluginManifestCreatesPluginAndTools(t *testing.T) {
 }
 
 func TestImportPluginManifestRejectsInvalidManifest(t *testing.T) {
-	s := NewPluginService(newTestDB(t))
+	db := newTestDB(t)
+	s := NewPluginService(db)
 	_, err := s.ImportManifest(userA, model.PluginManifest{Name: "bad", Version: "1.0.0"})
 	assertBizCode(t, err, common.CodeBadRequest)
 }
 
 func TestImportPluginManifestPreservesAuthAndToolSpec(t *testing.T) {
-	s := NewPluginService(newTestDB(t))
+	db := newTestDB(t)
+	s := NewPluginService(db)
 	manifest := model.PluginManifest{
 		Name:    "linear",
 		Version: "1.0.0",
@@ -80,7 +78,7 @@ func TestImportPluginManifestPreservesAuthAndToolSpec(t *testing.T) {
 	}
 
 	var tool model.Tool
-	if err := pluginDB(s).Where("name = ?", "linear.list_issues").First(&tool).Error; err != nil {
+	if err := db.Where("name = ?", "linear.list_issues").First(&tool).Error; err != nil {
 		t.Fatalf("应生成工具: %v", err)
 	}
 	var config map[string]any
