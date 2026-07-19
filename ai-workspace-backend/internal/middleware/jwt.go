@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -24,19 +25,52 @@ const CtxRoles = "roles"
 const CtxClaims = "claims"
 
 type Claims struct {
-	UserID   int64    `json:"userId"`
-	Username string   `json:"username"`
-	Roles    []string `json:"roles"`
+	UserID    int64    `json:"userId"`
+	Username  string   `json:"username"`
+	AuthEpoch int64    `json:"authEpoch"`
+	Roles     []string `json:"roles,omitempty"`
 	jwt.RegisteredClaims
 }
 
+type AuthState struct {
+	UserID    int64
+	Enabled   bool
+	AuthEpoch int64
+	Roles     []string
+}
+
+type AuthStateProvider interface {
+	GetAuthState(userID int64) (AuthState, error)
+}
+
+var authStateRegistry struct {
+	sync.RWMutex
+	provider AuthStateProvider
+}
+
+func SetAuthStateProvider(provider AuthStateProvider) {
+	authStateRegistry.Lock()
+	defer authStateRegistry.Unlock()
+	authStateRegistry.provider = provider
+}
+
+func currentAuthState(userID int64) (AuthState, error) {
+	authStateRegistry.RLock()
+	provider := authStateRegistry.provider
+	authStateRegistry.RUnlock()
+	if provider == nil {
+		return AuthState{}, errors.New("auth state provider is not configured")
+	}
+	return provider.GetAuthState(userID)
+}
+
 // GenerateToken 登录成功后颁发 JWT，对应 JwtUtil.generateToken
-func GenerateToken(userID int64, username string, roles []string) (string, error) {
+func GenerateToken(userID int64, username string, authEpoch int64) (string, error) {
 	cfg := config.Global.JWT
 	claims := Claims{
-		UserID:   userID,
-		Username: username,
-		Roles:    roles,
+		UserID:    userID,
+		Username:  username,
+		AuthEpoch: authEpoch,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(cfg.Expire) * time.Second)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -97,6 +131,9 @@ func isRevoked(jti string) bool {
 	if jti == "" {
 		return false
 	}
+	if redisPkg.Client == nil {
+		return false
+	}
 	n, err := redisPkg.Client.Exists(context.Background(), revocationKey(jti)).Result()
 	if err != nil {
 		zap.L().Warn("token 黑名单检查失败，fail-open", zap.Error(err))
@@ -120,6 +157,12 @@ func JWTAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		state, err := currentAuthState(claims.UserID)
+		if err != nil || !state.Enabled || state.AuthEpoch != claims.AuthEpoch {
+			common.Unauthorized(c)
+			c.Abort()
+			return
+		}
 		// 已登出/已轮换的 token 即使签名有效也拒绝
 		if isRevoked(claims.ID) {
 			common.Unauthorized(c)
@@ -127,7 +170,7 @@ func JWTAuth() gin.HandlerFunc {
 			return
 		}
 		c.Set(CtxUserID, claims.UserID)
-		c.Set(CtxRoles, claims.Roles)
+		c.Set(CtxRoles, state.Roles)
 		c.Set(CtxClaims, claims)
 		c.Next()
 	}

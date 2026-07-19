@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/aiworkspace/backend/internal/config"
+	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/router"
 	"github.com/aiworkspace/backend/internal/scheduler"
 	"github.com/aiworkspace/backend/internal/service"
@@ -27,6 +28,20 @@ import (
 	redisPkg "github.com/aiworkspace/backend/pkg/redis"
 	"github.com/aiworkspace/backend/pkg/tracing"
 )
+
+type userAuthStateProvider struct {
+	service *service.UserService
+}
+
+func (p userAuthStateProvider) GetAuthState(userID int64) (middleware.AuthState, error) {
+	state, err := p.service.GetAuthState(userID)
+	if err != nil {
+		return middleware.AuthState{}, err
+	}
+	return middleware.AuthState{
+		UserID: state.UserID, Enabled: state.Enabled, AuthEpoch: state.AuthEpoch, Roles: state.Roles,
+	}, nil
+}
 
 func main() {
 	cfgFile := flag.String("config", "config.yaml", "配置文件路径")
@@ -96,6 +111,7 @@ func main() {
 
 	// ── 6.2 组装注入化的 service 单例（依赖 MySQL/FastAPI/MinIO 均已就绪）──
 	service.Init()
+	middleware.SetAuthStateProvider(userAuthStateProvider{service: service.UserSvc})
 
 	// ── 6.5 重置上次进程退出时中断的嵌入任务（RUNNING→FAILED）────────
 	// 嵌入是裸 goroutine，重启即丢；不重置会留下永久 RUNNING 的僵尸记录

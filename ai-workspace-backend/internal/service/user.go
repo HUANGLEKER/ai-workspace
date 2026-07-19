@@ -26,6 +26,29 @@ type UserService struct {
 	store ObjectStore
 }
 
+func (s *UserService) FindByUsername(username string) (*model.SysUser, error) {
+	return s.repo.FindByUsername(username)
+}
+
+type UserAuthState struct {
+	UserID    int64
+	Enabled   bool
+	AuthEpoch int64
+	Roles     []string
+}
+
+func (s *UserService) GetAuthState(userID int64) (UserAuthState, error) {
+	user, err := s.repo.FindByID(userID)
+	if err != nil {
+		return UserAuthState{}, err
+	}
+	roles, err := s.repo.ListRoleCodes(userID)
+	if err != nil {
+		return UserAuthState{}, err
+	}
+	return UserAuthState{UserID: user.ID, Enabled: user.Status != 0, AuthEpoch: user.AuthEpoch, Roles: roles}, nil
+}
+
 // NewUserService 构造服务
 func NewUserService(db *gorm.DB, store ObjectStore) *UserService {
 	return &UserService{repo: repository.NewUserRepository(db), store: store}
@@ -89,8 +112,10 @@ func (s *UserService) UpdateUser(user *model.SysUser) error {
 			return err
 		}
 		user.Password = string(hash)
+		user.AuthEpoch = existing.AuthEpoch + 1
 	} else {
 		user.Password = existing.Password
+		user.AuthEpoch = existing.AuthEpoch
 	}
 	return s.repo.Save(user)
 }

@@ -5,7 +5,7 @@ server:
   mode: release
 
 database:
-  dsn: "root:123456@tcp(mysql:3306)/ai_workspace?charset=utf8mb4&parseTime=True&loc=Local"
+  dsn: ""
   max_open_conns: 100
   max_idle_conns: 10
   conn_max_lifetime: 3600
@@ -16,7 +16,7 @@ redis:
   db: 0
 
 jwt:
-  secret: "ai-workspace-jwt-secret-change-in-production"
+  secret: ""
   expire: 86400
 
 fastapi:
@@ -25,8 +25,8 @@ fastapi:
 
 minio:
   endpoint: "minio:9000"
-  access_key: "minioadmin"
-  secret_key: "minioadmin"
+  access_key: ""
+  secret_key: ""
   bucket: "ai-workspace"
   use_ssl: false
 

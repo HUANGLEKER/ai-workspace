@@ -1,12 +1,10 @@
 package handler
 
 import (
-	"errors"
 	"io"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/gorm"
 
 	"github.com/gin-gonic/gin"
 
@@ -14,9 +12,7 @@ import (
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/config"
 	"github.com/aiworkspace/backend/internal/middleware"
-	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/service"
-	"github.com/aiworkspace/backend/pkg/database"
 )
 
 type loginReq struct {
@@ -50,13 +46,9 @@ func Login(c *gin.Context) {
 		}
 	}
 
-	var user model.SysUser
-	if err := database.DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			common.Fail(c, common.CodeUnauth, "用户名或密码错误")
-		} else {
-			common.ServerError(c, err.Error())
-		}
+	user, err := service.UserSvc.FindByUsername(req.Username)
+	if err != nil {
+		common.Fail(c, common.CodeUnauth, "用户名或密码错误")
 		return
 	}
 
@@ -72,7 +64,7 @@ func Login(c *gin.Context) {
 	}
 
 	roles := service.UserSvc.GetRoles(user.ID)
-	token, err := middleware.GenerateToken(user.ID, user.Username, roles)
+	token, err := middleware.GenerateToken(user.ID, user.Username, user.AuthEpoch)
 	if err != nil {
 		common.ServerError(c, "生成 Token 失败")
 		return
@@ -114,8 +106,7 @@ func RefreshToken(c *gin.Context) {
 		common.Unauthorized(c)
 		return
 	}
-	roles := service.UserSvc.GetRoles(claims.UserID)
-	token, err := middleware.GenerateToken(claims.UserID, claims.Username, roles)
+	token, err := middleware.GenerateToken(claims.UserID, claims.Username, user.AuthEpoch)
 	if err != nil {
 		common.ServerError(c, "生成 Token 失败")
 		return

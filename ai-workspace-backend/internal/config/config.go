@@ -143,6 +143,23 @@ func Load(cfgFile string) error {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
 	Global.Database.DSN = NormalizeMySQLDSN(Global.Database.DSN)
+	return Global.Validate()
+}
+
+func (c *Config) Validate() error {
+	if strings.ToLower(c.Server.Mode) != "release" {
+		return nil
+	}
+	const defaultJWT = "ai-workspace-jwt-secret-change-in-production"
+	if strings.TrimSpace(c.JWT.Secret) == "" || c.JWT.Secret == defaultJWT || len(c.JWT.Secret) < 32 {
+		return fmt.Errorf("jwt.secret must be a non-default secret of at least 32 characters in release mode")
+	}
+	if strings.TrimSpace(c.Security.SecretKey) == "" || c.Security.SecretKey == c.JWT.Secret || len(c.Security.SecretKey) < 32 {
+		return fmt.Errorf("security.secret_key must be independent and at least 32 characters in release mode")
+	}
+	if c.MinIO.AccessKey == "minioadmin" || c.MinIO.SecretKey == "minioadmin" {
+		return fmt.Errorf("default MinIO credentials are forbidden in release mode")
+	}
 	return nil
 }
 
