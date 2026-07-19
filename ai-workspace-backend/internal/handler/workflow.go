@@ -92,10 +92,15 @@ func RunWorkflow(c *gin.Context) {
 	}
 	userID := middleware.CurrentUserID(c)
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "workflow", id, req.UseMemory)
-	wf, _ := service.WorkflowSvc.GetOwned(id, userID)
+	wf, err := service.WorkflowSvc.GetOwned(id, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
 	modelName := ""
-	if wf != nil {
-		modelName = wf.Model
+	modelName = wf.Model
+	if !middleware.EnforceModelRateLimit(c, modelName) {
+		return
 	}
 	start := time.Now()
 	result, err := service.WorkflowSvc.Run(c.Request.Context(), id, userID, req.Input, memoryContext)
@@ -172,6 +177,19 @@ func RetryWorkflowRun(c *gin.Context) {
 		return
 	}
 	userID := middleware.CurrentUserID(c)
+	run, err := service.WorkflowSvc.GetRun(id, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	wf, err := service.WorkflowSvc.GetOwned(run.WorkflowID, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	if !middleware.EnforceModelRateLimit(c, wf.Model) {
+		return
+	}
 	start := time.Now()
 	result, err := service.WorkflowSvc.RetryRun(c.Request.Context(), id, userID, nil)
 	recordLLMCall(c.Request.Context(), service.LLMCallInput{

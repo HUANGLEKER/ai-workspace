@@ -55,7 +55,7 @@ type RateLimitConfig struct {
 	LLMDailyQuota int `mapstructure:"llm_daily_quota"`
 	// 管理员日额度；<=0 时回退 LLMDailyQuota。
 	LLMDailyQuotaAdmin int `mapstructure:"llm_daily_quota_admin"`
-	// 同一用户、同一模型每分钟额度；模型由 X-AI-Workspace-Model 提供，缺失时归入 default。
+	// 同一用户、同一服务端解析模型每分钟额度；无法解析时归入 default。
 	ModelPerMinute int `mapstructure:"model_per_minute"`
 }
 

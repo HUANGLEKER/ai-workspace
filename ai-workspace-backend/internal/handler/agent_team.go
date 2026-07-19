@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -123,9 +124,16 @@ func RunAgentTeam(c *gin.Context) {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	start := time.Now()
-	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, middleware.CurrentUserID(c), req.Input)
 	userID := middleware.CurrentUserID(c)
+	if _, err = service.AgentTeamSvc.GetTeamOwned(id, userID); err != nil {
+		handleBizError(c, err)
+		return
+	}
+	if !middleware.EnforceModelRateLimit(c, fmt.Sprintf("agent-team:%d", id)) {
+		return
+	}
+	start := time.Now()
+	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, userID, req.Input)
 	var usage service.TokenUsage
 	if result != nil {
 		usage = service.TokenUsageFromAgentSteps(result.Steps)

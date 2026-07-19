@@ -204,8 +204,10 @@ func RAGChat(c *gin.Context) {
 	if req.TopK <= 0 {
 		req.TopK = 4
 	}
-	if req.Model == "" {
-		req.Model = sess.ModelName
+	// 配额与实际调用均使用持久化会话绑定模型，禁止客户端伪造模型切换限流桶。
+	req.Model = sess.ModelName
+	if !middleware.EnforceModelRateLimit(c, req.Model) {
+		return
 	}
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Question, "rag", req.SessionID, req.UseMemory)
 

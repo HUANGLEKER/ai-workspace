@@ -99,7 +99,14 @@ func RunAgent(c *gin.Context) {
 	}
 	userID := middleware.CurrentUserID(c)
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Input, "agent", id, req.UseMemory)
-	agent, _ := service.AgentSvc.GetOwned(id, userID)
+	agent, err := service.AgentSvc.GetOwned(id, userID)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	if !middleware.EnforceModelRateLimit(c, agent.Model) {
+		return
+	}
 	start := time.Now()
 	result, err := service.AgentSvc.Run(c.Request.Context(), id, userID, req.Input, req.SessionID, middleware.IsAdmin(c), memoryContext)
 	modelName := ""
@@ -147,6 +154,9 @@ func RunAgentStream(c *gin.Context) {
 		return
 	}
 	modelName, _ := body["model"].(string)
+	if !middleware.EnforceModelRateLimit(c, modelName) {
+		return
+	}
 	streamRun, err := service.AgentSvc.StartStreamRun(id, userID, req.Input)
 	if err != nil {
 		common.ServerError(c, "创建 Agent 运行记录失败")
