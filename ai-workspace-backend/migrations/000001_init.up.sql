@@ -49,6 +49,8 @@ CREATE TABLE `agent_stream_run` (
   `output` text COMMENT '已生成输出',
   `status` varchar(32) NOT NULL COMMENT 'RUNNING/SUCCESS/FAILED',
   `error_msg` text COMMENT '失败原因',
+  `lease_owner` varchar(128) NOT NULL DEFAULT '' COMMENT '任务租约所有者',
+  `lease_until` datetime(3) DEFAULT NULL COMMENT '任务租约到期时间',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL,
   `update_time` datetime DEFAULT NULL,

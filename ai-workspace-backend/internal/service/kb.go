@@ -32,6 +32,31 @@ type KBService struct {
 }
 
 const maxEmbeddingConcurrency = 5
+const lifecycleLeaseDuration = 10 * time.Minute
+
+func (s *KBService) claimLifecycleTask(taskID int64) (string, func(), bool, error) {
+	owner := fmt.Sprintf("%d-%d", taskID, time.Now().UnixNano())
+	claimed, err := s.repo.ClaimLifecycleTask(taskID, owner, lifecycleLeaseDuration)
+	if err != nil || !claimed {
+		return owner, func() {}, claimed, err
+	}
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if ok, renewErr := s.repo.RenewLifecycleTaskLease(taskID, owner, lifecycleLeaseDuration); renewErr != nil || !ok {
+					return
+				}
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return owner, func() { close(stop) }, true, nil
+}
 
 type embeddingBuildResponse struct {
 	DocumentID string                   `json:"document_id"`
@@ -236,22 +261,23 @@ func (s *KBService) RetryLifecycleTasks() error {
 }
 
 func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
-	claimed, err := s.repo.ClaimLifecycleTask(task.ID)
+	owner, stopLease, claimed, err := s.claimLifecycleTask(task.ID)
 	if err != nil {
 		return err
 	}
 	if !claimed {
 		return nil
 	}
+	defer stopLease()
 	docs, err := s.repo.ListDocumentsByKB(task.KbID)
 	if err != nil {
-		_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
 	documentIDs := make([]int64, 0, len(docs))
 	for _, doc := range docs {
 		if err := s.store.Delete(context.Background(), doc.FilePath); err != nil {
-			_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 			return fmt.Errorf("delete KB object %s: %w", doc.FilePath, err)
 		}
 		body := map[string]any{
@@ -259,34 +285,35 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 			"kb_id":       strconv.FormatInt(task.KbID, 10),
 		}
 		if err := s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
-			_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 			return fmt.Errorf("delete KB index for document %d: %w", doc.ID, err)
 		}
 		documentIDs = append(documentIDs, doc.ID)
 	}
 	if err := s.repo.DeleteKBCascade(task.KbID, documentIDs); err != nil {
-		_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
-	return s.repo.FinishLifecycleTask(task.ID, model.TaskStatusSuccess, "")
+	return s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusSuccess, "")
 }
 
 func (s *KBService) processKBBuildTask(task *model.KbLifecycleTask) error {
-	claimed, err := s.repo.ClaimLifecycleTask(task.ID)
+	owner, stopLease, claimed, err := s.claimLifecycleTask(task.ID)
 	if err != nil || !claimed {
 		return err
 	}
-	activeDelete, err := s.repo.HasActiveDeleteTask(task.KbID)
-	if err != nil || activeDelete {
+	defer stopLease()
+	active, err := s.repo.IsKBActive(task.KbID)
+	if err != nil || !active {
 		if err == nil {
 			err = common.NewBizError(common.CodeConflict, "知识库正在删除")
 		}
-		_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
 	doc, err := s.repo.FindDocumentByID(task.DocumentID)
 	if err != nil {
-		_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
 	s.buildEmbedding(doc)
@@ -295,10 +322,10 @@ func (s *KBService) processKBBuildTask(task *model.KbLifecycleTask) error {
 		if err == nil {
 			err = fmt.Errorf("embedding build failed for document %d", task.DocumentID)
 		}
-		_ = s.repo.FinishLifecycleTask(task.ID, model.TaskStatusFailed, err.Error())
+		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
-	return s.repo.FinishLifecycleTask(task.ID, model.TaskStatusSuccess, "")
+	return s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusSuccess, "")
 }
 
 // GetOwned 校验知识库归属，防止 IDOR 越权
@@ -489,7 +516,7 @@ func (s *KBService) buildEmbedding(doc *model.KbDocument) {
 	}
 
 	s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusProcessing)
-	if deleting, err := s.repo.HasActiveDeleteTask(doc.KbID); err != nil || deleting {
+	if active, err := s.repo.IsKBActive(doc.KbID); err != nil || !active {
 		s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
 		s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": "knowledge base deleting"})
 		return
@@ -511,7 +538,7 @@ func (s *KBService) buildEmbedding(doc *model.KbDocument) {
 		s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})
 		return
 	}
-	if deleting, checkErr := s.repo.HasActiveDeleteTask(doc.KbID); checkErr != nil || deleting {
+	if active, checkErr := s.repo.IsKBActive(doc.KbID); checkErr != nil || !active {
 		_ = s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", map[string]any{"document_id": strconv.FormatInt(doc.ID, 10), "kb_id": strconv.FormatInt(doc.KbID, 10)}, 30*time.Second)
 		s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
 		s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": "knowledge base deleting"})
@@ -527,6 +554,7 @@ func (s *KBService) buildEmbedding(doc *model.KbDocument) {
 		}
 		chunks, entities, relations := enterpriseMetadataFromEmbedding(doc.KbID, doc.ID, response)
 		if err := s.repo.ReplaceEnterpriseRAGMetadata(doc.KbID, doc.ID, chunks, entities, relations); err != nil {
+			_ = s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", map[string]any{"document_id": strconv.FormatInt(doc.ID, 10), "kb_id": strconv.FormatInt(doc.KbID, 10)}, 30*time.Second)
 			zap.L().Error("保存 RAG 元数据失败", zap.Int64("docId", doc.ID), zap.Error(err))
 			s.setDocumentEmbeddingStatus(doc.ID, model.DocStatusFailed)
 			s.setEmbeddingTaskStatus(task.ID, map[string]any{"task_status": model.TaskStatusFailed, "error_msg": err.Error()})

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -31,10 +32,11 @@ type KBRepository interface {
 	RecoverInterruptedTasks() (taskRows, docRows int64, err error)
 	ReconcileStuck(maxAge time.Duration) (int64, error)
 	CreateLifecycleTask(task *model.KbLifecycleTask) error
-	ClaimLifecycleTask(taskID int64) (bool, error)
-	FinishLifecycleTask(taskID int64, status, errorMsg string) error
+	ClaimLifecycleTask(taskID int64, owner string, lease time.Duration) (bool, error)
+	RenewLifecycleTaskLease(taskID int64, owner string, lease time.Duration) (bool, error)
+	FinishLifecycleTask(taskID int64, owner, status, errorMsg string) error
 	ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error)
-	HasActiveDeleteTask(kbID int64) (bool, error)
+	IsKBActive(kbID int64) (bool, error)
 }
 
 type gormKBRepo struct {
@@ -147,6 +149,13 @@ func (r *gormKBRepo) UpdateEmbeddingTask(taskID int64, values map[string]any) er
 
 func (r *gormKBRepo) ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var kb model.KbKnowledgeBase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", kbID, model.KBStatusActive).First(&kb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewBizError(common.CodeConflict, "知识库正在删除")
+			}
+			return err
+		}
 		if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(&model.KbChunkMetadata{}).Error; err != nil {
 			return err
 		}
@@ -212,28 +221,39 @@ func (r *gormKBRepo) CreateLifecycleTask(task *model.KbLifecycleTask) error {
 	return r.db.Create(task).Error
 }
 
-func (r *gormKBRepo) ClaimLifecycleTask(taskID int64) (bool, error) {
-	leaseCutoff := time.Now().Add(-10 * time.Minute)
-	res := r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND (status IN ? OR (status = ? AND update_time < ?))", taskID, []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, leaseCutoff).
-		Updates(map[string]any{"status": model.TaskStatusRunning, "error_msg": "", "attempts": gorm.Expr("attempts + 1")})
+func (r *gormKBRepo) ClaimLifecycleTask(taskID int64, owner string, lease time.Duration) (bool, error) {
+	now := time.Now()
+	res := r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND (status IN ? OR (status = ? AND lease_until < ?))", taskID, []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, now).
+		Updates(map[string]any{"status": model.TaskStatusRunning, "error_msg": "", "attempts": gorm.Expr("attempts + 1"), "lease_owner": owner, "lease_until": now.Add(lease)})
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *gormKBRepo) FinishLifecycleTask(taskID int64, status, errorMsg string) error {
-	return r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND status = ?", taskID, model.TaskStatusRunning).
-		Updates(map[string]any{"status": status, "error_msg": errorMsg}).Error
+func (r *gormKBRepo) RenewLifecycleTaskLease(taskID int64, owner string, lease time.Duration) (bool, error) {
+	res := r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND status = ? AND lease_owner = ?", taskID, model.TaskStatusRunning, owner).Update("lease_until", time.Now().Add(lease))
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *gormKBRepo) FinishLifecycleTask(taskID int64, owner, status, errorMsg string) error {
+	res := r.db.Model(&model.KbLifecycleTask{}).Where("id = ? AND status = ? AND lease_owner = ?", taskID, model.TaskStatusRunning, owner).
+		Updates(map[string]any{"status": status, "error_msg": errorMsg, "lease_owner": "", "lease_until": nil})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return common.NewBizError(common.CodeConflict, "任务租约已失效")
+	}
+	return nil
 }
 
 func (r *gormKBRepo) ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error) {
 	var tasks []model.KbLifecycleTask
-	leaseCutoff := time.Now().Add(-10 * time.Minute)
-	err := r.db.Where("status IN ? OR (status = ? AND update_time < ?)", []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, leaseCutoff).
+	err := r.db.Where("status IN ? OR (status = ? AND lease_until < ?)", []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, time.Now()).
 		Order("id ASC").Find(&tasks).Error
 	return tasks, err
 }
 
-func (r *gormKBRepo) HasActiveDeleteTask(kbID int64) (bool, error) {
+func (r *gormKBRepo) IsKBActive(kbID int64) (bool, error) {
 	var count int64
-	err := r.db.Model(&model.KbLifecycleTask{}).Where("kb_id = ? AND task_type = ? AND status <> ?", kbID, model.KBTaskTypeDelete, model.TaskStatusSuccess).Count(&count).Error
-	return count > 0, err
+	err := r.db.Model(&model.KbKnowledgeBase{}).Where("id = ? AND status = ?", kbID, model.KBStatusActive).Count(&count).Error
+	return count == 1, err
 }

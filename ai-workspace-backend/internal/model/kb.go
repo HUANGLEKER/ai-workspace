@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 // KbKnowledgeBase 知识库，对应 kb_knowledge_base 表。
 // 用户私有资源，按 CreateBy 隔离，作为文档的逻辑容器。
 type KbKnowledgeBase struct {
@@ -49,13 +51,15 @@ const (
 
 type KbLifecycleTask struct {
 	BaseModel
-	KbID           int64  `gorm:"column:kb_id;index;not null" json:"kbId"`
-	DocumentID     int64  `gorm:"column:document_id;index" json:"documentId"`
-	TaskType       string `gorm:"column:task_type;size:32;not null" json:"taskType"`
-	IdempotencyKey string `gorm:"column:idempotency_key;size:128;not null;uniqueIndex:uk_kb_lifecycle_task" json:"idempotencyKey"`
-	Status         string `gorm:"column:status;size:20;not null" json:"status"`
-	Attempts       int    `gorm:"column:attempts;not null;default:0" json:"attempts"`
-	ErrorMsg       string `gorm:"column:error_msg;type:text" json:"errorMsg"`
+	KbID           int64      `gorm:"column:kb_id;index;not null" json:"kbId"`
+	DocumentID     int64      `gorm:"column:document_id;index" json:"documentId"`
+	TaskType       string     `gorm:"column:task_type;size:32;not null" json:"taskType"`
+	IdempotencyKey string     `gorm:"column:idempotency_key;size:128;not null;uniqueIndex:uk_kb_lifecycle_task" json:"idempotencyKey"`
+	Status         string     `gorm:"column:status;size:20;not null" json:"status"`
+	Attempts       int        `gorm:"column:attempts;not null;default:0" json:"attempts"`
+	ErrorMsg       string     `gorm:"column:error_msg;type:text" json:"errorMsg"`
+	LeaseOwner     string     `gorm:"column:lease_owner;size:128" json:"-"`
+	LeaseUntil     *time.Time `gorm:"column:lease_until" json:"-"`
 }
 
 func (KbLifecycleTask) TableName() string { return "kb_lifecycle_task" }
