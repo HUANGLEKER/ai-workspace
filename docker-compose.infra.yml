@@ -8,6 +8,8 @@ services:
     ports:
       - "3306:3306"
     environment:
+      # Initializes a new mysql-data volume only; for an existing volume this must
+      # match its current root password because changing the variable does not rotate it.
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
       MYSQL_DATABASE: ai_workspace
     volumes:
@@ -20,7 +22,7 @@ services:
     networks:
       - ai-workspace-net
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -uroot"]
       interval: 10s
       timeout: 5s
       retries: 5
