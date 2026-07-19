@@ -111,6 +111,29 @@ func TestInitialMigrationDownDropsEveryInitialTable(t *testing.T) {
 	}
 }
 
+func TestKBLifecycleLeaseColumnsBelongToLifecycleTable(t *testing.T) {
+	repoRoot := migrationRepoRoot(t)
+	paths := []string{
+		filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql"),
+		filepath.Join(repoRoot, "ai-workspace", "sql", "init.sql"),
+	}
+	for _, path := range paths {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql := string(content)
+		lifecycle := regexp.MustCompile("(?is)CREATE TABLE `kb_lifecycle_task` \\(.*?\\) ENGINE").FindString(sql)
+		agentRun := regexp.MustCompile("(?is)CREATE TABLE `agent_stream_run` \\(.*?\\) ENGINE").FindString(sql)
+		if !strings.Contains(lifecycle, "`lease_owner`") || !strings.Contains(lifecycle, "`lease_until`") {
+			t.Fatalf("%s: lifecycle lease columns missing from kb_lifecycle_task", path)
+		}
+		if strings.Contains(agentRun, "`lease_owner`") || strings.Contains(agentRun, "`lease_until`") {
+			t.Fatalf("%s: lifecycle lease columns leaked into agent_stream_run", path)
+		}
+	}
+}
+
 func migrationRepoRoot(t *testing.T) string {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
