@@ -1,2 +1,1 @@
-DROP TABLE IF EXISTS `model_price`;
-DROP TABLE IF EXISTS `llm_call_log`;
+-- No-op: 000002_observability.up.sql does not own schema objects.

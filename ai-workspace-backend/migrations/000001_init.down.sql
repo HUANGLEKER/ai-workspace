@@ -1,4 +1,6 @@
 DROP TABLE IF EXISTS `usage_daily`;
+DROP TABLE IF EXISTS `model_price`;
+DROP TABLE IF EXISTS `llm_call_log`;
 DROP TABLE IF EXISTS `workflow_approval`;
 DROP TABLE IF EXISTS `workflow_run_step`;
 DROP TABLE IF EXISTS `workflow_run`;

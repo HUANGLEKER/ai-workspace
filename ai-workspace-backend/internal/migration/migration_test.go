@@ -3,9 +3,16 @@ package migration
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
+)
+
+var (
+	createTablePattern = regexp.MustCompile(`(?i)CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+` + "`?" + `([a-zA-Z0-9_]+)` + "`?" + `\s*\(`)
+	dropTablePattern   = regexp.MustCompile(`(?i)DROP\s+TABLE(?:\s+IF\s+EXISTS)?\s+` + "`?" + `([a-zA-Z0-9_]+)` + "`?" + `\s*;`)
 )
 
 func TestFileSourceURLUsesSlashPath(t *testing.T) {
@@ -60,4 +67,68 @@ func TestSeedSQLResetsClientEncodingToUTF8MB4(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMigrationTableOwnershipIsUnique(t *testing.T) {
+	repoRoot := migrationRepoRoot(t)
+	paths, err := filepath.Glob(filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "*.up.sql"))
+	if err != nil {
+		t.Fatalf("glob migrations: %v", err)
+	}
+	owners := make(map[string][]string)
+	for _, path := range paths {
+		for table := range tableNames(t, path, createTablePattern) {
+			owners[table] = append(owners[table], filepath.Base(path))
+		}
+	}
+	var duplicates []string
+	for table, files := range owners {
+		if len(files) > 1 {
+			duplicates = append(duplicates, table+"="+strings.Join(files, ","))
+		}
+	}
+	sort.Strings(duplicates)
+	if len(duplicates) != 0 {
+		t.Fatalf("tables have multiple migration owners: %s", strings.Join(duplicates, "; "))
+	}
+}
+
+func TestInitialMigrationDownDropsEveryInitialTable(t *testing.T) {
+	repoRoot := migrationRepoRoot(t)
+	upPath := filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql")
+	downPath := filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.down.sql")
+	created := tableNames(t, upPath, createTablePattern)
+	dropped := tableNames(t, downPath, dropTablePattern)
+	var missing []string
+	for table := range created {
+		if _, ok := dropped[table]; !ok {
+			missing = append(missing, table)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) != 0 {
+		t.Fatalf("initial down migration does not drop: %s", strings.Join(missing, ", "))
+	}
+}
+
+func migrationRepoRoot(t *testing.T) string {
+	t.Helper()
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller() failed")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
+}
+
+func tableNames(t *testing.T, path string, pattern *regexp.Regexp) map[string]struct{} {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	names := make(map[string]struct{})
+	for _, match := range pattern.FindAllStringSubmatch(string(content), -1) {
+		names[strings.ToLower(match[1])] = struct{}{}
+	}
+	return names
 }
