@@ -612,6 +612,7 @@ DROP TABLE IF EXISTS `webhook_event`;
 CREATE TABLE `webhook_event` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `endpoint_id` bigint NOT NULL COMMENT 'Webhook端点ID',
+  `event_id` varchar(128) NOT NULL COMMENT '调用方事件ID',
   `event_type` varchar(128) NOT NULL COMMENT '事件类型',
   `payload` json NOT NULL COMMENT '事件载荷',
   `status` varchar(32) NOT NULL COMMENT 'RECEIVED/SUCCESS/FAILED',
@@ -621,7 +622,8 @@ CREATE TABLE `webhook_event` (
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
-  KEY `idx_webhook_event_endpoint_id` (`endpoint_id`)
+  KEY `idx_webhook_event_endpoint_id` (`endpoint_id`),
+  UNIQUE KEY `uk_webhook_event_id` (`endpoint_id`,`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Webhook事件表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;

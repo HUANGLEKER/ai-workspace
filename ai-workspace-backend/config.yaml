@@ -1,6 +1,7 @@
 server:
   port: 8080
   mode: debug  # debug | release
+  trusted_proxies: []  # 仅填写实际反向代理 CIDR；空列表禁用转发头信任
 
 database:
   dsn: "root:123456@tcp(localhost:3306)/ai_workspace?charset=utf8mb4&parseTime=True&loc=Local"

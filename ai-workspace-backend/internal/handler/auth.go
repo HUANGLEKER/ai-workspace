@@ -178,6 +178,7 @@ func UpdateProfile(c *gin.Context) {
 
 // UploadAvatar POST /api/auth/avatar — 用户上传/更换自己的头像（multipart/form-data）
 func UploadAvatar(c *gin.Context) {
+	limitMultipartBody(c, 5)
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
 		common.BadRequest(c, "获取文件失败: "+err.Error())

@@ -142,6 +142,9 @@ func main() {
 	// ── 8. 配置 Gin 并注册路由 ───────────────────────────────────────
 	gin.SetMode(config.Global.Server.Mode)
 	r := gin.New() // 不用 gin.Default()，所有中间件由 router.Setup 统一注册
+	if err := r.SetTrustedProxies(config.Global.Server.TrustedProxies); err != nil {
+		zap.L().Fatal("配置可信代理失败", zap.Error(err))
+	}
 	router.Setup(r)
 
 	// ── 9. 启动 HTTP 服务（支持优雅退出）────────────────────────────

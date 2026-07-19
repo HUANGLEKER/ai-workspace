@@ -3,6 +3,7 @@
 server:
   port: 8080
   mode: release
+  trusted_proxies: []
 
 database:
   dsn: ""

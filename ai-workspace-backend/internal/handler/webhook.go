@@ -2,6 +2,8 @@ package handler
 
 import (
 	"io"
+	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -55,12 +57,18 @@ func PageWebhookEvents(c *gin.Context) {
 }
 
 func TriggerWebhook(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	result, err := service.WebhookSvc.Trigger(c.Request.Context(), c.Param("path"), c.GetHeader("X-Event-Type"), body, c.GetHeader("X-AI-Workspace-Signature"))
+	timestamp, parseErr := strconv.ParseInt(c.GetHeader("X-AI-Workspace-Timestamp"), 10, 64)
+	if parseErr != nil {
+		common.BadRequest(c, "Webhook 时间戳无效")
+		return
+	}
+	result, err := service.WebhookSvc.Trigger(c.Request.Context(), c.Param("path"), c.GetHeader("X-Event-Type"), c.GetHeader("X-AI-Workspace-Event-ID"), timestamp, body, c.GetHeader("X-AI-Workspace-Signature"))
 	if err != nil {
 		handleBizError(c, err)
 		return

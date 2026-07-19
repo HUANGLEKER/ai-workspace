@@ -25,6 +25,7 @@ func ListFiles(c *gin.Context) {
 
 // UploadFile POST /api/file/upload — multipart/form-data
 func UploadFile(c *gin.Context) {
+	limitMultipartBody(c, config.Global.Upload.MaxSizeMB)
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
 		common.BadRequest(c, "获取文件失败: "+err.Error())

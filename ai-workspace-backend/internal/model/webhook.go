@@ -24,7 +24,8 @@ func (WebhookEndpoint) TableName() string { return "webhook_endpoint" }
 
 type WebhookEvent struct {
 	BaseModel
-	EndpointID int64  `gorm:"column:endpoint_id;index;not null" json:"endpointId"`
+	EndpointID int64  `gorm:"column:endpoint_id;index;not null;uniqueIndex:uk_webhook_event_id" json:"endpointId"`
+	EventID    string `gorm:"column:event_id;size:128;not null;uniqueIndex:uk_webhook_event_id" json:"eventId"`
 	EventType  string `gorm:"column:event_type;size:128" json:"eventType"`
 	Payload    string `gorm:"column:payload;type:json" json:"payload"`
 	Status     string `gorm:"column:status;size:32;not null" json:"status"`
