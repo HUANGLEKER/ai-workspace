@@ -87,6 +87,6 @@ func Init() {
 	UsageSvc = NewUsageService(db)
 	ObservabilitySvc = NewObservabilityService(db)
 	FileSvc = NewFileService(db, minioStore{})
-	MonitorSvc = NewMonitorService(fastapi.Client.BaseURL(), redisPkg.Client, sqlDB)
+	MonitorSvc = NewMonitorService(fastapi.Client, redisPkg.Client, sqlDB)
 	EvalSvc = NewEvalService(db, fastapi.Client)
 }

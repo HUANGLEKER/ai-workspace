@@ -9,11 +9,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -77,33 +80,65 @@ type fastapiClient struct {
 }
 
 // Init 根据配置初始化客户端单例，复用连接池减少 TCP 握手开销。
-func Init(cfg config.FastAPIConfig) {
-	transport := &http.Transport{
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 20,
-		IdleConnTimeout:     90 * time.Second,
+func Init(cfg config.FastAPIConfig) error {
+	client, err := newClient(cfg)
+	if err != nil {
+		return err
 	}
-	timeout := time.Duration(cfg.Timeout) * time.Second
-	// SSE 流用独立 transport：只限制「首字节响应头」时间，不对整条流设绝对超时。
-	// http.Client.Timeout 是绝对值，会在中途打断长流（如 agent 多轮工具调用）；
-	// 流式场景改由请求 ctx 取消（浏览器断连即取消），配合 FastAPI 侧 keepalive 帧防代理空闲超时。
-	streamTransport := &http.Transport{
-		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   20,
-		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second, // 上游迟迟不返回响应头则放弃
+	Client = client
+	return nil
+}
+
+func newClient(cfg config.FastAPIConfig) (*fastapiClient, error) {
+	if !strings.HasPrefix(strings.ToLower(cfg.BaseURL), "https://") {
+		return nil, fmt.Errorf("fastapi.base_url must use https")
 	}
-	Client = &fastapiClient{
+	if err := cfg.TLS.Validate(); err != nil {
+		return nil, err
+	}
+	transport, err := newTLSTransport(cfg.TLS, 0)
+	if err != nil {
+		return nil, err
+	}
+	streamTransport, err := newTLSTransport(cfg.TLS, 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return &fastapiClient{
 		baseURL: cfg.BaseURL,
 		httpClient: &http.Client{
 			Transport: transport,
-			Timeout:   timeout,
+			Timeout:   time.Duration(cfg.Timeout) * time.Second,
 		},
-		// 无绝对超时：长流靠 ctx 取消 + keepalive 帧维持
-		streamClient: &http.Client{
-			Transport: streamTransport,
-		},
+		streamClient: &http.Client{Transport: streamTransport},
+	}, nil
+}
+
+func newTLSTransport(cfg config.FastAPITLSConfig, responseHeaderTimeout time.Duration) (*http.Transport, error) {
+	caPEM, err := os.ReadFile(cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read fastapi.tls.ca_file: %w", err)
 	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("parse fastapi.tls.ca_file: no certificate found")
+	}
+	certificate, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load fastapi.tls client certificate: %w", err)
+	}
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{
+			RootCAs:      roots,
+			Certificates: []tls.Certificate{certificate},
+			ServerName:   cfg.ServerName,
+			MinVersion:   tls.VersionTLS12,
+		},
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   20,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+	}, nil
 }
 
 // PostForData 发起一次性 JSON POST，解包 data 字段后返回原始 JSON。
@@ -282,7 +317,10 @@ func shouldRetryFastAPI(resp *http.Response, err error) bool {
 // HealthCheck 探测 FastAPI 服务健康状态，用于 /api/monitor/health
 func (c *fastapiClient) HealthCheck() (bool, int64, error) {
 	start := time.Now()
-	req, _ := http.NewRequest(http.MethodGet, c.baseURL+"/health", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.baseURL+"/health/ready", nil)
+	if err != nil {
+		return false, 0, fmt.Errorf("构造 FastAPI readiness 请求失败: %w", err)
+	}
 	resp, err := c.httpClient.Do(req)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {

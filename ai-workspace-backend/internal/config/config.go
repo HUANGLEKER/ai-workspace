@@ -1,8 +1,11 @@
 package config
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -92,9 +95,17 @@ type JWTConfig struct {
 	Expire int64  `mapstructure:"expire"`
 }
 
+type FastAPITLSConfig struct {
+	CAFile     string `mapstructure:"ca_file"`
+	CertFile   string `mapstructure:"cert_file"`
+	KeyFile    string `mapstructure:"key_file"`
+	ServerName string `mapstructure:"server_name"`
+}
+
 type FastAPIConfig struct {
-	BaseURL string `mapstructure:"base_url"`
-	Timeout int    `mapstructure:"timeout"`
+	BaseURL string           `mapstructure:"base_url"`
+	Timeout int              `mapstructure:"timeout"`
+	TLS     FastAPITLSConfig `mapstructure:"tls"`
 }
 
 type MinIOConfig struct {
@@ -160,6 +171,25 @@ func (c *Config) Validate() error {
 	}
 	if c.MinIO.AccessKey == "minioadmin" || c.MinIO.SecretKey == "minioadmin" {
 		return fmt.Errorf("default MinIO credentials are forbidden in release mode")
+	}
+	return c.FastAPI.TLS.Validate()
+}
+
+func (c FastAPITLSConfig) Validate() error {
+	if strings.TrimSpace(c.CAFile) == "" || strings.TrimSpace(c.CertFile) == "" ||
+		strings.TrimSpace(c.KeyFile) == "" || strings.TrimSpace(c.ServerName) == "" {
+		return fmt.Errorf("fastapi.tls requires ca_file, cert_file, key_file, and server_name")
+	}
+	caPEM, err := os.ReadFile(c.CAFile)
+	if err != nil {
+		return fmt.Errorf("read fastapi.tls.ca_file: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return fmt.Errorf("parse fastapi.tls.ca_file: no certificate found")
+	}
+	if _, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile); err != nil {
+		return fmt.Errorf("load fastapi.tls client certificate: %w", err)
 	}
 	return nil
 }

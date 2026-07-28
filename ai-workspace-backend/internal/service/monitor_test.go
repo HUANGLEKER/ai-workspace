@@ -12,6 +12,47 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
+type fakeRuntimeHealthChecker struct {
+	up      bool
+	latency int64
+	err     error
+	baseURL string
+}
+
+func (f fakeRuntimeHealthChecker) HealthCheck() (bool, int64, error) {
+	return f.up, f.latency, f.err
+}
+
+func (f fakeRuntimeHealthChecker) BaseURL() string { return f.baseURL }
+
+func TestGetServiceHealthUsesRuntimeReadiness(t *testing.T) {
+	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, latency: 17, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
+	for _, item := range svc.GetServiceHealth() {
+		if item.Name == "FastAPI" {
+			if item.Status != "UP" || item.Latency != 17 || item.Target != "https://ai-runtime-proxy:8443" {
+				t.Fatalf("FastAPI readiness = %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("健康状态缺少 FastAPI")
+}
+
+func TestGetServiceHealthReportsRuntimeReadinessFailure(t *testing.T) {
+	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
+	svc := NewMonitorService(fakeRuntimeHealthChecker{latency: 9, err: errors.New("tls handshake failed"), baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
+	for _, item := range svc.GetServiceHealth() {
+		if item.Name == "FastAPI" {
+			if item.Status != "DOWN" || item.Latency != 9 {
+				t.Fatalf("FastAPI readiness = %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("健康状态缺少 FastAPI")
+}
+
 type fakeDatabasePinger struct{ err error }
 
 func (f fakeDatabasePinger) PingContext(context.Context) error { return f.err }
@@ -25,7 +66,7 @@ func (f *deadlineDatabasePinger) PingContext(ctx context.Context) error {
 
 func TestMonitorHealthIncludesMySQL(t *testing.T) {
 	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
-	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
 	services := svc.GetServiceHealth()
 	for _, item := range services {
 		if item.Name == "MySQL" {
@@ -40,7 +81,7 @@ func TestMonitorHealthIncludesMySQL(t *testing.T) {
 
 func TestMonitorHealthReportsMySQLDown(t *testing.T) {
 	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
-	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{err: errors.New("database unavailable")})
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{err: errors.New("database unavailable")})
 	services := svc.GetServiceHealth()
 	for _, item := range services {
 		if item.Name == "MySQL" {
@@ -55,7 +96,7 @@ func TestMonitorHealthReportsMySQLDown(t *testing.T) {
 
 func TestMonitorMySQLProbeUsesDeadlineAndHidesConnectionDetails(t *testing.T) {
 	pinger := &deadlineDatabasePinger{}
-	svc := NewMonitorService("http://127.0.0.1:1", goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), pinger)
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), pinger)
 	result := svc.checkDatabase()
 	if !pinger.sawDeadline {
 		t.Fatal("MySQL PingContext 必须携带 deadline")
@@ -66,11 +107,6 @@ func TestMonitorMySQLProbeUsesDeadlineAndHidesConnectionDetails(t *testing.T) {
 }
 
 func TestGetServiceHealthIncludesMeiliSearch(t *testing.T) {
-	fastAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"code":200,"message":"ok"}`))
-	}))
-	defer fastAPI.Close()
-
 	minio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/minio/health/live" {
 			t.Fatalf("MinIO 健康检查路径错误: %s", r.URL.Path)
@@ -95,7 +131,7 @@ func TestGetServiceHealthIncludesMeiliSearch(t *testing.T) {
 		},
 	}
 
-	svc := NewMonitorService(fastAPI.URL, goredis.NewClient(&goredis.Options{Addr: config.Global.Redis.Addr}), fakeDatabasePinger{})
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: config.Global.Redis.Addr}), fakeDatabasePinger{})
 	services := svc.GetServiceHealth()
 
 	names := make([]string, 0, len(services))

@@ -19,8 +19,13 @@ jwt:
   expire: 86400  # seconds (24h)
 
 fastapi:
-  base_url: "http://localhost:8001"
+  base_url: "https://ai-runtime-proxy:8443"
   timeout: 120  # seconds
+  tls:
+    ca_file: "../certs/dev/ai-runtime-ca.pem"
+    cert_file: "../certs/dev/gateway-client.crt"
+    key_file: "../certs/dev/gateway-client.key"
+    server_name: "ai-runtime-proxy"
 
 minio:
   endpoint: "localhost:9000"

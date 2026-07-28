@@ -18,20 +18,28 @@ services:
       APP_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
       APP_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
     restart: unless-stopped
+    secrets:
+      - source: ai_runtime_ca
+        target: ai_runtime_ca
+      - source: gateway_client_cert
+        target: gateway_client_cert
+      - source: gateway_client_key
+        target: gateway_client_key
     networks:
       - ai-workspace-net
+      - runtime-mtls
 
   ai-service:
     build: ./ai-service
     container_name: ai-workspace-ai
     cpus: "2.0"
-    ports:
-      - "8001:8001"
     env_file:
       # 加载真实 LLM / Embedding 配置；不要把 ai-service/.env 提交到仓库。
       - ./ai-service/.env
     environment:
       APP_DEBUG: "false"
+      APP_HOST: 127.0.0.1
+      APP_PORT: "8001"
       REDIS_HOST: redis
       CHROMA_HOST: chroma
       MINIO_ENDPOINT: minio:9000
@@ -44,7 +52,25 @@ services:
       NEO4J_DATABASE: ${NEO4J_DATABASE:-neo4j}
     restart: unless-stopped
     networks:
-      - ai-workspace-net
+      ai-workspace-net:
+      runtime-mtls:
+        aliases:
+          - ai-runtime-proxy
+
+  ai-runtime-proxy:
+    build: ./ai-runtime-proxy
+    container_name: ai-workspace-ai-runtime-proxy
+    network_mode: service:ai-service
+    depends_on:
+      - ai-service
+    restart: unless-stopped
+    secrets:
+      - source: ai_runtime_ca
+        target: ai_runtime_ca
+      - source: ai_runtime_server_cert
+        target: ai_runtime_server_cert
+      - source: ai_runtime_server_key
+        target: ai_runtime_server_key
 
   web:
     build: ./ai-workspace-web
@@ -61,3 +87,17 @@ networks:
   ai-workspace-net:
     external: true
     name: ai-workspace-net
+  runtime-mtls:
+    internal: true
+
+secrets:
+  ai_runtime_ca:
+    file: ${AI_RUNTIME_CA_FILE:?AI_RUNTIME_CA_FILE is required}
+  ai_runtime_server_cert:
+    file: ${AI_RUNTIME_SERVER_CERT_FILE:?AI_RUNTIME_SERVER_CERT_FILE is required}
+  ai_runtime_server_key:
+    file: ${AI_RUNTIME_SERVER_KEY_FILE:?AI_RUNTIME_SERVER_KEY_FILE is required}
+  gateway_client_cert:
+    file: ${GATEWAY_CLIENT_CERT_FILE:?GATEWAY_CLIENT_CERT_FILE is required}
+  gateway_client_key:
+    file: ${GATEWAY_CLIENT_KEY_FILE:?GATEWAY_CLIENT_KEY_FILE is required}

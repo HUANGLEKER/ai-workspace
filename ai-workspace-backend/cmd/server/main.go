@@ -106,7 +106,9 @@ func main() {
 	zap.L().Info("MinIO 连接成功")
 
 	// ── 6. 初始化 FastAPI 客户端 ─────────────────────────────────────
-	fastapi.Init(config.Global.FastAPI)
+	if err := fastapi.Init(config.Global.FastAPI); err != nil {
+		zap.L().Fatal("初始化 FastAPI mTLS 客户端失败", zap.Error(err))
+	}
 	zap.L().Info("FastAPI 客户端已初始化", zap.String("baseURL", config.Global.FastAPI.BaseURL))
 
 	// ── 6.2 组装注入化的 service 单例（依赖 MySQL/FastAPI/MinIO 均已就绪）──

@@ -20,11 +20,16 @@ import (
 // MonitorSvc 是系统监控服务全局单例
 var MonitorSvc *MonitorService
 
+type RuntimeHealthChecker interface {
+	HealthCheck() (bool, int64, error)
+	BaseURL() string
+}
+
 // MonitorService 依赖经构造函数注入（P1-1）
 type MonitorService struct {
-	aiBaseURL string
-	redis     *goredis.Client
-	database  DatabasePinger
+	runtime  RuntimeHealthChecker
+	redis    *goredis.Client
+	database DatabasePinger
 }
 
 type DatabasePinger interface {
@@ -32,8 +37,8 @@ type DatabasePinger interface {
 }
 
 // NewMonitorService 构造服务
-func NewMonitorService(aiBaseURL string, redisClient *goredis.Client, database DatabasePinger) *MonitorService {
-	return &MonitorService{aiBaseURL: aiBaseURL, redis: redisClient, database: database}
+func NewMonitorService(runtime RuntimeHealthChecker, redisClient *goredis.Client, database DatabasePinger) *MonitorService {
+	return &MonitorService{runtime: runtime, redis: redisClient, database: database}
 }
 
 // ServerInfo 服务器运行时指标快照，对应 Spring Boot ServerInfoVO
@@ -139,7 +144,7 @@ func (s *MonitorService) GetServiceHealth() []ServiceHealth {
 	services := []ServiceHealth{
 		s.checkDatabase(),
 		s.checkRedis(),
-		checkHTTP("FastAPI", s.aiBaseURL+"/health"),
+		s.checkRuntime(),
 		checkHTTP("MinIO", fmt.Sprintf("http://%s/minio/health/live", cfg.MinIO.Endpoint)),
 	}
 	if cfg.MeiliSearch.URL != "" {
@@ -159,6 +164,17 @@ func (s *MonitorService) checkDatabase() ServiceHealth {
 		return ServiceHealth{Name: "MySQL", Status: "DOWN", Latency: latency, Message: "数据库连接不可用"}
 	}
 	return ServiceHealth{Name: "MySQL", Status: "UP", Latency: latency}
+}
+
+func (s *MonitorService) checkRuntime() ServiceHealth {
+	up, latency, err := s.runtime.HealthCheck()
+	if err != nil {
+		return ServiceHealth{Name: "FastAPI", Target: s.runtime.BaseURL(), Status: "DOWN", Latency: latency, Message: err.Error()}
+	}
+	if !up {
+		return ServiceHealth{Name: "FastAPI", Target: s.runtime.BaseURL(), Status: "DOWN", Latency: latency, Message: "readiness probe failed"}
+	}
+	return ServiceHealth{Name: "FastAPI", Target: s.runtime.BaseURL(), Status: "UP", Latency: latency}
 }
 
 // checkRedis 用 PING 命令探测 Redis 健康状态

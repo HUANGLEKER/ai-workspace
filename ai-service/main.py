@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from app import health
 from app.api.router import api_router
 from app.config.settings import settings
 from app.observability import REQUEST_ID_HEADER, request_id_var, setup_logging
@@ -75,10 +76,21 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-@app.get("/health", tags=["Health"])
-async def health():
-    """健康检查端点，供 Spring Boot 监控模块探活。"""
+@app.get("/health/live", tags=["Health"])
+async def live_health():
     return {"code": 200, "message": "ok"}
+
+
+@app.get("/health/ready", tags=["Health"])
+async def ready_health():
+    ready, reason = health.runtime_ready()
+    if not ready:
+        logger.warning("Runtime readiness check failed: %s", reason)
+        return JSONResponse(
+            status_code=503,
+            content={"code": 503, "message": "runtime is not ready"},
+        )
+    return {"code": 200, "message": "ready"}
 
 
 if __name__ == "__main__":
