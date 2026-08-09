@@ -104,6 +104,7 @@ async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -
         model=config.get("model"),
         enable_web_search=bool(config.get("enable_web_search", False)),
         system_prompt=config.get("system_prompt"),
+        active_versions=config.get("active_versions") or {},
     )
     async for frame in stream_rag_chat(req):
         if not frame.startswith("data: "):

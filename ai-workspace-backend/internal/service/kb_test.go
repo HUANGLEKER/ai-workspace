@@ -62,7 +62,7 @@ func TestKBOwnership(t *testing.T) {
 	}
 }
 
-func TestDeleteKBCleansDocumentsMetadataObjectsAndIndexes(t *testing.T) {
+func TestKBServiceDeleteLifecycleCreatesDocumentIntentsBeforeCascade(t *testing.T) {
 	s, ai, store := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
@@ -70,29 +70,79 @@ func TestDeleteKBCleansDocumentsMetadataObjectsAndIndexes(t *testing.T) {
 	if err := kbDB(s).Save(doc).Error; err != nil {
 		t.Fatalf("save document: %v", err)
 	}
-	if err := kbDB(s).Create(&model.KbChunkMetadata{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "c1"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := kbDB(s).Create(&model.KbEntity{KbID: kb.ID, DocumentID: doc.ID, Name: "entity"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := kbDB(s).Create(&model.KbRelation{KbID: kb.ID, DocumentID: doc.ID, Source: "a", Target: "b"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := kbDB(s).Create(&model.KbChunkTask{DocumentID: doc.ID, TaskStatus: model.TaskStatusSuccess}).Error; err != nil {
-		t.Fatal(err)
-	}
 
 	if err := s.Delete(kb.ID, userA); err != nil {
-		t.Fatalf("delete KB: %v", err)
+		t.Fatalf("delete intent must be accepted: %v", err)
 	}
-	if len(store.deleted) != 1 || store.deleted[0] != doc.FilePath {
-		t.Fatalf("deleted objects=%v", store.deleted)
+	if ai.callCount() != 0 {
+		t.Fatalf("KB lifecycle dispatched FastAPI: %v", ai.calls)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("KB lifecycle deleted objects directly: %v", store.deleted)
+	}
+
+	var gotDoc model.KbDocument
+	if err := kbDB(s).First(&gotDoc, doc.ID).Error; err != nil {
+		t.Fatalf("document anchor missing: %v", err)
+	}
+	if gotDoc.Status != model.DocStatusDeleting {
+		t.Fatalf("document status=%s, want DELETING", gotDoc.Status)
+	}
+	var operation model.AsyncOperation
+	if err := kbDB(s).Where("idempotency_key = ?", "kb-document-delete:"+strconv.FormatInt(doc.ID, 10)).First(&operation).Error; err != nil {
+		t.Fatalf("document delete operation missing: %v", err)
+	}
+	if operation.Status != model.AsyncOperationStatusPending {
+		t.Fatalf("operation status=%s", operation.Status)
+	}
+	var lifecycle model.KbLifecycleTask
+	if err := kbDB(s).Where("kb_id = ? AND task_type = ?", kb.ID, model.KBTaskTypeDelete).First(&lifecycle).Error; err != nil {
+		t.Fatalf("delete lifecycle task missing: %v", err)
+	}
+	if lifecycle.Status != model.TaskStatusFailed {
+		t.Fatalf("lifecycle status=%s, want FAILED", lifecycle.Status)
+	}
+}
+
+func TestKBServiceDeleteLifecycleFinishesAfterDocumentOperationsRemoveAllDocuments(t *testing.T) {
+	s, ai, store := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	doc.FilePath = "kb/object.pdf"
+	if err := kbDB(s).Save(doc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(kb.ID, userA); err != nil {
+		t.Fatalf("first lifecycle pass must accept asynchronous deletion: %v", err)
+	}
+	consumer := NewKBAsyncOperationConsumer(kbDB(s), s)
+	ctx, cancel := context.WithCancel(context.Background())
+	consumer.Start(ctx)
+	defer func() {
+		cancel()
+		consumer.Stop()
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var count int64
+		if err := kbDB(s).Model(&model.KbKnowledgeBase{}).Where("id = ?", kb.ID).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background consumers did not finish KB deletion")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if ai.callCount() != 1 || ai.calls[0] != "/embedding/delete" {
 		t.Fatalf("index calls=%v", ai.calls)
 	}
-	for _, value := range []any{&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}, &model.KbChunkTask{}} {
+	if len(store.deleted) != 1 || store.deleted[0] != doc.FilePath {
+		t.Fatalf("deleted objects=%v", store.deleted)
+	}
+	for _, value := range []any{&model.KbKnowledgeBase{}, &model.KbDocument{}} {
 		var count int64
 		if err := kbDB(s).Model(value).Count(&count).Error; err != nil {
 			t.Fatal(err)
@@ -110,38 +160,130 @@ func TestDeleteKBCleansDocumentsMetadataObjectsAndIndexes(t *testing.T) {
 	}
 }
 
-func TestRetryLifecycleTasksCompletesFailedKBDelete(t *testing.T) {
-	s, ai, _ := newKBSvc(t)
+func TestKBServiceDeleteLifecycleRequeuesExhaustedDocumentDelete(t *testing.T) {
+	s, _, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
-	mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
-	ai.sendErr = errors.New("index unavailable")
-	if err := s.Delete(kb.ID, userA); err == nil {
-		t.Fatal("delete should expose external failure")
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	if err := s.Delete(kb.ID, userA); err != nil {
+		t.Fatalf("first lifecycle pass must accept asynchronous deletion: %v", err)
 	}
-	var failed model.KbLifecycleTask
-	if err := kbDB(s).Where("kb_id = ?", kb.ID).First(&failed).Error; err != nil {
+	if err := kbDB(s).Model(&model.AsyncOperation{}).
+		Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentDelete).
+		Updates(map[string]any{
+			"status":       model.AsyncOperationStatusFailed,
+			"attempts":     3,
+			"max_attempts": 3,
+			"last_error":   "exhausted",
+		}).Error; err != nil {
 		t.Fatal(err)
-	}
-	if failed.Status != model.TaskStatusFailed {
-		t.Fatalf("status=%s", failed.Status)
 	}
 
-	ai.sendErr = nil
-	if err := s.RetryLifecycleTasks(); err != nil {
-		t.Fatalf("retry lifecycle tasks: %v", err)
+	if err := s.RetryLifecycleTasks(); err == nil {
+		t.Fatal("lifecycle must continue waiting after requeue")
 	}
-	if err := kbDB(s).First(&failed, failed.ID).Error; err != nil {
+	var operation model.AsyncOperation
+	if err := kbDB(s).Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentDelete).First(&operation).Error; err != nil {
 		t.Fatal(err)
 	}
-	if failed.Status != model.TaskStatusSuccess {
-		t.Fatalf("status=%s", failed.Status)
+	if operation.Status != model.AsyncOperationStatusPending || operation.MaxAttempts != 6 || operation.LastError != "" {
+		t.Fatalf("requeued operation=%+v", operation)
 	}
-	var kbCount int64
-	if err := kbDB(s).Model(&model.KbKnowledgeBase{}).Count(&kbCount).Error; err != nil {
+}
+
+func TestKBServiceDeleteDocumentRequeuesExhaustedOperation(t *testing.T) {
+	s, _, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+	if err := s.DeleteDocument(context.Background(), doc.ID, userA); err != nil {
+		t.Fatalf("submit document delete: %v", err)
+	}
+	if err := kbDB(s).Model(&model.AsyncOperation{}).
+		Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentDelete).
+		Updates(map[string]any{
+			"status":       model.AsyncOperationStatusFailed,
+			"attempts":     3,
+			"max_attempts": 3,
+			"last_error":   "exhausted",
+		}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if kbCount != 0 {
-		t.Fatalf("knowledge base still live: %d", kbCount)
+
+	if err := s.DeleteDocument(context.Background(), doc.ID, userA); err != nil {
+		t.Fatalf("repeat document delete must recover exhausted operation: %v", err)
+	}
+	var operation model.AsyncOperation
+	if err := kbDB(s).Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentDelete).First(&operation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if operation.Status != model.AsyncOperationStatusPending || operation.MaxAttempts != 6 || operation.LastError != "" {
+		t.Fatalf("requeued operation=%+v", operation)
+	}
+}
+
+func TestKBServiceLegacyBuildTaskCreatesOperationWithoutDispatchingFastAPI(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusFailed)
+	if err := kbDB(s).Model(doc).Update("desired_version", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := &model.KbLifecycleTask{
+		KbID: kb.ID, DocumentID: doc.ID, TaskType: model.KBTaskTypeBuild,
+		IdempotencyKey: "legacy-build-task", Status: model.TaskStatusPending,
+	}
+	if err := kbDB(s).Create(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processKBBuildTask(task); err != nil {
+		t.Fatal(err)
+	}
+	if ai.callCount() != 0 {
+		t.Fatalf("legacy build dispatched FastAPI: %v", ai.calls)
+	}
+	var lifecycle model.KbLifecycleTask
+	if err := kbDB(s).First(&lifecycle, task.ID).Error; err != nil || lifecycle.Status != model.TaskStatusSuccess {
+		t.Fatalf("lifecycle=%+v err=%v", lifecycle, err)
+	}
+	var operation model.AsyncOperation
+	if err := kbDB(s).Where("idempotency_key = ?", "kb-document-build:"+strconv.FormatInt(doc.ID, 10)+":v2").First(&operation).Error; err != nil {
+		t.Fatalf("find build operation: %v", err)
+	}
+}
+
+func TestKBServiceActiveDocumentVersionsRequiresOwnership(t *testing.T) {
+	s, _, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+
+	_, err := s.ActiveDocumentVersions(context.Background(), kb.ID, userB)
+	assertBizCode(t, err, common.CodeForbidden)
+}
+
+func TestKBServiceActiveDocumentVersionsReturnsRepositoryMap(t *testing.T) {
+	s, _, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	for _, doc := range []model.KbDocument{
+		{KbID: kb.ID, FileName: "done", Status: model.DocStatusDone, ActiveVersion: 1},
+		{KbID: kb.ID, FileName: "processing", Status: model.DocStatusProcessing, ActiveVersion: 2},
+		{KbID: kb.ID, FileName: "failed", Status: model.DocStatusFailed, ActiveVersion: 3},
+		{KbID: kb.ID, FileName: "deleting", Status: model.DocStatusDeleting, ActiveVersion: 4},
+		{KbID: kb.ID, FileName: "zero", Status: model.DocStatusDone, ActiveVersion: 0},
+	} {
+		if err := kbDB(s).Create(&doc).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	versions, err := s.ActiveDocumentVersions(context.Background(), kb.ID, userA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 3 {
+		t.Fatalf("active versions=%v", versions)
+	}
+	for documentID, version := range versions {
+		if documentID == "" || version < 1 || version > 3 {
+			t.Fatalf("unexpected active version %s=%d", documentID, version)
+		}
 	}
 }
 
@@ -162,10 +304,30 @@ func TestBuildEmbeddingSuccess(t *testing.T) {
 	if gotDoc.Status != model.DocStatusDone {
 		t.Fatalf("文档状态应为 DONE，实际 %s", gotDoc.Status)
 	}
+	if gotDoc.IndexedVersion != gotDoc.DesiredVersion {
+		t.Fatalf("索引版本应追平期望版本，实际 indexed=%d desired=%d", gotDoc.IndexedVersion, gotDoc.DesiredVersion)
+	}
 	var task model.KbChunkTask
 	kbDB(s).Where("document_id = ?", doc.ID).First(&task)
 	if task.TaskStatus != model.TaskStatusSuccess {
 		t.Fatalf("任务状态应为 SUCCESS，实际 %s", task.TaskStatus)
+	}
+}
+
+func TestBuildEmbeddingMarksEmptyResponseAsIndexed(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
+	ai.postData = nil
+
+	s.buildEmbedding(doc)
+
+	var gotDoc model.KbDocument
+	if err := kbDB(s).First(&gotDoc, doc.ID).Error; err != nil {
+		t.Fatalf("find document: %v", err)
+	}
+	if gotDoc.Status != model.DocStatusDone || gotDoc.IndexedVersion != gotDoc.DesiredVersion {
+		t.Fatalf("document status/version = %s/%d, desired=%d", gotDoc.Status, gotDoc.IndexedVersion, gotDoc.DesiredVersion)
 	}
 }
 
@@ -228,6 +390,60 @@ func TestBuildEmbeddingPersistsEnterpriseRagMetadata(t *testing.T) {
 	}
 	if relation.Source != "Alpha" || relation.Target != "Beta" {
 		t.Fatalf("relation 字段错误: %+v", relation)
+	}
+}
+
+func TestBuildEmbeddingDoesNotPersistStaleVersionMetadata(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
+	ai.postData = json.RawMessage(`{
+		"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
+		"chunks":[{"chunk_id":"stale","chunk_index":0,"file_name":"a.txt"}]
+	}`)
+	release := make(chan struct{})
+	ai.sendBlock = release
+
+	done := make(chan struct{})
+	go func() {
+		s.buildEmbedding(doc)
+		close(done)
+	}()
+	if !ai.waitStarted(1, time.Second) {
+		t.Fatal("embedding request did not start")
+	}
+	if err := kbDB(s).Model(&model.KbDocument{}).Where("id = ?", doc.ID).
+		Updates(map[string]any{"desired_version": 2, "status": model.DocStatusPending}).Error; err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("embedding build did not finish")
+	}
+
+	var metadataCount int64
+	if err := kbDB(s).Model(&model.KbChunkMetadata{}).Where("document_id = ?", doc.ID).Count(&metadataCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if metadataCount != 0 {
+		t.Fatalf("stale build must not persist metadata, got %d rows", metadataCount)
+	}
+	if len(ai.calls) != 1 || ai.calls[0] != "/embedding/build" {
+		t.Fatalf("stale build must stop after build request, calls=%v", ai.calls)
+	}
+}
+
+func TestBuildEmbeddingDoesNotStartForDeletingDocument(t *testing.T) {
+	s, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, s, userA)
+	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDeleting)
+
+	s.buildEmbedding(doc)
+
+	if ai.callCount() != 0 {
+		t.Fatalf("deleting document must not start embedding, calls=%v", ai.calls)
 	}
 }
 
@@ -294,44 +510,23 @@ func TestBuildEmbeddingPanicRecovered(t *testing.T) {
 	}
 }
 
-func TestRebuildKBLimitsEmbeddingConcurrency(t *testing.T) {
-	const expectedLimit = 5
-
+func TestRebuildKBCreatesBuildIntentsWithoutCallingFastAPI(t *testing.T) {
 	s, ai, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
-	docCount := expectedLimit + 3
+	docCount := maxEmbeddingConcurrency + 3
 	for i := 0; i < docCount; i++ {
 		mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
 	}
-	release := make(chan struct{})
-	released := false
-	defer func() {
-		if !released {
-			close(release)
-		}
-	}()
-	ai.sendBlock = release
 
 	if err := s.RebuildKB(kb.ID, userA); err != nil {
 		t.Fatalf("重建知识库失败: %v", err)
 	}
-	if !ai.waitStarted(expectedLimit, time.Second) {
-		t.Fatalf("期望先启动 %d 个嵌入请求，实际未达到", expectedLimit)
+	if ai.callCount() != 0 {
+		t.Fatalf("重建只应创建 intent，实际 FastAPI 调用=%v", ai.calls)
 	}
-	if ai.waitStarted(expectedLimit+1, 100*time.Millisecond) {
-		t.Fatalf("嵌入请求并发未受限，启动数超过 %d", expectedLimit)
-	}
-	if max := ai.maxConcurrentSends(); max > expectedLimit {
-		t.Fatalf("嵌入请求最大并发应 <= %d，实际 %d", expectedLimit, max)
-	}
-
-	close(release)
-	released = true
-	if !ai.waitStarted(docCount, time.Second) {
-		t.Fatalf("释放限流后应启动全部 %d 个嵌入请求", docCount)
-	}
-	if !ai.waitInFlight(0, time.Second) {
-		t.Fatal("嵌入请求未在超时时间内结束")
+	var count int64
+	if err := kbDB(s).Model(&model.AsyncOperation{}).Where("operation_type = ?", model.KBOperationDocumentBuild).Count(&count).Error; err != nil || count != int64(docCount) {
+		t.Fatalf("build intent count=%d err=%v", count, err)
 	}
 }
 
@@ -377,20 +572,22 @@ func TestUploadDocumentStoreFailure(t *testing.T) {
 	}
 }
 
-func TestUploadDocumentUsesBytesReader(t *testing.T) {
+func TestUploadDocumentUsesBytesReaderAndCreatesBuildIntent(t *testing.T) {
 	s, ai, store := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 
-	if _, err := s.UploadDocument(context.Background(), kb.ID, userA, "a.txt", []byte("hello"), "text/plain"); err != nil {
+	doc, err := s.UploadDocument(context.Background(), kb.ID, userA, "a.txt", []byte("hello"), "text/plain")
+	if err != nil {
 		t.Fatalf("上传文档失败: %v", err)
 	}
 	if store.readerTyp != "*bytes.Reader" {
 		t.Fatalf("上传应直接使用 bytes.Reader，实际 %s", store.readerTyp)
 	}
-	if !ai.waitStarted(1, time.Second) {
-		t.Fatal("异步嵌入未启动")
+	if ai.callCount() != 0 {
+		t.Fatalf("上传只应创建 intent，实际 FastAPI 调用=%v", ai.calls)
 	}
-	if !ai.waitInFlight(0, time.Second) {
-		t.Fatal("异步嵌入未结束")
+	var operation model.AsyncOperation
+	if err := kbDB(s).Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentBuild).First(&operation).Error; err != nil {
+		t.Fatalf("build intent missing: %v", err)
 	}
 }

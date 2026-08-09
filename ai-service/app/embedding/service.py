@@ -22,8 +22,15 @@ from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation
 from app.ocr.service import build_ocr_segments
-from app.vectorstore.chroma_client import get_or_create_collection, delete_by_document as delete_vectors_by_document
-from app.vectorstore.meili_client import MeiliChunk, delete_by_document as delete_keyword_by_document, upsert_chunks
+from app.vectorstore.chroma_client import (
+    delete_by_document_version,
+    get_or_create_collection,
+)
+from app.vectorstore.meili_client import (
+    MeiliChunk,
+    delete_by_document_version as delete_keyword_by_document_version,
+    upsert_chunks,
+)
 
 # 每批嵌入/写入的切片数，在内存占用与请求次数之间取平衡。
 EMBED_BATCH_SIZE = 64
@@ -178,7 +185,14 @@ def _extract_graph_metadata(text: str) -> tuple[list[str], list[dict[str, str]]]
     return entities, relations
 
 
-def _split_segments(document_id: str, file_name: str, segments: list[LoadedSegment], chunk_size: int, chunk_overlap: int) -> list[ChunkMetadata]:
+def _split_segments(
+    document_id: str,
+    content_version: int,
+    file_name: str,
+    segments: list[LoadedSegment],
+    chunk_size: int,
+    chunk_overlap: int,
+) -> list[ChunkMetadata]:
     """切分文档段并为每个 chunk 生成可持久化引用元数据。"""
     splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     chunk_metas: list[ChunkMetadata] = []
@@ -200,7 +214,7 @@ def _split_segments(document_id: str, file_name: str, segments: list[LoadedSegme
             metadata["chunk_content"] = content
             chunk_metas.append(ChunkMetadata(
                 document_id=document_id,
-                chunk_id=f"{document_id}_{chunk_index}",
+                chunk_id=f"{document_id}:{content_version}:{chunk_index}",
                 chunk_index=chunk_index,
                 file_name=file_name,
                 page_no=metadata.get("page_no"),
@@ -221,17 +235,45 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     # 先初始化嵌入客户端，避免配置缺失时清掉已有可用索引。
     embeddings = get_embeddings()
 
-    # 重建前先删除旧索引，避免同一文档重复切片影响召回结果。
-    delete_vectors_by_document(req.kb_id, req.document_id)
-    try:
-        await delete_keyword_by_document(req.kb_id, req.document_id)
-    except Exception as exc:  # noqa: BLE001 - 关键词索引失败不应阻断向量索引重建。
-        logger.warning("meili delete failed for document %s: %r", req.document_id, str(exc)[:200])
-
     segments = await asyncio.to_thread(_load_document, req.file_path, req.file_name)
-    chunk_metas = _split_segments(req.document_id, req.file_name, segments, req.chunk_size, req.chunk_overlap)
+    chunk_metas = _split_segments(
+        req.document_id,
+        req.content_version,
+        req.file_name,
+        segments,
+        req.chunk_size,
+        req.chunk_overlap,
+    )
 
     collection = get_or_create_collection(req.kb_id)
+    graph_store = build_graph_store_from_settings(settings)
+    try:
+        delete_by_document_version(
+            req.kb_id,
+            req.document_id,
+            req.content_version,
+        )
+        await delete_keyword_by_document_version(
+            req.kb_id,
+            req.document_id,
+            req.content_version,
+        )
+        graph_store.delete_document_versions(
+            kb_id=req.kb_id,
+            document_id=req.document_id,
+            content_version=req.content_version,
+        )
+    except Exception:
+        graph_store.close()
+        raise
+
+    fencing_meta = {
+        "kb_id": req.kb_id,
+        "document_id": req.document_id,
+        "content_version": req.content_version,
+        "operation_id": req.operation_id,
+        "fencing_token": req.fencing_token,
+    }
 
     total = 0
     all_entities: dict[str, GraphEntity] = {}
@@ -279,7 +321,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                     ),
                 )
             raw_meta = {
-                "document_id": req.document_id,
+                **fencing_meta,
                 "file_name": req.file_name,
                 "chunk_index": chunk.chunk_index,
                 "chunk_id": chunk.chunk_id,
@@ -315,6 +357,9 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                 token_count=batch[index].token_count,
                 quote=batch[index].quote,
                 source_kind=batch[index].source_kind,
+                content_version=req.content_version,
+                operation_id=req.operation_id,
+                fencing_token=req.fencing_token,
                 entities=[str(entity) for entity in batch[index].metadata.get("entities") or []],
                 relations=[dict(relation) for relation in batch[index].metadata.get("relations") or []],
             )
@@ -338,12 +383,14 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         entities=list(all_entities.values()),
         relations=list(all_relations.values()),
     )
-    graph_store = build_graph_store_from_settings(settings)
     try:
         graph_store.upsert_document_graph(
             kb_id=req.kb_id,
             document_id=req.document_id,
             file_name=req.file_name,
+            content_version=req.content_version,
+            operation_id=req.operation_id,
+            fencing_token=req.fencing_token,
             entities=response.entities,
             relations=response.relations,
         )

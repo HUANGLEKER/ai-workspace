@@ -23,7 +23,9 @@ class EnterpriseRagTests(unittest.TestCase):
             metadata={"page_no": 3, "section_title": "Alpha", "source_kind": "text"},
         )
 
-        chunks = _split_segments("42", "guide.pdf", [segment], chunk_size=20, chunk_overlap=0)
+        chunks = _split_segments(
+            "42", 2, "guide.pdf", [segment], chunk_size=20, chunk_overlap=0
+        )
 
         self.assertGreater(len(chunks), 1)
         first = chunks[0]
@@ -31,7 +33,7 @@ class EnterpriseRagTests(unittest.TestCase):
         self.assertEqual(first.file_name, "guide.pdf")
         self.assertEqual(first.page_no, 3)
         self.assertEqual(first.section_title, "Alpha")
-        self.assertEqual(first.chunk_id, "42_0")
+        self.assertEqual(first.chunk_id, "42:2:0")
         self.assertEqual(first.chunk_index, 0)
         self.assertGreater(first.end_offset, first.start_offset)
         self.assertGreater(first.token_count, 0)
@@ -168,11 +170,34 @@ class EnterpriseRagTests(unittest.TestCase):
             kb_id="kb1",
             document_id="doc1",
             file_name="guide.pdf",
-            entities=[GraphEntity(name="Alpha", document_id="doc1", chunk_id="doc1_0")],
-            relations=[GraphRelation(source="Alpha", target="Beta", document_id="doc1", chunk_id="doc1_0")],
+            content_version=1,
+            operation_id="123",
+            fencing_token=1,
+            entities=[GraphEntity(name="Alpha", document_id="doc1", chunk_id="doc1:1:0")],
+            relations=[GraphRelation(source="Alpha", target="Beta", document_id="doc1", chunk_id="doc1:1:0")],
         )
 
-        self.assertEqual(store.search("kb1", "Alpha"), [])
+        self.assertEqual(store.search("kb1", "Alpha", {"doc1": 1}), [])
+
+    def test_graph_search_passes_active_versions_to_cypher(self):
+        from app.graphstore.neo4j_store import Neo4jGraphStore
+
+        tx = Mock()
+        tx.run.return_value = []
+
+        Neo4jGraphStore._search(
+            tx,
+            "kb1",
+            "Alpha",
+            {"doc1": 2},
+            5,
+        )
+
+        query = tx.run.call_args.args[0]
+        params = tx.run.call_args.kwargs
+        self.assertIn("$active_versions[c.document_id]", query)
+        self.assertIn("coalesce(c.content_version, 1)", query)
+        self.assertEqual(params["active_versions"], {"doc1": 2})
 
     def test_graph_store_search_maps_records_to_sources(self):
         from app.graphstore.neo4j_store import graph_records_to_sources
@@ -213,14 +238,25 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
         fake_graph_store = Mock()
         fake_graph_store.close = Mock()
         fake_graph_store.upsert_document_graph = Mock()
-        req = EmbeddingBuildRequest(kb_id="kb1", document_id="doc1", file_path="kb/1/image.png", file_name="image.png")
+        req = EmbeddingBuildRequest(
+            kb_id="kb1",
+            document_id="doc1",
+            file_path="kb/1/image.png",
+            file_name="image.png",
+            operation_id="123",
+            content_version=1,
+            fencing_token=1,
+        )
 
         with (
             patch("app.embedding.service.get_embeddings", return_value=fake_embeddings),
-            patch("app.embedding.service.delete_vectors_by_document"),
-            patch("app.embedding.service.delete_keyword_by_document", new=AsyncMock()),
             patch("app.embedding.service._load_document", side_effect=slow_load_document),
             patch("app.embedding.service.get_or_create_collection", return_value=fake_collection),
+            patch("app.embedding.service.delete_by_document_version"),
+            patch(
+                "app.embedding.service.delete_keyword_by_document_version",
+                new=AsyncMock(),
+            ),
             patch("app.embedding.service.upsert_chunks", new=AsyncMock()),
             patch("app.embedding.service.build_graph_store_from_settings", return_value=fake_graph_store),
         ):

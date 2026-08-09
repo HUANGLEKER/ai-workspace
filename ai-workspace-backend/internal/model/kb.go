@@ -21,10 +21,13 @@ type KbDocument struct {
 	KbID     int64  `gorm:"column:kb_id;index"           json:"kbId"`
 	FileName string `gorm:"column:file_name;size:255"    json:"fileName"`
 	// MinIO 对象路径，格式：kb/{kbId}/{uuid}.{ext}
-	FilePath string `gorm:"column:file_path;size:500"    json:"filePath"`
-	FileSize int64  `gorm:"column:file_size"             json:"fileSize"`
-	FileType string `gorm:"column:file_type;size:50"     json:"fileType"`
-	// 嵌入状态机：PENDING → PROCESSING → DONE / FAILED
+	FilePath       string `gorm:"column:file_path;size:500"    json:"filePath"`
+	FileSize       int64  `gorm:"column:file_size"             json:"fileSize"`
+	FileType       string `gorm:"column:file_type;size:50"     json:"fileType"`
+	DesiredVersion int64  `gorm:"column:desired_version;not null;default:1" json:"desiredVersion"`
+	IndexedVersion int64  `gorm:"column:indexed_version;not null;default:0" json:"indexedVersion"`
+	ActiveVersion  int64  `gorm:"column:active_version;not null;default:0" json:"activeVersion"`
+	// 嵌入状态机：PENDING → PROCESSING → DONE / FAILED / DELETING
 	Status string `gorm:"column:status;size:20;default:PENDING" json:"status"`
 }
 
@@ -43,10 +46,13 @@ type KbChunkTask struct {
 func (KbChunkTask) TableName() string { return "kb_chunk_task" }
 
 const (
-	KBTaskTypeDelete = "KB_DELETE"
-	KBTaskTypeBuild  = "KB_BUILD"
-	KBStatusActive   = "ACTIVE"
-	KBStatusDeleting = "DELETING"
+	KBTaskTypeDelete           = "KB_DELETE"
+	KBTaskTypeBuild            = "KB_BUILD"
+	KBOperationDocumentBuild   = "KB_DOCUMENT_BUILD"
+	KBOperationDocumentDelete  = "KB_DOCUMENT_DELETE"
+	KBOperationDocumentIndexGC = "KB_DOCUMENT_INDEX_GC"
+	KBStatusActive             = "ACTIVE"
+	KBStatusDeleting           = "DELETING"
 )
 
 type KbLifecycleTask struct {
@@ -118,6 +124,7 @@ const (
 	DocStatusProcessing = "PROCESSING"
 	DocStatusDone       = "DONE"
 	DocStatusFailed     = "FAILED"
+	DocStatusDeleting   = "DELETING"
 )
 
 // 任务状态常量

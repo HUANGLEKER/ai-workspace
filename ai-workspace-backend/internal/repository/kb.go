@@ -1,7 +1,11 @@
 package repository
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,13 +26,27 @@ type KBRepository interface {
 	FindKBOwned(id, userID int64) (*model.KbKnowledgeBase, error)
 	PageDocuments(kbID int64, pageNum, pageSize int) (common.PageResult[model.KbDocument], error)
 	CreateDocument(doc *model.KbDocument) error
+	CreateDocumentWithBuildIntent(ctx context.Context, doc *model.KbDocument) (*model.AsyncOperation, error)
+	CreateBuildIntentForExistingDocument(ctx context.Context, documentID, kbID, version int64) (*model.AsyncOperation, error)
+	AdvanceDocumentVersionWithBuildIntent(ctx context.Context, kbID int64) ([]model.AsyncOperation, error)
+	BeginDocumentDeleteWithCleanupIntent(ctx context.Context, documentID int64) (*model.AsyncOperation, error)
+	DeleteDeletingDocumentCascade(documentID, kbID int64) (bool, error)
+	CompleteDocumentDeleteOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, kbID int64) (bool, error)
 	FindDocumentByID(id int64) (*model.KbDocument, error)
+	ListActiveDocumentVersions(ctx context.Context, kbID int64) (map[string]int64, error)
+	CanDeleteDocumentIndexVersion(ctx context.Context, documentID, kbID, contentVersion int64) (bool, error)
 	DeleteDocument(id int64) error
 	ListDocumentsByKB(kbID int64) ([]model.KbDocument, error)
 	UpdateDocumentStatus(docID int64, status string) error
+	UpdateDocumentStatusForVersion(docID, version int64, status string) (bool, error)
+	IsDocumentCurrentVersion(docID, version int64) (bool, error)
 	CreateEmbeddingTask(task *model.KbChunkTask) error
+	StartEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, kbID, version int64, filePath, fileName string, task *model.KbChunkTask) error
 	UpdateEmbeddingTask(taskID int64, values map[string]any) error
-	ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error
+	ReplaceEnterpriseRAGMetadata(kbID, documentID, version int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error)
+	CompleteEmbeddingBuild(kbID, documentID, version, taskID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error)
+	CompleteEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, kbID, documentID, version, taskID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error)
+	FailEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, version, taskID int64, lastError string) error
 	RecoverInterruptedTasks() (taskRows, docRows int64, err error)
 	ReconcileStuck(maxAge time.Duration) (int64, error)
 	CreateLifecycleTask(task *model.KbLifecycleTask) error
@@ -113,6 +131,256 @@ func (r *gormKBRepo) CreateDocument(doc *model.KbDocument) error {
 	return r.db.Create(doc).Error
 }
 
+func buildDocumentOperation(doc *model.KbDocument) (*model.AsyncOperation, error) {
+	payload, err := json.Marshal(map[string]any{
+		"document_id":    fmt.Sprint(doc.ID),
+		"file_name":      doc.FileName,
+		"file_path":      doc.FilePath,
+		"kb_id":          fmt.Sprint(doc.KbID),
+		"target_version": doc.DesiredVersion,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &model.AsyncOperation{
+		AggregateType:  "KB_DOCUMENT",
+		AggregateID:    doc.ID,
+		OperationType:  model.KBOperationDocumentBuild,
+		IdempotencyKey: fmt.Sprintf("kb-document-build:%d:v%d", doc.ID, doc.DesiredVersion),
+		Payload:        string(payload),
+		MaxAttempts:    1,
+		NextRunAt:      time.Now(),
+	}, nil
+}
+
+func deleteDocumentOperation(doc *model.KbDocument) (*model.AsyncOperation, error) {
+	payload, err := json.Marshal(map[string]any{
+		"document_id": fmt.Sprint(doc.ID),
+		"file_path":   doc.FilePath,
+		"kb_id":       fmt.Sprint(doc.KbID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &model.AsyncOperation{
+		AggregateType:  "KB_DOCUMENT",
+		AggregateID:    doc.ID,
+		OperationType:  model.KBOperationDocumentDelete,
+		IdempotencyKey: fmt.Sprintf("kb-document-delete:%d", doc.ID),
+		Payload:        string(payload),
+		MaxAttempts:    3,
+		NextRunAt:      time.Now(),
+	}, nil
+}
+
+func (r *gormKBRepo) CreateDocumentWithBuildIntent(ctx context.Context, doc *model.KbDocument) (*model.AsyncOperation, error) {
+	var operation *model.AsyncOperation
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if doc.DesiredVersion == 0 {
+			doc.DesiredVersion = 1
+		}
+		doc.IndexedVersion = 0
+		doc.Status = model.DocStatusPending
+		if err := tx.Create(doc).Error; err != nil {
+			return err
+		}
+		var err error
+		operation, err = buildDocumentOperation(doc)
+		if err != nil {
+			return err
+		}
+		operation, err = CreateOrGetAsyncOperation(ctx, tx, operation)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return operation, nil
+}
+
+func (r *gormKBRepo) CreateBuildIntentForExistingDocument(ctx context.Context, documentID, kbID, version int64) (*model.AsyncOperation, error) {
+	var operation *model.AsyncOperation
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var document model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND kb_id = ? AND desired_version = ? AND status <> ?", documentID, kbID, version, model.DocStatusDeleting).
+			First(&document).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrConflict("文档构建意图已过期")
+			}
+			return err
+		}
+		var err error
+		operation, err = buildDocumentOperation(&document)
+		if err != nil {
+			return err
+		}
+		operation, err = CreateOrGetAsyncOperation(ctx, tx, operation)
+		return err
+	})
+	return operation, err
+}
+
+func (r *gormKBRepo) AdvanceDocumentVersionWithBuildIntent(ctx context.Context, kbID int64) ([]model.AsyncOperation, error) {
+	operations := make([]model.AsyncOperation, 0)
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var docs []model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("kb_id = ? AND status <> ?", kbID, model.DocStatusDeleting).Find(&docs).Error; err != nil {
+			return err
+		}
+		for index := range docs {
+			doc := &docs[index]
+			if err := tx.Model(&model.KbDocument{}).Where("id = ? AND desired_version = ? AND status <> ?", doc.ID, doc.DesiredVersion, model.DocStatusDeleting).
+				Updates(map[string]any{"desired_version": gorm.Expr("desired_version + 1"), "status": model.DocStatusPending}).Error; err != nil {
+				return err
+			}
+			doc.DesiredVersion++
+			doc.Status = model.DocStatusPending
+			op, err := buildDocumentOperation(doc)
+			if err != nil {
+				return err
+			}
+			op, err = CreateOrGetAsyncOperation(ctx, tx, op)
+			if err != nil {
+				return err
+			}
+			operations = append(operations, *op)
+		}
+		return nil
+	})
+	return operations, err
+}
+
+func (r *gormKBRepo) BeginDocumentDeleteWithCleanupIntent(ctx context.Context, documentID int64) (*model.AsyncOperation, error) {
+	var operation *model.AsyncOperation
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var doc model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&doc, documentID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("document")
+			}
+			return err
+		}
+		if doc.Status == model.DocStatusDeleting {
+			var err error
+			operation, err = deleteDocumentOperation(&doc)
+			if err != nil {
+				return err
+			}
+			operation, err = CreateOrGetAsyncOperation(ctx, tx, operation)
+			return err
+		}
+		if err := tx.Model(&doc).Update("status", model.DocStatusDeleting).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.AsyncOperation{}).
+			Where("aggregate_type = ? AND aggregate_id = ? AND operation_type = ? AND status IN ?", "KB_DOCUMENT", documentID, model.KBOperationDocumentBuild, []string{model.AsyncOperationStatusPending, model.AsyncOperationStatusFailed}).
+			Updates(map[string]any{"status": model.AsyncOperationStatusCancelled, "finished_at": time.Now()}).Error; err != nil {
+			return err
+		}
+		var err error
+		operation, err = deleteDocumentOperation(&doc)
+		if err != nil {
+			return err
+		}
+		operation, err = CreateOrGetAsyncOperation(ctx, tx, operation)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return operation, nil
+}
+
+func (r *gormKBRepo) DeleteDeletingDocumentCascade(documentID, kbID int64) (bool, error) {
+	deleted := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var document model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND kb_id = ? AND status = ?", documentID, kbID, model.DocStatusDeleting).
+			First(&document).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
+			if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(value).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("document_id = ?", documentID).Delete(&model.KbChunkTask{}).Error; err != nil {
+			return err
+		}
+		result := tx.Where("id = ? AND kb_id = ? AND status = ?", documentID, kbID, model.DocStatusDeleting).Delete(&model.KbDocument{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected == 1
+		return nil
+	})
+	return deleted, err
+}
+
+func (r *gormKBRepo) CompleteDocumentDeleteOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, kbID int64) (bool, error) {
+	completed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		var operation model.AsyncOperation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, now).
+			First(&operation).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrConflict("异步操作 lease 已失效")
+			}
+			return err
+		}
+		if operation.AggregateType != "KB_DOCUMENT" || operation.AggregateID != documentID || operation.OperationType != model.KBOperationDocumentDelete {
+			return common.ErrConflict("文档删除意图与聚合事实不一致")
+		}
+		var document model.KbDocument
+		documentMissing := false
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND kb_id = ? AND status = ?", documentID, kbID, model.DocStatusDeleting).
+			First(&document).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				documentMissing = true
+			} else {
+				return err
+			}
+		}
+		if !documentMissing {
+			for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
+				if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(value).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("document_id = ?", documentID).Delete(&model.KbChunkTask{}).Error; err != nil {
+				return err
+			}
+			result := tx.Where("id = ? AND kb_id = ? AND status = ?", documentID, kbID, model.DocStatusDeleting).Delete(&model.KbDocument{})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return common.ErrConflict("文档删除意图已过期")
+			}
+		}
+		operationResult := tx.Model(&model.AsyncOperation{}).
+			Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, now).
+			Updates(map[string]any{"status": model.AsyncOperationStatusSucceeded, "result": "{}", "last_error": "", "lease_owner": "", "lease_until": nil, "finished_at": now})
+		if operationResult.Error != nil {
+			return operationResult.Error
+		}
+		if operationResult.RowsAffected != 1 {
+			return common.ErrConflict("异步操作 lease 已失效")
+		}
+		completed = true
+		return nil
+	})
+	return completed, err
+}
+
 func (r *gormKBRepo) FindDocumentByID(id int64) (*model.KbDocument, error) {
 	var doc model.KbDocument
 	err := r.db.First(&doc, id).Error
@@ -123,6 +391,44 @@ func (r *gormKBRepo) FindDocumentByID(id int64) (*model.KbDocument, error) {
 		return nil, err
 	}
 	return &doc, nil
+}
+
+type activeDocumentVersionRow struct {
+	ID            int64
+	ActiveVersion int64
+}
+
+func (r *gormKBRepo) ListActiveDocumentVersions(ctx context.Context, kbID int64) (map[string]int64, error) {
+	var rows []activeDocumentVersionRow
+	if err := r.db.WithContext(ctx).Model(&model.KbDocument{}).
+		Select("id, active_version").
+		Where("kb_id = ? AND active_version > 0 AND status <> ?", kbID, model.DocStatusDeleting).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	versions := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		versions[strconv.FormatInt(row.ID, 10)] = row.ActiveVersion
+	}
+	return versions, nil
+}
+
+func (r *gormKBRepo) CanDeleteDocumentIndexVersion(ctx context.Context, documentID, kbID, contentVersion int64) (bool, error) {
+	if contentVersion <= 0 {
+		return false, common.ErrConflict("索引版本必须为正数")
+	}
+	var document model.KbDocument
+	err := r.db.WithContext(ctx).Where("id = ?", documentID).First(&document).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if document.KbID != kbID {
+		return false, common.ErrConflict("文档与知识库不匹配")
+	}
+	return document.ActiveVersion != contentVersion, nil
 }
 
 func (r *gormKBRepo) DeleteDocument(id int64) error {
@@ -136,19 +442,69 @@ func (r *gormKBRepo) ListDocumentsByKB(kbID int64) ([]model.KbDocument, error) {
 }
 
 func (r *gormKBRepo) UpdateDocumentStatus(docID int64, status string) error {
-	return r.db.Model(&model.KbDocument{}).Where("id = ?", docID).Update("status", status).Error
+	return r.db.Model(&model.KbDocument{}).Where("id = ? AND status <> ?", docID, model.DocStatusDeleting).Update("status", status).Error
+}
+
+func (r *gormKBRepo) UpdateDocumentStatusForVersion(docID, version int64, status string) (bool, error) {
+	result := r.db.Model(&model.KbDocument{}).
+		Where("id = ? AND desired_version = ? AND status <> ?", docID, version, model.DocStatusDeleting).
+		Update("status", status)
+	return result.RowsAffected == 1, result.Error
+}
+
+func (r *gormKBRepo) IsDocumentCurrentVersion(docID, version int64) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.KbDocument{}).
+		Where("id = ? AND desired_version = ? AND status <> ?", docID, version, model.DocStatusDeleting).
+		Count(&count).Error
+	return count == 1, err
 }
 
 func (r *gormKBRepo) CreateEmbeddingTask(task *model.KbChunkTask) error {
 	return r.db.Create(task).Error
 }
 
+func (r *gormKBRepo) StartEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, kbID, version int64, filePath, fileName string, task *model.KbChunkTask) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		var operation model.AsyncOperation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, now).
+			First(&operation).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrConflict("异步操作 lease 已失效")
+			}
+			return err
+		}
+		documentResult := tx.Model(&model.KbDocument{}).
+			Where("id = ? AND kb_id = ? AND desired_version = ? AND active_version <> ? AND status <> ? AND file_path = ? AND file_name = ?", documentID, kbID, version, version, model.DocStatusDeleting, filePath, fileName).
+			Update("status", model.DocStatusProcessing)
+		if documentResult.Error != nil {
+			return documentResult.Error
+		}
+		if documentResult.RowsAffected != 1 {
+			return common.ErrConflict("文档构建状态已变更")
+		}
+		return tx.Create(task).Error
+	})
+}
+
 func (r *gormKBRepo) UpdateEmbeddingTask(taskID int64, values map[string]any) error {
 	return r.db.Model(&model.KbChunkTask{}).Where("id = ?", taskID).Updates(values).Error
 }
 
-func (r *gormKBRepo) ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+func (r *gormKBRepo) ReplaceEnterpriseRAGMetadata(kbID, documentID, version int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error) {
+	updated := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var document model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND kb_id = ? AND desired_version = ? AND status <> ?", documentID, kbID, version, model.DocStatusDeleting).
+			First(&document).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
 		var kb model.KbKnowledgeBase
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", kbID, model.KBStatusActive).First(&kb).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -180,6 +536,173 @@ func (r *gormKBRepo) ReplaceEnterpriseRAGMetadata(kbID, documentID int64, chunks
 				return err
 			}
 		}
+		updated = true
+		return nil
+	})
+	return updated, err
+}
+
+func (r *gormKBRepo) CompleteEmbeddingBuild(kbID, documentID, version, taskID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error) {
+	return r.completeEmbeddingBuild(context.Background(), 0, "", 0, kbID, documentID, version, taskID, chunks, entities, relations)
+}
+
+func (r *gormKBRepo) CompleteEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, kbID, documentID, version, taskID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error) {
+	return r.completeEmbeddingBuild(ctx, operationID, owner, fenceToken, kbID, documentID, version, taskID, chunks, entities, relations)
+}
+
+type kbIndexGCOperationPayload struct {
+	DocumentID     string `json:"document_id"`
+	KBID           string `json:"kb_id"`
+	ContentVersion int64  `json:"content_version"`
+}
+
+func newKBIndexGCOperation(documentID, kbID, version int64) (*model.AsyncOperation, error) {
+	payload, err := json.Marshal(kbIndexGCOperationPayload{
+		DocumentID:     strconv.FormatInt(documentID, 10),
+		KBID:           strconv.FormatInt(kbID, 10),
+		ContentVersion: version,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &model.AsyncOperation{
+		AggregateType:  "KB_DOCUMENT",
+		AggregateID:    documentID,
+		OperationType:  model.KBOperationDocumentIndexGC,
+		IdempotencyKey: fmt.Sprintf("kb-document-index-gc:%d:v%d", documentID, version),
+		Payload:        string(payload),
+		Status:         model.AsyncOperationStatusPending,
+		MaxAttempts:    3,
+		NextRunAt:      time.Now(),
+	}, nil
+}
+
+func (r *gormKBRepo) completeEmbeddingBuild(ctx context.Context, operationID int64, owner string, fenceToken int64, kbID, documentID, version, taskID int64, chunks []model.KbChunkMetadata, entities []model.KbEntity, relations []model.KbRelation) (bool, error) {
+	completed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if operationID > 0 {
+			var operation model.AsyncOperation
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, time.Now()).
+				First(&operation).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return common.ErrConflict("异步操作 lease 已失效")
+				}
+				return err
+			}
+		}
+		var document model.KbDocument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND kb_id = ? AND desired_version = ? AND status <> ?", documentID, kbID, version, model.DocStatusDeleting).
+			First(&document).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var kb model.KbKnowledgeBase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND status = ?", kbID, model.KBStatusActive).
+			First(&kb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
+			if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(value).Error; err != nil {
+				return err
+			}
+		}
+		if len(chunks) > 0 {
+			if err := tx.Create(&chunks).Error; err != nil {
+				return err
+			}
+		}
+		if len(entities) > 0 {
+			if err := tx.Create(&entities).Error; err != nil {
+				return err
+			}
+		}
+		if len(relations) > 0 {
+			if err := tx.Create(&relations).Error; err != nil {
+				return err
+			}
+		}
+		documentResult := tx.Model(&model.KbDocument{}).
+			Where("id = ? AND kb_id = ? AND desired_version = ? AND status <> ?", documentID, kbID, version, model.DocStatusDeleting).
+			Updates(map[string]any{"indexed_version": version, "active_version": version, "status": model.DocStatusDone})
+		if documentResult.Error != nil {
+			return documentResult.Error
+		}
+		if documentResult.RowsAffected != 1 {
+			return common.ErrConflict("文档构建状态已变更")
+		}
+		if taskID > 0 {
+			taskResult := tx.Model(&model.KbChunkTask{}).Where("id = ? AND document_id = ? AND task_status = ?", taskID, documentID, model.TaskStatusRunning).
+				Updates(map[string]any{"task_status": model.TaskStatusSuccess, "error_msg": ""})
+			if taskResult.Error != nil {
+				return taskResult.Error
+			}
+			if taskResult.RowsAffected != 1 {
+				return common.ErrConflict("嵌入任务状态已变更")
+			}
+		}
+		if operationID > 0 {
+			operationResult := tx.Model(&model.AsyncOperation{}).
+				Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, time.Now()).
+				Updates(map[string]any{"status": model.AsyncOperationStatusSucceeded, "result": "{}", "last_error": "", "lease_owner": "", "lease_until": nil, "finished_at": time.Now()})
+			if operationResult.Error != nil {
+				return operationResult.Error
+			}
+			if operationResult.RowsAffected != 1 {
+				return common.ErrConflict("异步操作 lease 已失效")
+			}
+			if document.ActiveVersion > 0 && document.ActiveVersion != version {
+				gcOperation, err := newKBIndexGCOperation(documentID, kbID, document.ActiveVersion)
+				if err != nil {
+					return err
+				}
+				if _, err := CreateOrGetAsyncOperation(ctx, tx, gcOperation); err != nil {
+					return err
+				}
+			}
+		}
+		completed = true
+		return nil
+	})
+	return completed, err
+}
+
+func (r *gormKBRepo) FailEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, version, taskID int64, lastError string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		operationResult := tx.Model(&model.AsyncOperation{}).
+			Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?", operationID, model.AsyncOperationStatusRunning, owner, fenceToken, now).
+			Updates(map[string]any{"status": model.AsyncOperationStatusFailed, "last_error": lastError, "lease_owner": "", "lease_until": nil, "finished_at": now})
+		if operationResult.Error != nil {
+			return operationResult.Error
+		}
+		if operationResult.RowsAffected != 1 {
+			return common.ErrConflict("异步操作 lease 已失效")
+		}
+		documentResult := tx.Model(&model.KbDocument{}).Where("id = ? AND desired_version = ? AND status <> ?", documentID, version, model.DocStatusDeleting).Update("status", model.DocStatusFailed)
+		if documentResult.Error != nil {
+			return documentResult.Error
+		}
+		if documentResult.RowsAffected != 1 {
+			return common.ErrConflict("文档构建失败状态已变更")
+		}
+		if taskID > 0 {
+			result := tx.Model(&model.KbChunkTask{}).Where("id = ? AND document_id = ? AND task_status = ?", taskID, documentID, model.TaskStatusRunning).
+				Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": lastError})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return common.ErrConflict("嵌入任务失败状态已变更")
+			}
+		}
 		return nil
 	})
 }
@@ -201,15 +724,28 @@ func (r *gormKBRepo) RecoverInterruptedTasks() (int64, int64, error) {
 }
 
 func (r *gormKBRepo) ReconcileStuck(maxAge time.Duration) (int64, error) {
-	cutoff := time.Now().Add(-maxAge)
+	now := time.Now()
+	cutoff := now.Add(-maxAge)
+	activeBuild := r.db.Model(&model.AsyncOperation{}).
+		Select("1").
+		Where("async_operation.aggregate_id = kb_document.id").
+		Where("async_operation.aggregate_type = ? AND async_operation.operation_type = ?", "KB_DOCUMENT", model.KBOperationDocumentBuild).
+		Where("async_operation.status = ? AND async_operation.lease_until > ?", model.AsyncOperationStatusRunning, now)
 	docRes := r.db.Model(&model.KbDocument{}).
 		Where("status = ? AND update_time < ?", model.DocStatusProcessing, cutoff).
+		Where("NOT EXISTS (?)", activeBuild).
 		Update("status", model.DocStatusFailed)
 	if docRes.Error != nil {
 		return 0, docRes.Error
 	}
+	activeTaskBuild := r.db.Model(&model.AsyncOperation{}).
+		Select("1").
+		Where("async_operation.aggregate_id = kb_chunk_task.document_id").
+		Where("async_operation.aggregate_type = ? AND async_operation.operation_type = ?", "KB_DOCUMENT", model.KBOperationDocumentBuild).
+		Where("async_operation.status = ? AND async_operation.lease_until > ?", model.AsyncOperationStatusRunning, now)
 	taskRes := r.db.Model(&model.KbChunkTask{}).
 		Where("task_status = ? AND update_time < ?", model.TaskStatusRunning, cutoff).
+		Where("NOT EXISTS (?)", activeTaskBuild).
 		Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": "task timed out; reconciled as failed"})
 	if taskRes.Error != nil {
 		return docRes.RowsAffected, taskRes.Error

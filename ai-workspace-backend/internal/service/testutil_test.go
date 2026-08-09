@@ -30,7 +30,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(
 		&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{},
 		&model.KbKnowledgeBase{}, &model.KbDocument{}, &model.KbChunkTask{},
-		&model.KbLifecycleTask{},
+		&model.KbLifecycleTask{}, &model.AsyncOperation{},
 		&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{},
 		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
@@ -50,6 +50,12 @@ func newTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+type fakeAICall struct {
+	Method string
+	Path   string
+	Body   any
+}
+
 // fakeAI 是 EmbeddingCaller 的可编程假实现
 type fakeAI struct {
 	sendErr   error           // Send 返回的错误（nil 表示成功）
@@ -57,19 +63,29 @@ type fakeAI struct {
 	postData  json.RawMessage // PostForData 返回的数据（如 /summarize 响应）
 	postErr   error           // PostForData 返回的错误
 	calls     []string        // 记录调用的 path
+	requests  []fakeAICall
 
-	mu          sync.Mutex
-	sendBlock   chan struct{}
-	started     int
-	inFlight    int
-	maxInFlight int
+	mu             sync.Mutex
+	sendBlock      chan struct{}
+	respectContext bool
+	started        int
+	inFlight       int
+	maxInFlight    int
 }
 
-func (f *fakeAI) Send(_ context.Context, path string, _ any, _ time.Duration) error {
-	f.beginSend(path)
+func (f *fakeAI) Send(ctx context.Context, path string, body any, _ time.Duration) error {
+	f.beginSend(path, body)
 	defer f.endSend()
 	if f.sendBlock != nil {
-		<-f.sendBlock
+		if f.respectContext {
+			select {
+			case <-f.sendBlock:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		} else {
+			<-f.sendBlock
+		}
 	}
 	if f.sendPanic {
 		panic("fake panic")
@@ -77,26 +93,47 @@ func (f *fakeAI) Send(_ context.Context, path string, _ any, _ time.Duration) er
 	return f.sendErr
 }
 
-func (f *fakeAI) SendMethod(_ context.Context, _, path string, _ any, _ time.Duration) error {
+func cloneFakeAIBody(body any) any {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return body
+	}
+	var cloned any
+	if err := json.Unmarshal(data, &cloned); err != nil {
+		return body
+	}
+	return cloned
+}
+
+func (f *fakeAI) SendMethod(_ context.Context, method, path string, body any, _ time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, path)
+	f.requests = append(f.requests, fakeAICall{Method: method, Path: path, Body: cloneFakeAIBody(body)})
 	return f.sendErr
 }
 
-func (f *fakeAI) PostForData(_ context.Context, path string, _ any) (json.RawMessage, error) {
-	return f.postForData(path)
+func (f *fakeAI) PostForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	return f.postForData(ctx, path, body)
 }
 
-func (f *fakeAI) PostForDataWithTimeout(_ context.Context, path string, _ any, _ time.Duration) (json.RawMessage, error) {
-	return f.postForData(path)
+func (f *fakeAI) PostForDataWithTimeout(ctx context.Context, path string, body any, _ time.Duration) (json.RawMessage, error) {
+	return f.postForData(ctx, path, body)
 }
 
-func (f *fakeAI) postForData(path string) (json.RawMessage, error) {
-	f.beginSend(path)
+func (f *fakeAI) postForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	f.beginSend(path, body)
 	defer f.endSend()
 	if f.sendBlock != nil {
-		<-f.sendBlock
+		if f.respectContext {
+			select {
+			case <-f.sendBlock:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		} else {
+			<-f.sendBlock
+		}
 	}
 	if f.sendPanic {
 		panic("fake panic")
@@ -110,10 +147,11 @@ func (f *fakeAI) postForData(path string) (json.RawMessage, error) {
 	return f.postData, nil
 }
 
-func (f *fakeAI) beginSend(path string) {
+func (f *fakeAI) beginSend(path string, body any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, path)
+	f.requests = append(f.requests, fakeAICall{Method: "POST", Path: path, Body: cloneFakeAIBody(body)})
 	f.started++
 	f.inFlight++
 	if f.inFlight > f.maxInFlight {
@@ -167,9 +205,20 @@ func (f *fakeAI) callCount() int {
 	return len(f.calls)
 }
 
+func (f *fakeAI) lastRequest(t *testing.T) fakeAICall {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) == 0 {
+		t.Fatal("fake AI captured no requests")
+	}
+	return f.requests[len(f.requests)-1]
+}
+
 // fakeStore 是 ObjectStore 的可编程假实现
 type fakeStore struct {
 	uploadErr error
+	deleteErr error
 	uploaded  []string
 	deleted   []string
 	readerTyp string
@@ -186,7 +235,7 @@ func (f *fakeStore) Upload(_ context.Context, name string, reader io.Reader, _ i
 
 func (f *fakeStore) Delete(_ context.Context, name string) error {
 	f.deleted = append(f.deleted, name)
-	return nil
+	return f.deleteErr
 }
 
 func (f *fakeStore) PresignedURL(_ context.Context, name string, _ time.Duration) (string, error) {

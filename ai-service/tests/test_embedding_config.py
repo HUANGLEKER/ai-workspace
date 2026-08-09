@@ -18,21 +18,21 @@ class EmbeddingConfigTests(unittest.IsolatedAsyncioTestCase):
             kb_id="kb1",
             file_path="kb/1/a.pdf",
             file_name="a.pdf",
+            operation_id="123",
+            content_version=1,
+            fencing_token=1,
         )
 
         with (
             patch.object(provider.settings, "embedding_api_key", ""),
             patch.object(provider.settings, "llm_api_key", ""),
             patch.object(provider.settings, "embedding_api_base", "https://api.example.test/v1"),
-            patch.object(embedding_service, "delete_vectors_by_document") as delete_vectors,
-            patch.object(embedding_service, "delete_keyword_by_document", new=AsyncMock()) as delete_keyword,
-            patch.object(embedding_service, "_load_document", return_value=["hello"]),
+            patch.object(embedding_service, "_load_document", return_value=["hello"]) as load_document,
         ):
             with self.assertRaisesRegex(ValueError, "Embedding API Key 未配置"):
                 await embedding_service.build_embedding(req)
 
-        delete_vectors.assert_not_called()
-        delete_keyword.assert_not_awaited()
+        load_document.assert_not_called()
 
     def test_embedding_key_falls_back_to_llm_key(self):
         with (

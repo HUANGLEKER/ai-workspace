@@ -1,6 +1,7 @@
 """MeiliSearch 关键词索引客户端，用于 RAG 混合检索。"""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any, Optional
@@ -30,6 +31,9 @@ class MeiliChunk:
     token_count: int = 0
     quote: str = ""
     source_kind: str = "text"
+    content_version: int = 1
+    operation_id: str = ""
+    fencing_token: int = 0
     entities: Optional[list[str]] = None
     relations: Optional[list[dict[str, Any]]] = None
 
@@ -68,6 +72,36 @@ def _ensure_index_cache_key() -> str:
     return settings.meilisearch_index
 
 
+def _task_uid(response: httpx.Response) -> int | None:
+    task_uid = response.json().get("taskUid")
+    return int(task_uid) if task_uid is not None else None
+
+
+async def _wait_for_task(
+    client: httpx.AsyncClient,
+    task_uid: int | None,
+) -> None:
+    if task_uid is None:
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.meilisearch_timeout
+    while True:
+        response = await client.get(f"{_base_url()}/tasks/{task_uid}")
+        response.raise_for_status()
+        task = response.json()
+        status = task.get("status")
+        if status == "succeeded":
+            return
+        if status == "failed":
+            error = task.get("error") or "unknown error"
+            if isinstance(error, dict):
+                error = error.get("message") or str(error)
+            raise RuntimeError(f"MeiliSearch task failed: {error}")
+        if loop.time() >= deadline:
+            raise TimeoutError(f"MeiliSearch task {task_uid} timed out")
+        await asyncio.sleep(0.05)
+
+
 async def _ensure_index(client: httpx.AsyncClient) -> None:
     """确保索引存在，并配置过滤字段与搜索字段。"""
     _ensure_index_cache_key()
@@ -82,21 +116,37 @@ async def _ensure_index(client: httpx.AsyncClient) -> None:
             json={"uid": settings.meilisearch_index, "primaryKey": "id"},
         )
         response.raise_for_status()
+        await _wait_for_task(client, _task_uid(response))
 
-    response = await client.put(_index_url("/settings/filterable-attributes"), json=["kb_id", "document_id"])
+    response = await client.put(
+        _index_url("/settings/filterable-attributes"),
+        json=["kb_id", "document_id", "content_version"],
+    )
     response.raise_for_status()
-    response = await client.put(_index_url("/settings/searchable-attributes"), json=["content", "file_name", "sheet_name", "section_title"])
+    await _wait_for_task(client, _task_uid(response))
+    response = await client.put(
+        _index_url("/settings/searchable-attributes"),
+        json=["content", "file_name", "sheet_name", "section_title"],
+    )
     response.raise_for_status()
+    await _wait_for_task(client, _task_uid(response))
 
 
 async def upsert_chunks(chunks: list[MeiliChunk]) -> None:
     """批量写入或更新知识库切片。"""
     if not chunks:
         return
-    async with httpx.AsyncClient(headers=_headers(), timeout=settings.web_search_timeout) as client:
+    async with httpx.AsyncClient(
+        headers=_headers(),
+        timeout=settings.meilisearch_timeout,
+    ) as client:
         await _ensure_index(client)
-        response = await client.post(_index_url("/documents"), json=[asdict(chunk) for chunk in chunks])
+        response = await client.post(
+            _index_url("/documents"),
+            json=[asdict(chunk) for chunk in chunks],
+        )
         response.raise_for_status()
+        await _wait_for_task(client, _task_uid(response))
 
 
 async def delete_by_document(kb_id: str, document_id: str) -> None:
@@ -106,6 +156,40 @@ async def delete_by_document(kb_id: str, document_id: str) -> None:
         await _ensure_index(client)
         response = await client.post(_index_url("/documents/delete"), json={"filter": delete_filter})
         response.raise_for_status()
+        await _wait_for_task(client, _task_uid(response))
+
+
+async def _index_exists(client: httpx.AsyncClient) -> bool:
+    response = await client.get(_index_url())
+    if response.status_code == 404:
+        return False
+    response.raise_for_status()
+    return True
+
+
+async def delete_by_document_version(
+    kb_id: str,
+    document_id: str,
+    content_version: int,
+) -> None:
+    """精确删除一个文档版本的关键词切片。"""
+    delete_filter = (
+        f"{_filter_eq('kb_id', kb_id)} AND "
+        f"{_filter_eq('document_id', document_id)} AND "
+        f"content_version = {content_version}"
+    )
+    async with httpx.AsyncClient(
+        headers=_headers(),
+        timeout=settings.web_search_timeout,
+    ) as client:
+        if not await _index_exists(client):
+            return
+        response = await client.post(
+            _index_url("/documents/delete"),
+            json={"filter": delete_filter},
+        )
+        response.raise_for_status()
+        await _wait_for_task(client, _task_uid(response))
 
 
 async def delete_by_kb(kb_id: str) -> None:
@@ -114,37 +198,81 @@ async def delete_by_kb(kb_id: str) -> None:
         await _ensure_index(client)
         response = await client.post(_index_url("/documents/delete"), json={"filter": _filter_eq("kb_id", kb_id)})
         response.raise_for_status()
+        await _wait_for_task(client, _task_uid(response))
 
 
-async def search_chunks(kb_id: str, query: str, top_k: int) -> list[SourceDocument]:
-    """按关键词检索知识库切片，并转换为统一的 SourceDocument。"""
-    if top_k <= 0:
+def _active_filter(
+    kb_id: str,
+    batch: list[tuple[str, int]],
+) -> str:
+    pairs = []
+    for document_id, version in batch:
+        version_filter = f"content_version = {version}"
+        if version == 1:
+            version_filter = (
+                "(content_version = 1 OR content_version NOT EXISTS)"
+            )
+        pairs.append(
+            f"({_filter_eq('document_id', document_id)} AND {version_filter})"
+        )
+    return f"{_filter_eq('kb_id', kb_id)} AND ({' OR '.join(pairs)})"
+
+
+async def search_chunks(
+    kb_id: str,
+    query: str,
+    top_k: int,
+    active_versions: dict[str, int],
+    batch_size: int = 64,
+) -> list[SourceDocument]:
+    """按关键词检索 MySQL 指定的 active document versions。"""
+    if top_k <= 0 or not active_versions:
         return []
-    payload = {
-        "q": query,
-        "limit": top_k,
-        "filter": _filter_eq("kb_id", kb_id),
-        "attributesToRetrieve": [
-            "document_id", "file_name", "content", "chunk_id", "chunk_index",
-            "page_no", "sheet_name", "section_title", "start_offset", "end_offset",
-            "token_count", "quote", "source_kind", "entities", "relations",
-        ],
-    }
-    async with httpx.AsyncClient(headers=_headers(), timeout=settings.web_search_timeout) as client:
+    pairs = list(active_versions.items())
+    hits = []
+    async with httpx.AsyncClient(
+        headers=_headers(),
+        timeout=settings.meilisearch_timeout,
+    ) as client:
         await _ensure_index(client)
-        response = await client.post(_index_url("/search"), json=payload)
-        response.raise_for_status()
-        hits = response.json().get("hits") or []
+        for start in range(0, len(pairs), batch_size):
+            payload = {
+                "q": query,
+                "limit": top_k,
+                "filter": _active_filter(
+                    kb_id,
+                    pairs[start:start + batch_size],
+                ),
+                "attributesToRetrieve": [
+                    "document_id", "content_version", "file_name", "content",
+                    "chunk_id", "chunk_index", "page_no", "sheet_name",
+                    "section_title", "start_offset", "end_offset",
+                    "token_count", "quote", "source_kind", "entities",
+                    "relations",
+                ],
+            }
+            response = await client.post(_index_url("/search"), json=payload)
+            response.raise_for_status()
+            hits.extend(response.json().get("hits") or [])
 
     sources: list[SourceDocument] = []
-    for rank, hit in enumerate(hits):
+    seen = set()
+    for hit in hits:
+        document_id = str(hit.get("document_id", ""))
+        stored_version = hit.get("content_version")
+        normalized_version = 1 if stored_version is None else stored_version
+        if active_versions.get(document_id) != normalized_version:
+            continue
         chunk_id = str(hit.get("chunk_id") or hit.get("id") or "")
+        if chunk_id in seen:
+            continue
+        seen.add(chunk_id)
         sources.append(
             SourceDocument(
-                document_id=str(hit.get("document_id", "")),
+                document_id=document_id,
                 file_name=str(hit.get("file_name", "")),
                 content=str(hit.get("content", "")),
-                score=round(1.0 / (rank + 1), 4),
+                score=round(1.0 / (len(sources) + 1), 4),
                 chunk_id=chunk_id,
                 page_no=hit.get("page_no"),
                 sheet_name=hit.get("sheet_name"),
@@ -158,4 +286,6 @@ async def search_chunks(kb_id: str, query: str, top_k: int) -> list[SourceDocume
                 relations=hit.get("relations") or [],
             )
         )
+        if len(sources) >= top_k:
+            break
     return sources

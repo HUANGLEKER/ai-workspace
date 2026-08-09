@@ -39,33 +39,87 @@ class HybridSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([doc.chunk_id for doc in fused], ["doc1_0", "doc2_0"])
 
+    async def test_recall_node_passes_authoritative_active_versions_to_vector_query(self):
+        """向量召回只查询 Gateway 传入的 active document versions。"""
+        from app.rag import graph
+
+        fake_embeddings = MagicMock()
+        fake_embeddings.aembed_query = AsyncMock(return_value=[0.1, 0.2])
+        active_versions = {"doc1": 2}
+        vector_docs = [
+            SourceDocument(
+                document_id="doc1",
+                file_name="a.md",
+                content="vector content",
+                score=0.9,
+                chunk_id="doc1:2:0",
+            )
+        ]
+
+        with (
+            patch.object(graph.settings, "hybrid_search_enabled", False),
+            patch.object(graph.settings, "rerank_enabled", False),
+            patch.object(graph, "get_embeddings", return_value=fake_embeddings),
+            patch.object(
+                graph,
+                "query_active_versions",
+                return_value=vector_docs,
+            ) as query_active,
+        ):
+            result = await graph._recall_node(
+                {
+                    "question": "alpha",
+                    "kb_id": "kb1",
+                    "top_k": 4,
+                    "active_versions": active_versions,
+                }
+            )
+
+        self.assertEqual(result["local_docs"], vector_docs)
+        query_active.assert_called_once_with(
+            "kb1",
+            [0.1, 0.2],
+            active_versions,
+            4,
+        )
+
     async def test_recall_node_falls_back_to_vector_when_keyword_search_fails(self):
         """MeiliSearch 不可用时，本地召回应自动降级为纯向量结果。"""
         from app.rag import graph
 
-        fake_collection = MagicMock()
-        fake_collection.query.return_value = {
-            "documents": [["vector content"]],
-            "metadatas": [[{"document_id": "doc1", "file_name": "a.md", "chunk_index": 0}]],
-            "distances": [[0.1]],
-        }
         fake_embeddings = MagicMock()
         fake_embeddings.aembed_query = AsyncMock(return_value=[0.1, 0.2])
+        vector_docs = [
+            SourceDocument(
+                document_id="doc1",
+                file_name="a.md",
+                content="vector content",
+                score=0.9,
+                chunk_id="doc1:2:0",
+            )
+        ]
 
         with (
             patch.object(graph.settings, "hybrid_search_enabled", True),
             patch.object(graph.settings, "rerank_enabled", False),
             patch.object(graph.settings, "hybrid_rrf_k", 60),
             patch.object(graph, "get_embeddings", return_value=fake_embeddings),
-            patch.object(graph, "get_or_create_collection", return_value=fake_collection),
+            patch.object(graph, "query_active_versions", return_value=vector_docs),
             patch.object(graph, "search_chunks", new=AsyncMock(side_effect=RuntimeError("meili down"))),
         ):
-            result = await graph._recall_node({"question": "alpha", "kb_id": "kb1", "top_k": 4})
+            result = await graph._recall_node(
+                {
+                    "question": "alpha",
+                    "kb_id": "kb1",
+                    "top_k": 4,
+                    "active_versions": {"doc1": 2},
+                }
+            )
 
         docs = result["local_docs"]
         self.assertEqual(len(docs), 1)
         self.assertEqual(docs[0].content, "vector content")
-        self.assertEqual(docs[0].chunk_id, "doc1_0")
+        self.assertEqual(docs[0].chunk_id, "doc1:2:0")
 
 
 if __name__ == "__main__":

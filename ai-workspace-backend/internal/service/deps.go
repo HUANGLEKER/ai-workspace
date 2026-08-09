@@ -72,6 +72,7 @@ func Init() {
 	ChatSvc = NewChatService(db, fastapi.Client)
 	RagSvc = NewRagService(db)
 	KBSvc = NewKBService(db, fastapi.Client, minioStore{})
+	KBOperationConsumer = NewKBAsyncOperationConsumer(db, KBSvc)
 	AgentSvc = NewAgentService(db, fastapi.Client)
 	AgentTeamSvc = NewAgentTeamService(db, fastapi.Client)
 	WorkflowSvc = NewWorkflowService(db, fastapi.Client)

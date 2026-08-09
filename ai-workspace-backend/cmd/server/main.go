@@ -115,14 +115,12 @@ func main() {
 	service.Init()
 	middleware.SetAuthStateProvider(userAuthStateProvider{service: service.UserSvc})
 
-	// ── 6.5 重置上次进程退出时中断的嵌入任务（RUNNING→FAILED）────────
-	// 嵌入是裸 goroutine，重启即丢；不重置会留下永久 RUNNING 的僵尸记录
-	if err := service.KBSvc.RecoverInterruptedTasks(); err != nil {
-		zap.L().Warn("重置中断嵌入任务失败", zap.Error(err))
-	}
+	// ── 6.5 恢复历史 lifecycle 任务，并启动可恢复的 KB operation consumer ──
 	if err := service.KBSvc.RetryLifecycleTasks(); err != nil {
 		zap.L().Warn("恢复知识库生命周期任务失败", zap.Error(err))
 	}
+	operationCtx, stopOperations := context.WithCancel(context.Background())
+	service.KBOperationConsumer.Start(operationCtx)
 
 	// ── 7. 注册 JobHandler 并启动调度器 ──────────────────────────────
 	scheduler.Registry.Register("sampleJob", &scheduler.SampleJobHandler{})
@@ -173,6 +171,8 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	stopOperations()
+	service.KBOperationConsumer.Stop()
 	if err := srv.Shutdown(ctx); err != nil {
 		zap.L().Error("HTTP 服务关闭异常", zap.Error(err))
 	}

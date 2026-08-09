@@ -29,6 +29,7 @@ DROP TABLE IF EXISTS `agent_run_step`;
 DROP TABLE IF EXISTS `agent_run`;
 DROP TABLE IF EXISTS `agent_team`;
 DROP TABLE IF EXISTS `agent_template`;
+DROP TABLE IF EXISTS `async_operation`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `agent` (
@@ -47,6 +48,32 @@ CREATE TABLE `agent` (
   PRIMARY KEY (`id`),
   KEY `idx_create_by` (`create_by`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='Agent定义表';
+CREATE TABLE `async_operation` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `aggregate_type` varchar(100) NOT NULL,
+  `aggregate_id` bigint NOT NULL,
+  `operation_type` varchar(100) NOT NULL,
+  `idempotency_key` varchar(191) NOT NULL,
+  `payload` longtext NOT NULL,
+  `status` varchar(20) NOT NULL DEFAULT 'PENDING',
+  `attempts` int NOT NULL DEFAULT '0',
+  `max_attempts` int NOT NULL DEFAULT '1',
+  `next_run_at` datetime NOT NULL,
+  `lease_owner` varchar(191) DEFAULT NULL,
+  `lease_until` datetime DEFAULT NULL,
+  `fence_token` bigint NOT NULL DEFAULT '0',
+  `last_error` text,
+  `result` longtext,
+  `finished_at` datetime DEFAULT NULL,
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL,
+  `update_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_async_operation_idempotency_deleted` (`idempotency_key`,`deleted`),
+  KEY `idx_async_operation_aggregate` (`aggregate_type`,`aggregate_id`),
+  KEY `idx_async_operation_status_next_run` (`status`,`next_run_at`),
+  KEY `idx_async_operation_lease_until` (`lease_until`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='通用异步操作控制平面';
 CREATE TABLE `agent_stream_run` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `agent_id` bigint NOT NULL COMMENT 'Agent ID',
@@ -360,7 +387,10 @@ CREATE TABLE `kb_document` (
   `file_path` varchar(500) NOT NULL COMMENT '文件存储路径（MinIO）',
   `file_size` bigint DEFAULT NULL COMMENT '文件大小（字节）',
   `file_type` varchar(50) DEFAULT NULL COMMENT '文件类型',
-  `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/DONE/FAILED',
+  `desired_version` bigint NOT NULL DEFAULT '1' COMMENT '期望索引版本',
+  `indexed_version` bigint NOT NULL DEFAULT '0' COMMENT '已完成索引版本',
+  `active_version` bigint NOT NULL DEFAULT '0' COMMENT '当前允许检索的索引版本',
+  `status` varchar(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/DONE/FAILED/DELETING',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',

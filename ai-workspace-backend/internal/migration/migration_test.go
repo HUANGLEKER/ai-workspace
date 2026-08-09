@@ -134,6 +134,48 @@ func TestKBLifecycleLeaseColumnsBelongToLifecycleTable(t *testing.T) {
 	}
 }
 
+func TestKBActiveVersionMigrationAndInitSQLStayAligned(t *testing.T) {
+	root := migrationRepoRoot(t)
+	upPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.up.sql")
+	downPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.down.sql")
+	initPath := filepath.Join(root, "ai-workspace", "sql", "init.sql")
+
+	up, err := os.ReadFile(upPath)
+	if err != nil {
+		t.Fatalf("read active-version up migration: %v", err)
+	}
+	down, err := os.ReadFile(downPath)
+	if err != nil {
+		t.Fatalf("read active-version down migration: %v", err)
+	}
+	initSQL, err := os.ReadFile(initPath)
+	if err != nil {
+		t.Fatalf("read init.sql: %v", err)
+	}
+
+	requiredUp := []string{
+		"ADD COLUMN `active_version` bigint NOT NULL DEFAULT 0",
+		"SET `active_version` = `indexed_version`",
+		"WHERE `indexed_version` > 0",
+		"SET `active_version` = 1",
+		"`status` = 'DONE'",
+		"`indexed_version` = 0",
+	}
+	for _, fragment := range requiredUp {
+		if !strings.Contains(string(up), fragment) {
+			t.Fatalf("up migration missing %q", fragment)
+		}
+	}
+	if !strings.Contains(string(down), "DROP COLUMN `active_version`") {
+		t.Fatal("down migration must drop active_version")
+	}
+	documentDDL := regexp.MustCompile("(?is)CREATE TABLE `kb_document` \\(.*?\\) ENGINE").FindString(string(initSQL))
+	if !strings.Contains(documentDDL, "`active_version` bigint NOT NULL DEFAULT '0'") &&
+		!strings.Contains(documentDDL, "`active_version` bigint NOT NULL DEFAULT 0") {
+		t.Fatal("init.sql kb_document must define active_version default 0")
+	}
+}
+
 func migrationRepoRoot(t *testing.T) string {
 	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)

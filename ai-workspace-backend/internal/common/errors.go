@@ -23,3 +23,7 @@ func ErrNotFound(resource string) *BusinessError {
 func ErrForbidden() *BusinessError {
 	return &BusinessError{Code: CodeForbidden, Message: "无权访问该资源"}
 }
+
+func ErrConflict(message string) *BusinessError {
+	return &BusinessError{Code: CodeConflict, Message: message}
+}

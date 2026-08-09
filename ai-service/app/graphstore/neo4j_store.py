@@ -84,6 +84,9 @@ class Neo4jGraphStore:
         kb_id: str,
         document_id: str,
         file_name: str,
+        content_version: int,
+        operation_id: str,
+        fencing_token: int,
         entities: list[GraphEntity],
         relations: list[GraphRelation],
     ) -> None:
@@ -92,21 +95,56 @@ class Neo4jGraphStore:
             return
         try:
             with self._driver.session(database=self.config.database) as session:
-                session.execute_write(self._delete_document, kb_id, document_id)
+                session.execute_write(
+                    self._delete_document_version,
+                    kb_id,
+                    document_id,
+                    content_version,
+                )
                 for entity in entities:
-                    session.execute_write(self._upsert_entity, kb_id, document_id, file_name, entity)
+                    session.execute_write(
+                        self._upsert_entity,
+                        kb_id,
+                        document_id,
+                        file_name,
+                        content_version,
+                        operation_id,
+                        fencing_token,
+                        entity,
+                    )
                 for relation in relations:
-                    session.execute_write(self._upsert_relation, kb_id, document_id, file_name, relation)
+                    session.execute_write(
+                        self._upsert_relation,
+                        kb_id,
+                        document_id,
+                        file_name,
+                        content_version,
+                        operation_id,
+                        fencing_token,
+                        relation,
+                    )
         except Exception as exc:  # noqa: BLE001 - graph indexing is best-effort.
             logger.warning("neo4j upsert failed for document %s: %r", document_id, str(exc)[:200])
 
-    def search(self, kb_id: str, query: str, top_k: int = 5) -> list[SourceDocument]:
-        """Search graph facts by entity/relation text."""
-        if self._driver is None:
+    def search(
+        self,
+        kb_id: str,
+        query: str,
+        active_versions: dict[str, int],
+        top_k: int = 5,
+    ) -> list[SourceDocument]:
+        """Search graph facts restricted to active document versions."""
+        if self._driver is None or not active_versions:
             return []
         try:
             with self._driver.session(database=self.config.database) as session:
-                rows = session.execute_read(self._search, kb_id, query, top_k)
+                rows = session.execute_read(
+                    self._search,
+                    kb_id,
+                    query,
+                    active_versions,
+                    top_k,
+                )
             return graph_records_to_sources(rows)
         except Exception as exc:  # noqa: BLE001 - graph recall must fail open.
             logger.warning("neo4j search failed for kb %s: %r", kb_id, str(exc)[:200])
@@ -123,14 +161,74 @@ class Neo4jGraphStore:
             document_id=document_id,
         )
 
+    def delete_document_versions(
+        self,
+        *,
+        kb_id: str,
+        document_id: str,
+        content_version: int | None,
+    ) -> None:
+        """Delete one document version, or all versions when version is None."""
+        if self._driver is None:
+            return
+        with self._driver.session(database=self.config.database) as session:
+            if content_version is None:
+                session.execute_write(
+                    self._delete_document,
+                    kb_id,
+                    document_id,
+                )
+                return
+            session.execute_write(
+                self._delete_document_version,
+                kb_id,
+                document_id,
+                content_version,
+            )
+
     @staticmethod
-    def _upsert_entity(tx, kb_id: str, document_id: str, file_name: str, entity: GraphEntity) -> None:
+    def _delete_document_version(
+        tx,
+        kb_id: str,
+        document_id: str,
+        content_version: int,
+    ) -> None:
+        tx.run(
+            """
+            MATCH (c:KBChunk {
+              kb_id: $kb_id,
+              document_id: $document_id,
+              content_version: $content_version
+            })
+            DETACH DELETE c
+            """,
+            kb_id=kb_id,
+            document_id=document_id,
+            content_version=content_version,
+        )
+
+    @staticmethod
+    def _upsert_entity(
+        tx,
+        kb_id: str,
+        document_id: str,
+        file_name: str,
+        content_version: int,
+        operation_id: str,
+        fencing_token: int,
+        entity: GraphEntity,
+    ) -> None:
         tx.run(
             """
             MERGE (e:KBEntity {kb_id: $kb_id, name: $name})
             SET e.entity_type = $entity_type
             MERGE (c:KBChunk {kb_id: $kb_id, document_id: $document_id, chunk_id: $chunk_id})
-            SET c.file_name = $file_name, c.quote = $quote, c.page_no = $page_no
+            SET c.file_name = $file_name,
+                c.quote = $quote,
+                c.page_no = $page_no,
+                c.content_version = $content_version,
+                c.operation_id = $operation_id,
+                c.fencing_token = $fencing_token
             MERGE (c)-[:MENTIONS]->(e)
             """,
             kb_id=kb_id,
@@ -141,16 +239,33 @@ class Neo4jGraphStore:
             entity_type=entity.entity_type,
             quote=entity.metadata.get("quote", ""),
             page_no=entity.metadata.get("page_no"),
+            content_version=content_version,
+            operation_id=operation_id,
+            fencing_token=fencing_token,
         )
 
     @staticmethod
-    def _upsert_relation(tx, kb_id: str, document_id: str, file_name: str, relation: GraphRelation) -> None:
+    def _upsert_relation(
+        tx,
+        kb_id: str,
+        document_id: str,
+        file_name: str,
+        content_version: int,
+        operation_id: str,
+        fencing_token: int,
+        relation: GraphRelation,
+    ) -> None:
         tx.run(
             """
             MERGE (s:KBEntity {kb_id: $kb_id, name: $source})
             MERGE (t:KBEntity {kb_id: $kb_id, name: $target})
             MERGE (c:KBChunk {kb_id: $kb_id, document_id: $document_id, chunk_id: $chunk_id})
-            SET c.file_name = $file_name, c.quote = $quote, c.page_no = $page_no
+            SET c.file_name = $file_name,
+                c.quote = $quote,
+                c.page_no = $page_no,
+                c.content_version = $content_version,
+                c.operation_id = $operation_id,
+                c.fencing_token = $fencing_token
             MERGE (c)-[:ASSERTS]->(r:KBRelation {
               kb_id: $kb_id,
               document_id: $document_id,
@@ -170,10 +285,19 @@ class Neo4jGraphStore:
             relation_type=relation.relation_type,
             quote=relation.metadata.get("quote", ""),
             page_no=relation.metadata.get("page_no"),
+            content_version=content_version,
+            operation_id=operation_id,
+            fencing_token=fencing_token,
         )
 
     @staticmethod
-    def _search(tx, kb_id: str, query: str, top_k: int) -> list[dict[str, Any]]:
+    def _search(
+        tx,
+        kb_id: str,
+        query: str,
+        active_versions: dict[str, int],
+        top_k: int,
+    ) -> list[dict[str, Any]]:
         result = tx.run(
             """
             MATCH (s:KBEntity {kb_id: $kb_id})-[:RELATED]->(t:KBEntity {kb_id: $kb_id})
@@ -183,6 +307,7 @@ class Neo4jGraphStore:
               source: s.name,
               target: t.name
             })
+            WHERE $active_versions[c.document_id] = coalesce(c.content_version, 1)
             RETURN coalesce(c.document_id, '') AS document_id,
                    coalesce(c.file_name, '') AS file_name,
                    coalesce(c.chunk_id, '') AS chunk_id,
@@ -197,6 +322,7 @@ class Neo4jGraphStore:
             """,
             kb_id=kb_id,
             query=query,
+            active_versions=active_versions,
             top_k=top_k,
         )
         return [dict(record) for record in result]

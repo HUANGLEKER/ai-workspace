@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     meilisearch_url: str = "http://localhost:7700"
     meilisearch_master_key: str = ""
     meilisearch_index: str = "ai_workspace_kb_chunks"
+    meilisearch_timeout: float = 10.0
     hybrid_search_enabled: bool = True
     # RRF 融合常量，值越大越弱化排名位置差异。
     hybrid_rrf_k: int = 60

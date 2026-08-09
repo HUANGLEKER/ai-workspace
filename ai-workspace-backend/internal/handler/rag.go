@@ -166,6 +166,35 @@ func ListRagMessages(c *gin.Context) {
 
 // ─── SSE 知识库问答 ──────────────────────────────────────────────────
 
+type ragChatRequest struct {
+	SessionID int64  `json:"sessionId" binding:"required"`
+	Question  string `json:"question" binding:"required"`
+	TopK      int    `json:"topK"`
+	Model     string `json:"model"`
+	WebSearch bool   `json:"webSearch"`
+	UseMemory bool   `json:"useMemory"`
+}
+
+func buildRAGFastAPIBody(
+	sess *model.RagSession,
+	req ragChatRequest,
+	history []map[string]string,
+	memoryContext any,
+	activeVersions map[string]int64,
+) map[string]any {
+	return map[string]any{
+		"kb_id":             strconv.FormatInt(sess.KbID, 10),
+		"question":          req.Question,
+		"session_id":        strconv.FormatInt(req.SessionID, 10),
+		"top_k":             req.TopK,
+		"stream":            true,
+		"enable_web_search": req.WebSearch,
+		"history":           history,
+		"memory_context":    memoryContext,
+		"active_versions":   activeVersions,
+	}
+}
+
 // RAGChat POST /api/rag/chat — SSE 流式 RAG 问答，代理 FastAPI /rag/chat
 //
 // 流程（对齐 chat 的持久化 + 断连保存）：
@@ -175,14 +204,7 @@ func ListRagMessages(c *gin.Context) {
 //  4. 代理 FastAPI /rag/chat SSE 流到浏览器，沿途缓冲答案 + 来源 + token
 //  5. 流结束/断连后持久化 assistant 回复（含 sources JSON）
 func RAGChat(c *gin.Context) {
-	var req struct {
-		SessionID int64  `json:"sessionId" binding:"required"`
-		Question  string `json:"question"  binding:"required"`
-		TopK      int    `json:"topK"`
-		Model     string `json:"model"`     // 可选；指定则按 chat_model 配置做多模型路由
-		WebSearch bool   `json:"webSearch"` // 可选；开启后 FastAPI 检索图并入联网搜索召回
-		UseMemory bool   `json:"useMemory"`
-	}
+	var req ragChatRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
 		return
@@ -197,6 +219,12 @@ func RAGChat(c *gin.Context) {
 	}
 	// 校验绑定的知识库仍归属当前用户，防止越权检索
 	if _, err := service.KBSvc.GetOwned(sess.KbID, userID); err != nil {
+		handleBizError(c, err)
+		return
+	}
+
+	activeVersions, err := service.KBSvc.ActiveDocumentVersions(c.Request.Context(), sess.KbID, userID)
+	if err != nil {
 		handleBizError(c, err)
 		return
 	}
@@ -234,16 +262,7 @@ func RAGChat(c *gin.Context) {
 	titleChanged := autoTitle != oldTitle
 
 	// FastAPI 的 Pydantic 模型要求 kb_id 为字符串，传整数会触发 422 校验错误
-	body := map[string]any{
-		"kb_id":             strconv.FormatInt(sess.KbID, 10),
-		"question":          req.Question,
-		"session_id":        strconv.FormatInt(req.SessionID, 10),
-		"top_k":             req.TopK,
-		"stream":            true,
-		"enable_web_search": req.WebSearch,
-		"history":           historyMsgs,
-		"memory_context":    memoryContext,
-	}
+	body := buildRAGFastAPIBody(sess, req, historyMsgs, memoryContext, activeVersions)
 	// 会话绑定了系统提示词（来自提示词中心）：透传给 FastAPI，与 RAG 引用规则
 	// 一并注入为 system 消息，让回答符合提示词设定的风格/角色
 	if sess.SystemPrompt != "" {

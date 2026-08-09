@@ -16,7 +16,7 @@ from app.llm.provider import get_embeddings
 from app.models.rag import RagChatRequest, SourceDocument
 from app.rag.rerank import rerank
 from app.utils.web_search import search_web_results
-from app.vectorstore.chroma_client import get_or_create_collection
+from app.vectorstore.chroma_client import query_active_versions
 from app.vectorstore.meili_client import search_chunks
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ class RetrievalState(TypedDict, total=False):
     kb_id: str
     top_k: int
     enable_web_search: bool
+    active_versions: dict[str, int]
     local_docs: list[SourceDocument]
     graph_docs: list[SourceDocument]
     web_docs: list[SourceDocument]
@@ -91,60 +92,39 @@ def _rrf_fuse(
     return fused
 
 
-async def _vector_recall(kb_id: str, question: str, recall_k: int) -> list[SourceDocument]:
-    """从 ChromaDB 执行向量召回。"""
+async def _vector_recall(
+    kb_id: str,
+    question: str,
+    recall_k: int,
+    active_versions: dict[str, int],
+) -> list[SourceDocument]:
+    """从 ChromaDB 召回 MySQL 指定的 active document versions。"""
+    if not active_versions:
+        return []
     embeddings = get_embeddings()
     query_vector = await embeddings.aembed_query(question)
-    collection = get_or_create_collection(kb_id)
-    results = collection.query(
-        query_embeddings=[query_vector],  # type: ignore
-        n_results=recall_k,
-        include=["documents", "metadatas", "distances"],
+    return query_active_versions(
+        kb_id,
+        query_vector,
+        active_versions,
+        recall_k,
     )
 
-    sources: list[SourceDocument] = []
-    documents = results.get("documents")
-    if not documents or not documents[0]:
-        return sources
 
-    doc_list = documents[0]
-    metadatas = results.get("metadatas")
-    distances = results.get("distances")
-    meta_list = metadatas[0] if metadatas else [{}] * len(doc_list)
-    dist_list = distances[0] if distances else [0.0] * len(doc_list)
-    for doc, meta, dist in zip(doc_list, meta_list, dist_list):
-        meta = meta or {}
-        document_id = str(meta.get("document_id", ""))
-        chunk_index = meta.get("chunk_index")
-        # 兼容旧索引：没有 chunk_id 时按 document_id + chunk_index 推导。
-        fallback_chunk_id = f"{document_id}_{chunk_index}" if chunk_index is not None else ""
-        chunk_id = str(meta.get("chunk_id") or fallback_chunk_id)
-        sources.append(
-            SourceDocument(
-                document_id=document_id,
-                file_name=str(meta.get("file_name", "")),
-                content=doc,
-                score=round(1 - dist, 4),
-                chunk_id=chunk_id,
-                page_no=meta.get("page_no"),
-                sheet_name=meta.get("sheet_name"),
-                section_title=meta.get("section_title"),
-                start_offset=meta.get("start_offset"),
-                end_offset=meta.get("end_offset"),
-                token_count=meta.get("token_count"),
-                quote=meta.get("quote"),
-                source_kind=str(meta.get("source_kind") or "text"),
-                entities=_parse_entities(meta.get("entities")),
-                relations=_parse_relations(meta.get("relations")),
-            )
-        )
-    return sources
-
-
-async def _keyword_recall(kb_id: str, question: str, recall_k: int) -> list[SourceDocument]:
-    """从 MeiliSearch 执行关键词召回；失败时降级为空结果。"""
+async def _keyword_recall(
+    kb_id: str,
+    question: str,
+    recall_k: int,
+    active_versions: dict[str, int],
+) -> list[SourceDocument]:
+    """从 MeiliSearch 召回 active versions；失败时降级为空结果。"""
     try:
-        return await search_chunks(kb_id, question, recall_k)
+        return await search_chunks(
+            kb_id,
+            question,
+            recall_k,
+            active_versions,
+        )
     except Exception as exc:  # noqa: BLE001 - 关键词召回失败不应中断 RAG 问答。
         logger.warning('{"event":"meili_search_failed","error":%r}', str(exc)[:200])
         return []
@@ -155,13 +135,31 @@ async def _recall_node(state: RetrievalState) -> dict:
     top_k = state["top_k"]
     recall_k = settings.rerank_recall_k if settings.rerank_enabled else top_k
 
+    active_versions = state.get("active_versions", {})
     if not settings.hybrid_search_enabled:
-        return {"local_docs": await _vector_recall(state["kb_id"], state["question"], recall_k)}
+        return {
+            "local_docs": await _vector_recall(
+                state["kb_id"],
+                state["question"],
+                recall_k,
+                active_versions,
+            )
+        }
 
     # 两路召回没有共享写状态，可并发执行以降低整体延迟。
     vector_docs, keyword_docs = await asyncio.gather(
-        _vector_recall(state["kb_id"], state["question"], recall_k),
-        _keyword_recall(state["kb_id"], state["question"], recall_k),
+        _vector_recall(
+            state["kb_id"],
+            state["question"],
+            recall_k,
+            active_versions,
+        ),
+        _keyword_recall(
+            state["kb_id"],
+            state["question"],
+            recall_k,
+            active_versions,
+        ),
     )
     if not keyword_docs:
         return {"local_docs": vector_docs[:recall_k]}
@@ -182,7 +180,14 @@ async def _graph_node(state: RetrievalState) -> dict:
         return {"graph_docs": []}
     store = build_graph_store_from_settings(settings)
     try:
-        return {"graph_docs": store.search(state["kb_id"], state["question"], state["top_k"])}
+        return {
+            "graph_docs": store.search(
+                state["kb_id"],
+                state["question"],
+                state.get("active_versions", {}),
+                state["top_k"],
+            )
+        }
     finally:
         store.close()
 
@@ -238,6 +243,7 @@ async def retrieve(req: RagChatRequest) -> list[SourceDocument]:
             "kb_id": req.kb_id,
             "top_k": req.top_k,
             "enable_web_search": getattr(req, "enable_web_search", False),
+            "active_versions": req.active_versions,
         }
     )
     return state.get("sources", [])
