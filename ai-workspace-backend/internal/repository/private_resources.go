@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"errors"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -89,7 +88,8 @@ type WorkflowRepository interface {
 	ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error)
 	FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error)
 	SaveApproval(approval *model.WorkflowApproval) error
-	DecideApproval(approvalID, approverID int64, status, comment string) error
+	CancelRun(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error)
+	DecideApproval(ctx context.Context, approvalID, approverID int64, approved bool, comment string) (*model.WorkflowRun, error)
 	CreateOrGetRun(ctx context.Context, req CreateWorkflowRunRequest) (*model.WorkflowRun, bool, error)
 	ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error)
 }
@@ -377,42 +377,4 @@ func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.Workf
 
 func (r *workflowRepo) SaveApproval(approval *model.WorkflowApproval) error {
 	return r.db.Save(approval).Error
-}
-
-func (r *workflowRepo) DecideApproval(approvalID, approverID int64, status, comment string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		var approval model.WorkflowApproval
-		if err := tx.Where("id = ? AND approver_id = ?", approvalID, approverID).First(&approval).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return common.ErrNotFound("workflow approval")
-			}
-			return err
-		}
-		result := tx.Model(&model.WorkflowApproval{}).
-			Where("id = ? AND status = ?", approvalID, model.WorkflowApprovalStatusPending).
-			Updates(map[string]any{"status": status, "comment": comment})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return common.NewBizError(common.CodeBadRequest, "审批已处理")
-		}
-		runValues := map[string]any{"end_time": time.Now()}
-		if status == model.WorkflowApprovalStatusRejected {
-			runValues["status"] = model.WorkflowRunStatusFailed
-			runValues["error_msg"] = "审批拒绝: " + comment
-		} else {
-			runValues["status"] = model.WorkflowRunStatusSuccess
-		}
-		runResult := tx.Model(&model.WorkflowRun{}).
-			Where("id = ? AND status = ?", approval.RunID, model.WorkflowRunStatusApprovalRequired).
-			Updates(runValues)
-		if runResult.Error != nil {
-			return runResult.Error
-		}
-		if runResult.RowsAffected != 1 {
-			return common.NewBizError(common.CodeBadRequest, "工作流运行状态已变化")
-		}
-		return nil
-	})
 }

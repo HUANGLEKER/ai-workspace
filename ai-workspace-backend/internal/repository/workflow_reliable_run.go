@@ -82,6 +82,8 @@ type ReliableWorkflowRepository interface {
 	ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error)
 	StartClaimedOperation(ctx context.Context, lease WorkflowOperationLease) (*model.WorkflowRun, error)
 	CommitRuntimeResult(ctx context.Context, commit WorkflowRuntimeCommit) (*model.WorkflowRun, error)
+	CancelRun(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error)
+	DecideApproval(ctx context.Context, approvalID, approverID int64, approved bool, comment string) (*model.WorkflowRun, error)
 }
 
 type gormWorkflowReliableRunRepository struct {
@@ -190,9 +192,6 @@ func (r *gormWorkflowReliableRunRepository) StartClaimedOperation(ctx context.Co
 			run = lockedRun
 			return nil
 		}
-		if lockedRun.Status != model.WorkflowRunStatusPending && lockedRun.Status != model.WorkflowRunStatusDispatching {
-			return common.ErrConflict("工作流运行状态不可开始")
-		}
 		if lockedRun.Status == model.WorkflowRunStatusPending {
 			lockedRun.Status = model.WorkflowRunStatusDispatching
 			if err := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ?", lockedRun.ID, lease.Generation).
@@ -202,6 +201,22 @@ func (r *gormWorkflowReliableRunRepository) StartClaimedOperation(ctx context.Co
 			if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, "RUN_DISPATCHING", map[string]any{"generation": lease.Generation}); err != nil {
 				return err
 			}
+		} else if lockedRun.Status == model.WorkflowRunStatusWaiting {
+			lockedRun.Status = model.WorkflowRunStatusDispatching
+			result := tx.Model(&model.WorkflowRun{}).
+				Where("id = ? AND generation = ? AND status = ? AND wake_at <= ?", lockedRun.ID, lease.Generation, model.WorkflowRunStatusWaiting, time.Now()).
+				Update("status", lockedRun.Status)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return common.ErrConflict("工作流尚未到唤醒时间")
+			}
+			if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, "RUN_DISPATCHING", map[string]any{"generation": lease.Generation}); err != nil {
+				return err
+			}
+		} else if lockedRun.Status != model.WorkflowRunStatusDispatching {
+			return common.ErrConflict("工作流运行状态不可开始")
 		}
 		now := time.Now()
 		lockedRun.Status = model.WorkflowRunStatusRunning
@@ -263,6 +278,31 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 				return err
 			}
 			eventType = "RUN_CHECKPOINTED"
+		case model.WorkflowRunStatusWaiting:
+			if commit.WakeAt == nil {
+				return common.ErrConflict("WAITING 状态必须包含 wake_at")
+			}
+			lockedRun.Generation++
+			lockedRun.Status = model.WorkflowRunStatusWaiting
+			values["generation"] = lockedRun.Generation
+			values["status"] = lockedRun.Status
+			if err := createWorkflowOperation(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunWake, "workflow-wake", *commit.WakeAt); err != nil {
+				return err
+			}
+			eventType = "RUN_WAITING"
+		case model.WorkflowRunStatusApprovalRequired:
+			if commit.Approval == nil || commit.Approval.NodeID == "" || commit.Approval.ApproverID <= 0 {
+				return common.ErrConflict("APPROVAL_REQUIRED 状态必须包含合法审批信息")
+			}
+			if commit.Approval.NodeID != commit.CurrentNodeID {
+				return common.ErrConflict("审批节点与当前节点不匹配")
+			}
+			if err := createOrGetWorkflowApproval(tx, lockedRun.ID, *commit.Approval); err != nil {
+				return err
+			}
+			lockedRun.Status = model.WorkflowRunStatusApprovalRequired
+			values["status"] = lockedRun.Status
+			eventType = "APPROVAL_REQUIRED"
 		case model.WorkflowRunStatusSucceeded, model.WorkflowRunStatusFailed, model.WorkflowRunStatusUnknown:
 			now := time.Now()
 			lockedRun.Status = commit.RuntimeStatus
@@ -297,6 +337,175 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 		return nil
 	})
 	return run, err
+}
+
+func (r *gormWorkflowReliableRunRepository) CancelRun(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error) {
+	var run *model.WorkflowRun
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked model.WorkflowRun
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, runID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("workflow run")
+			}
+			return err
+		}
+		if locked.UserID != userID {
+			return common.ErrForbidden()
+		}
+		if locked.Status == model.WorkflowRunStatusCancelled {
+			run = &locked
+			return nil
+		}
+		if !isWorkflowRunCancellable(locked.Status) {
+			return common.ErrConflict("工作流终态不可取消")
+		}
+		now := time.Now()
+		locked.Generation++
+		locked.Status = model.WorkflowRunStatusCancelled
+		locked.FinishedAt = &now
+		result := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND generation = ? AND status IN ?", locked.ID, locked.Generation-1,
+				[]string{model.WorkflowRunStatusPending, model.WorkflowRunStatusDispatching, model.WorkflowRunStatusRunning,
+					model.WorkflowRunStatusWaiting, model.WorkflowRunStatusApprovalRequired}).
+			Updates(map[string]any{"status": locked.Status, "generation": locked.Generation, "finished_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("工作流运行状态已变化")
+		}
+		if err := tx.Model(&model.AsyncOperation{}).
+			Where("aggregate_type = ? AND aggregate_id = ? AND status IN ?", model.AsyncAggregateWorkflowRun, locked.ID,
+				[]string{model.AsyncOperationStatusPending, model.AsyncOperationStatusFailed}).
+			Updates(map[string]any{"status": model.AsyncOperationStatusCancelled, "finished_at": now}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.WorkflowApproval{}).
+			Where("run_id = ? AND status = ?", locked.ID, model.WorkflowApprovalStatusPending).
+			Update("status", model.WorkflowApprovalStatusInvalidated).Error; err != nil {
+			return err
+		}
+		if _, err := appendWorkflowRunEvent(tx, locked.ID, "RUN_CANCELLED", map[string]any{
+			"generation": locked.Generation, "status": locked.Status,
+		}); err != nil {
+			return err
+		}
+		run = &locked
+		return nil
+	})
+	return run, err
+}
+
+func (r *gormWorkflowReliableRunRepository) DecideApproval(ctx context.Context, approvalID, approverID int64, approved bool, comment string) (*model.WorkflowRun, error) {
+	var run *model.WorkflowRun
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var approval model.WorkflowApproval
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND approver_id = ?", approvalID, approverID).First(&approval).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("workflow approval")
+			}
+			return err
+		}
+		if approval.Status != model.WorkflowApprovalStatusPending {
+			return common.ErrConflict("审批已处理")
+		}
+		var locked model.WorkflowRun
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, approval.RunID).Error; err != nil {
+			return err
+		}
+		if locked.Status != model.WorkflowRunStatusApprovalRequired {
+			return common.ErrConflict("工作流运行状态不可审批")
+		}
+		approvalStatus := model.WorkflowApprovalStatusRejected
+		if approved {
+			approvalStatus = model.WorkflowApprovalStatusApproved
+		}
+		result := tx.Model(&model.WorkflowApproval{}).Where("id = ? AND status = ?", approval.ID, model.WorkflowApprovalStatusPending).
+			Updates(map[string]any{"status": approvalStatus, "comment": comment})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("审批已处理")
+		}
+
+		now := time.Now()
+		if approved {
+			checkpoint, err := mergeWorkflowApprovalResult(locked.Checkpoint, approval.NodeID, true, comment)
+			if err != nil {
+				return err
+			}
+			locked.Generation++
+			locked.Status = model.WorkflowRunStatusDispatching
+			locked.Checkpoint = checkpoint
+			if err := createWorkflowOperation(ctx, tx, locked.ID, locked.Generation, model.WorkflowOperationRunResume, "workflow-resume", now); err != nil {
+				return err
+			}
+			update := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ? AND status = ?", locked.ID, locked.Generation-1, model.WorkflowRunStatusApprovalRequired).
+				Updates(map[string]any{"status": locked.Status, "generation": locked.Generation, "checkpoint": checkpoint})
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected != 1 {
+				return common.ErrConflict("工作流运行状态已变化")
+			}
+			if _, err := appendWorkflowRunEvent(tx, locked.ID, "APPROVAL_APPROVED", map[string]any{"node_id": approval.NodeID}); err != nil {
+				return err
+			}
+		} else {
+			locked.Status = model.WorkflowRunStatusFailed
+			locked.ErrorCode = "APPROVAL_REJECTED"
+			locked.ErrorMsg = comment
+			locked.FinishedAt = &now
+			update := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ? AND status = ?", locked.ID, locked.Generation, model.WorkflowRunStatusApprovalRequired).
+				Updates(map[string]any{"status": locked.Status, "error_code": locked.ErrorCode, "error_msg": comment, "finished_at": now})
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected != 1 {
+				return common.ErrConflict("工作流运行状态已变化")
+			}
+			if _, err := appendWorkflowRunEvent(tx, locked.ID, "APPROVAL_REJECTED", map[string]any{"node_id": approval.NodeID}); err != nil {
+				return err
+			}
+			if _, err := appendWorkflowRunEvent(tx, locked.ID, "RUN_FAILED", map[string]any{"status": locked.Status, "error_code": locked.ErrorCode}); err != nil {
+				return err
+			}
+		}
+		run = &locked
+		return nil
+	})
+	return run, err
+}
+
+func isWorkflowRunCancellable(status string) bool {
+	switch status {
+	case model.WorkflowRunStatusPending, model.WorkflowRunStatusDispatching, model.WorkflowRunStatusRunning,
+		model.WorkflowRunStatusWaiting, model.WorkflowRunStatusApprovalRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+func mergeWorkflowApprovalResult(checkpoint, nodeID string, approved bool, comment string) (string, error) {
+	value := make(map[string]any)
+	if checkpoint != "" {
+		if err := json.Unmarshal([]byte(checkpoint), &value); err != nil {
+			return "", common.ErrConflict("工作流 checkpoint 无效")
+		}
+	}
+	resumeInput, _ := value["resume_input"].(map[string]any)
+	if resumeInput == nil {
+		resumeInput = make(map[string]any)
+	}
+	resumeInput[nodeID] = map[string]any{"approved": approved, "comment": comment}
+	value["resume_input"] = resumeInput
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 func (r *gormWorkflowReliableRunRepository) FindRunOwned(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error) {
@@ -454,6 +663,23 @@ func upsertWorkflowRunStep(tx *gorm.DB, runID int64, operation *model.AsyncOpera
 		return common.ErrConflict("工作流节点尝试已由其他 operation 提交")
 	}
 	return tx.Model(&existing).Updates(values).Error
+}
+
+func createOrGetWorkflowApproval(tx *gorm.DB, runID int64, commit WorkflowApprovalCommit) error {
+	var approval model.WorkflowApproval
+	err := tx.Where("run_id = ? AND node_id = ?", runID, commit.NodeID).First(&approval).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return tx.Create(&model.WorkflowApproval{
+			RunID: runID, NodeID: commit.NodeID, ApproverID: commit.ApproverID, Status: model.WorkflowApprovalStatusPending,
+		}).Error
+	}
+	if err != nil {
+		return err
+	}
+	if approval.ApproverID != commit.ApproverID || approval.Status != model.WorkflowApprovalStatusPending {
+		return common.ErrConflict("工作流审批事实已变化")
+	}
+	return nil
 }
 
 func createWorkflowOperation(ctx context.Context, tx *gorm.DB, runID, generation int64, operationType, keyPrefix string, nextRunAt time.Time) error {

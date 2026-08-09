@@ -561,6 +561,219 @@ func TestWorkflowRepositoryCommitsTerminalResultAtomically(t *testing.T) {
 	}
 }
 
+func TestWorkflowRepositoryCommitsWaitWithDueWakeOperation(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	wakeAt := now.Add(time.Hour).UTC().Truncate(time.Millisecond)
+
+	waiting, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: lease, RuntimeStatus: model.WorkflowRunStatusWaiting, Checkpoint: `{"next_node_id":"node-2"}`,
+		CurrentNodeID: "wait-1", WakeAt: &wakeAt,
+	})
+	if err != nil {
+		t.Fatalf("commit wait: %v", err)
+	}
+	if waiting.Status != model.WorkflowRunStatusWaiting || waiting.Generation != 2 || waiting.WakeAt == nil || !waiting.WakeAt.Equal(wakeAt) {
+		t.Fatalf("unexpected waiting run: %+v", waiting)
+	}
+	var wake model.AsyncOperation
+	if err := db.Where("operation_type = ?", model.WorkflowOperationRunWake).First(&wake).Error; err != nil {
+		t.Fatal(err)
+	}
+	if wake.IdempotencyKey != fmt.Sprintf("workflow-wake:%d:g2", run.ID) || !wake.NextRunAt.Equal(wakeAt) {
+		t.Fatalf("unexpected wake operation: %+v", wake)
+	}
+}
+
+func TestWorkflowRepositoryStartsDueWakeOperation(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	wakeAt := time.Now().Add(-time.Second)
+	waiting, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: lease, RuntimeStatus: model.WorkflowRunStatusWaiting, Checkpoint: `{"next_node_id":"node-2"}`, WakeAt: &wakeAt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake, err := NewAsyncOperationRepository(db).ClaimDueByTypes(
+		context.Background(), "worker-b", []string{model.WorkflowOperationRunWake}, wakeAt.Add(time.Second), wakeAt.Add(time.Minute),
+	)
+	if err != nil || wake == nil {
+		t.Fatalf("claim wake: operation=%+v err=%v", wake, err)
+	}
+
+	started, err := repo.StartClaimedOperation(context.Background(), WorkflowOperationLease{
+		OperationID: wake.ID, Owner: wake.LeaseOwner, FenceToken: wake.FenceToken, Generation: waiting.Generation,
+	})
+	if err != nil {
+		t.Fatalf("start wake: %v", err)
+	}
+	if started.Status != model.WorkflowRunStatusRunning || started.Generation != waiting.Generation {
+		t.Fatalf("unexpected woken run: %+v", started)
+	}
+}
+
+func TestWorkflowRepositoryCommitsApprovalRequiredAtomically(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: lease, RuntimeStatus: model.WorkflowRunStatusApprovalRequired,
+		Checkpoint: `{"next_node_id":"node-2","resume_input":{}}`, CurrentNodeID: "approval-1",
+		Approval: &WorkflowApprovalCommit{NodeID: "approval-1", ApproverID: 42},
+	})
+	if err != nil {
+		t.Fatalf("commit approval requirement: %v", err)
+	}
+	if pending.Status != model.WorkflowRunStatusApprovalRequired || pending.Generation != 1 {
+		t.Fatalf("unexpected approval run: %+v", pending)
+	}
+	var approval model.WorkflowApproval
+	if err := db.Where("run_id = ? AND node_id = ?", run.ID, "approval-1").First(&approval).Error; err != nil {
+		t.Fatal(err)
+	}
+	if approval.Status != model.WorkflowApprovalStatusPending || approval.ApproverID != 42 {
+		t.Fatalf("unexpected approval: %+v", approval)
+	}
+	var current model.AsyncOperation
+	if err := db.First(&current, operation.ID).Error; err != nil || current.Status != model.AsyncOperationStatusSucceeded {
+		t.Fatalf("operation=%+v err=%v", current, err)
+	}
+}
+
+func TestWorkflowRepositoryCancelsRunAndInvalidatesOldGeneration(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	approval := &model.WorkflowApproval{RunID: run.ID, NodeID: "approval-1", ApproverID: 42, Status: model.WorkflowApprovalStatusPending}
+	if err := db.Create(approval).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, err := repo.CancelRun(context.Background(), run.ID, 42)
+	if err != nil {
+		t.Fatalf("cancel run: %v", err)
+	}
+	if cancelled.Status != model.WorkflowRunStatusCancelled || cancelled.Generation != 2 || cancelled.FinishedAt == nil {
+		t.Fatalf("unexpected cancelled run: %+v", cancelled)
+	}
+	if _, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{Lease: lease, RuntimeStatus: model.WorkflowRunStatusSucceeded}); err == nil {
+		t.Fatal("expected old generation commit to fail")
+	}
+	if err := db.First(approval, approval.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if approval.Status != model.WorkflowApprovalStatusInvalidated {
+		t.Fatalf("approval status=%s", approval.Status)
+	}
+	repeated, err := repo.CancelRun(context.Background(), run.ID, 42)
+	if err != nil || repeated.Generation != cancelled.Generation {
+		t.Fatalf("idempotent cancel run=%+v err=%v", repeated, err)
+	}
+}
+
+func TestWorkflowRepositoryCancelCannotOverwriteTerminalRun(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{Lease: lease, RuntimeStatus: model.WorkflowRunStatusSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := repo.CancelRun(context.Background(), run.ID, 42)
+	var bizErr *common.BusinessError
+	if !errors.As(err, &bizErr) || bizErr.Code != common.CodeConflict {
+		t.Fatalf("expected terminal conflict, got %v", err)
+	}
+	stored, err := repo.FindRunOwned(context.Background(), run.ID, 42)
+	if err != nil || stored.Status != model.WorkflowRunStatusSucceeded {
+		t.Fatalf("terminal run changed: run=%+v err=%v", stored, err)
+	}
+}
+
+func TestWorkflowRepositoryApprovesOnceAndCreatesResume(t *testing.T) {
+	repo, db, run, approval := createApprovalRequiredRun(t)
+
+	approved, err := repo.DecideApproval(context.Background(), approval.ID, 42, true, "ok")
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if approved.Status != model.WorkflowRunStatusDispatching || approved.Generation != 2 {
+		t.Fatalf("unexpected approved run: %+v", approved)
+	}
+	if _, err := repo.DecideApproval(context.Background(), approval.ID, 42, true, "again"); err == nil {
+		t.Fatal("expected duplicate approval conflict")
+	}
+	var stored model.WorkflowApproval
+	if err := db.First(&stored, approval.ID).Error; err != nil || stored.Status != model.WorkflowApprovalStatusApproved {
+		t.Fatalf("approval=%+v err=%v", stored, err)
+	}
+	var resumes int64
+	if err := db.Model(&model.AsyncOperation{}).Where("operation_type = ? AND aggregate_id = ?", model.WorkflowOperationRunResume, run.ID).Count(&resumes).Error; err != nil || resumes != 1 {
+		t.Fatalf("resume count=%d err=%v", resumes, err)
+	}
+}
+
+func TestWorkflowRepositoryRejectsApprovalAndFailsRun(t *testing.T) {
+	repo, db, _, approval := createApprovalRequiredRun(t)
+
+	rejected, err := repo.DecideApproval(context.Background(), approval.ID, 42, false, "no")
+	if err != nil {
+		t.Fatalf("reject: %v", err)
+	}
+	if rejected.Status != model.WorkflowRunStatusFailed || rejected.ErrorCode != "APPROVAL_REJECTED" || rejected.FinishedAt == nil {
+		t.Fatalf("unexpected rejected run: %+v", rejected)
+	}
+	var operations int64
+	if err := db.Model(&model.AsyncOperation{}).Count(&operations).Error; err != nil || operations != 1 {
+		t.Fatalf("operation count=%d err=%v", operations, err)
+	}
+}
+
+func createApprovalRequiredRun(t *testing.T) (*gormWorkflowReliableRunRepository, *gorm.DB, *model.WorkflowRun, *model.WorkflowApproval) {
+	t.Helper()
+	repo, db := newReliableWorkflowRepository(t)
+	workflow := createOwnedWorkflow(t, db, 42)
+	run, _, err := repo.CreateOrGetRun(context.Background(), workflowRunRequest(workflow.ID, 42))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := `{"next_node_id":"node-2","resume_input":{}}`
+	if err := db.Model(&model.WorkflowRun{}).Where("id = ?", run.ID).Updates(map[string]any{
+		"status": model.WorkflowRunStatusApprovalRequired, "checkpoint": checkpoint,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	approval := &model.WorkflowApproval{RunID: run.ID, NodeID: "approval-1", ApproverID: 42, Status: model.WorkflowApprovalStatusPending}
+	if err := db.Create(approval).Error; err != nil {
+		t.Fatal(err)
+	}
+	return repo, db, run, approval
+}
+
 func assertWorkflowFactCounts(t *testing.T, db *gorm.DB, runs, operations, events int64) {
 	t.Helper()
 	for name, check := range map[string]struct {

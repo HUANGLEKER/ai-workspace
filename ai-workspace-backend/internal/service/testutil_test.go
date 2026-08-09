@@ -35,7 +35,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&model.MemoryItem{}, &model.MemoryEmbeddingTask{},
 		&model.FileInfo{}, &model.SysUser{}, &model.SysRole{}, &model.SysUserRole{},
 		&model.Agent{}, &model.AgentStreamRun{}, &model.Tool{}, &model.McpServer{}, &model.Plugin{},
-		&model.Prompt{}, &model.Workflow{}, &model.WorkflowRun{}, &model.WorkflowRunStep{}, &model.WorkflowApproval{},
+		&model.Prompt{}, &model.Workflow{}, &model.WorkflowRun{}, &model.WorkflowRunStep{}, &model.WorkflowApproval{}, &model.WorkflowRunEvent{},
 		&model.WebhookEndpoint{}, &model.WebhookEvent{},
 		&model.AgentTemplate{}, &model.AgentTeam{}, &model.AgentRun{}, &model.AgentRunStep{},
 		&model.EvalDataset{}, &model.EvalCase{}, &model.EvalExperiment{}, &model.EvalResult{},

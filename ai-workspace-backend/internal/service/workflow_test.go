@@ -10,7 +10,7 @@ import (
 func TestWorkflowApprovalRequiresAssignedApprover(t *testing.T) {
 	db := newTestDB(t)
 	svc := NewWorkflowService(db, &fakeAI{})
-	run := &model.WorkflowRun{WorkflowID: 1, UserID: 10, Status: model.WorkflowRunStatusApprovalRequired}
+	run := &model.WorkflowRun{WorkflowID: 1, UserID: 10, Generation: 1, Status: model.WorkflowRunStatusApprovalRequired}
 	if err := db.Create(run).Error; err != nil {
 		t.Fatalf("create run: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestWorkflowApprovalRequiresAssignedApprover(t *testing.T) {
 func TestWorkflowApprovalTransitionOnlySucceedsOnce(t *testing.T) {
 	db := newTestDB(t)
 	svc := NewWorkflowService(db, &fakeAI{})
-	run := &model.WorkflowRun{WorkflowID: 1, UserID: 10, Status: model.WorkflowRunStatusApprovalRequired}
+	run := &model.WorkflowRun{WorkflowID: 1, UserID: 10, Generation: 1, Status: model.WorkflowRunStatusApprovalRequired}
 	if err := db.Create(run).Error; err != nil {
 		t.Fatalf("create run: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestWorkflowApprovalTransitionOnlySucceedsOnce(t *testing.T) {
 		t.Fatalf("first decision: %v", err)
 	}
 	err := svc.Reject(approval.ID, 20, "late rejection")
-	assertBizCode(t, err, common.CodeBadRequest)
+	assertBizCode(t, err, common.CodeConflict)
 	var stored model.WorkflowApproval
 	if err := db.First(&stored, approval.ID).Error; err != nil {
 		t.Fatalf("reload approval: %v", err)

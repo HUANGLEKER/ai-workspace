@@ -150,17 +150,8 @@ func (s *WorkflowService) ListRunSteps(runID, userID int64) ([]model.WorkflowRun
 }
 
 func (s *WorkflowService) CancelRun(runID, userID int64) error {
-	run, err := s.repo.FindRunOwned(runID, userID)
-	if err != nil {
-		return err
-	}
-	if run.Status == model.WorkflowRunStatusSuccess || run.Status == model.WorkflowRunStatusFailed {
-		return common.NewBizError(common.CodeBadRequest, "已结束的运行不能取消")
-	}
-	now := time.Now()
-	run.Status = model.WorkflowRunStatusCanceled
-	run.EndTime = &now
-	return s.repo.SaveRun(run)
+	_, err := s.repo.CancelRun(context.Background(), runID, userID)
+	return err
 }
 
 func (s *WorkflowService) RetryRun(ctx context.Context, runID, userID int64, memoryContext []MemoryReference) (any, error) {
@@ -179,15 +170,16 @@ func (s *WorkflowService) ListApprovals(userID int64, status string) ([]model.Wo
 }
 
 func (s *WorkflowService) Approve(approvalID, userID int64, comment string) error {
-	return s.updateApproval(approvalID, userID, model.WorkflowApprovalStatusApproved, comment)
+	return s.updateApproval(approvalID, userID, true, comment)
 }
 
 func (s *WorkflowService) Reject(approvalID, userID int64, comment string) error {
-	return s.updateApproval(approvalID, userID, model.WorkflowApprovalStatusRejected, comment)
+	return s.updateApproval(approvalID, userID, false, comment)
 }
 
-func (s *WorkflowService) updateApproval(approvalID, userID int64, status, comment string) error {
-	return s.repo.DecideApproval(approvalID, userID, status, comment)
+func (s *WorkflowService) updateApproval(approvalID, userID int64, approved bool, comment string) error {
+	_, err := s.repo.DecideApproval(context.Background(), approvalID, userID, approved, comment)
+	return err
 }
 
 func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) error {
