@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -271,6 +272,292 @@ func TestWorkflowRepositoryConcurrentEventsHaveContinuousSequence(t *testing.T) 
 		if want := int64(index + 1); sequence != want {
 			t.Fatalf("sequences=%v missing=%d", sequences, want)
 		}
+	}
+}
+
+func claimWorkflowOperation(t *testing.T, db *gorm.DB, now time.Time) (*gormWorkflowReliableRunRepository, *model.WorkflowRun, *model.AsyncOperation) {
+	t.Helper()
+	repo := NewReliableWorkflowRepository(db)
+	workflow := createOwnedWorkflow(t, db, 42)
+	run, _, err := repo.CreateOrGetRun(context.Background(), workflowRunRequest(workflow.ID, 42))
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	operation, err := NewAsyncOperationRepository(db).ClaimDueByTypes(
+		context.Background(), "worker-a", []string{model.WorkflowOperationRunDispatch}, now, now.Add(time.Minute),
+	)
+	if err != nil {
+		t.Fatalf("claim operation: %v", err)
+	}
+	if operation == nil {
+		t.Fatal("expected claimed operation")
+	}
+	return repo, run, operation
+}
+
+func TestWorkflowRepositoryStartsClaimedOperationWithGenerationFence(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+
+	started, err := repo.StartClaimedOperation(context.Background(), WorkflowOperationLease{
+		OperationID: operation.ID,
+		Owner:       operation.LeaseOwner,
+		FenceToken:  operation.FenceToken,
+		Generation:  run.Generation,
+	})
+	if err != nil {
+		t.Fatalf("start operation: %v", err)
+	}
+	if started.Status != model.WorkflowRunStatusRunning || started.StartedAt == nil {
+		t.Fatalf("unexpected started run: %+v", started)
+	}
+	page, err := repo.ListEventsAfter(context.Background(), run.ID, 42, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 3 || page.Records[1].EventType != "RUN_DISPATCHING" || page.Records[2].EventType != "RUN_STARTED" {
+		t.Fatalf("unexpected events: %+v", page.Records)
+	}
+}
+
+func TestWorkflowRepositoryRejectsOperationTypeAndPayloadMismatch(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		update map[string]any
+	}{
+		{name: "resume cannot start pending run", update: map[string]any{"operation_type": model.WorkflowOperationRunResume}},
+		{name: "payload generation must match lease", update: map[string]any{"payload": `{"run_id":1,"generation":99}`}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, db := newReliableWorkflowRepository(t)
+			now := time.Now().Add(time.Second)
+			repo, run, operation := claimWorkflowOperation(t, db, now)
+			if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Updates(testCase.update).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := repo.StartClaimedOperation(context.Background(), WorkflowOperationLease{
+				OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation,
+			})
+			var bizErr *common.BusinessError
+			if !errors.As(err, &bizErr) || bizErr.Code != common.CodeConflict {
+				t.Fatalf("expected conflict, got %v", err)
+			}
+			var stored model.WorkflowRun
+			if err := db.First(&stored, run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status != model.WorkflowRunStatusPending {
+				t.Fatalf("invalid operation changed run: %+v", stored)
+			}
+			assertWorkflowFactCounts(t, db, 1, 1, 1)
+		})
+	}
+}
+
+func TestWorkflowRepositoryRestartsRunningGenerationAfterLeaseTakeover(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	firstLease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	started, err := repo.StartClaimedOperation(context.Background(), firstLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Update("lease_until", now.Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := NewAsyncOperationRepository(db).ClaimDueByTypes(context.Background(), "worker-b", []string{model.WorkflowOperationRunDispatch}, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed == nil || claimed.FenceToken == firstLease.FenceToken {
+		t.Fatalf("expected new fence, claimed=%+v", claimed)
+	}
+
+	restarted, err := repo.StartClaimedOperation(context.Background(), WorkflowOperationLease{
+		OperationID: claimed.ID, Owner: claimed.LeaseOwner, FenceToken: claimed.FenceToken, Generation: run.Generation,
+	})
+	if err != nil {
+		t.Fatalf("restart claimed operation: %v", err)
+	}
+	if restarted.Status != model.WorkflowRunStatusRunning || restarted.StartedAt == nil || !restarted.StartedAt.Equal(*started.StartedAt) {
+		t.Fatalf("unexpected restarted run: first=%+v restarted=%+v", started, restarted)
+	}
+	page, err := repo.ListEventsAfter(context.Background(), run.ID, 42, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 3 {
+		t.Fatalf("lease takeover duplicated lifecycle events: %+v", page.Records)
+	}
+}
+
+func TestWorkflowRepositoryRejectsCheckpointAfterLeaseOwnershipChanges(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Update("lease_until", now.Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := NewAsyncOperationRepository(db).ClaimDueByTypes(context.Background(), "worker-b", []string{model.WorkflowOperationRunDispatch}, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed == nil || claimed.FenceToken == lease.FenceToken {
+		t.Fatalf("expected new fence, claimed=%+v", claimed)
+	}
+
+	_, err = repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease:         lease,
+		RuntimeStatus: "CHECKPOINTED",
+		Checkpoint:    `{"next_node_id":"node-2"}`,
+		CurrentNodeID: "node-1",
+	})
+	var bizErr *common.BusinessError
+	if !errors.As(err, &bizErr) || bizErr.Code != common.CodeConflict {
+		t.Fatalf("expected stale lease conflict, got %v", err)
+	}
+	var stored model.WorkflowRun
+	if err := db.First(&stored, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Checkpoint != "" || stored.Generation != 1 || stored.Status != model.WorkflowRunStatusRunning {
+		t.Fatalf("stale commit changed run: %+v", stored)
+	}
+	assertWorkflowFactCounts(t, db, 1, 1, 3)
+}
+
+func TestWorkflowRepositoryCommitsCheckpointAndResumeAtomically(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+
+	committed, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease:         lease,
+		RuntimeStatus: "CHECKPOINTED",
+		Checkpoint:    `{"next_node_id":"node-2"}`,
+		CurrentNodeID: "node-1",
+		Steps: []WorkflowStepCommit{{
+			NodeID: "node-1", NodeType: "prompt", Attempt: 1, Input: `{"prompt":"hello"}`,
+			InputHash: "sha256:input", Output: `{"text":"done"}`, Capability: "PURE",
+			SideEffectStatus: model.WorkflowStepSideEffectNone, Status: model.WorkflowRunStatusSucceeded,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("commit checkpoint: %v", err)
+	}
+	if committed.Status != model.WorkflowRunStatusDispatching || committed.Generation != 2 || committed.Checkpoint == "" {
+		t.Fatalf("unexpected committed run: %+v", committed)
+	}
+	var current model.AsyncOperation
+	if err := db.First(&current, operation.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != model.AsyncOperationStatusSucceeded {
+		t.Fatalf("current operation status=%s", current.Status)
+	}
+	var resume model.AsyncOperation
+	if err := db.Where("operation_type = ?", model.WorkflowOperationRunResume).First(&resume).Error; err != nil {
+		t.Fatal(err)
+	}
+	if resume.IdempotencyKey != fmt.Sprintf("workflow-resume:%d:g2", run.ID) {
+		t.Fatalf("unexpected resume: %+v", resume)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ?", run.ID).First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.OperationID != operation.ID || step.FencingToken != operation.FenceToken {
+		t.Fatalf("unexpected step fence: %+v", step)
+	}
+}
+
+func TestWorkflowRepositoryDoesNotOverwriteCommittedStepFromAnotherOperation(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: lease, RuntimeStatus: "CHECKPOINTED", Checkpoint: `{"next_node_id":"node-2"}`,
+		Steps: []WorkflowStepCommit{{
+			NodeID: "node-1", NodeType: "prompt", Attempt: 1, Output: `{"text":"original"}`,
+			Capability: "PURE", SideEffectStatus: model.WorkflowStepSideEffectSucceeded, Status: model.WorkflowRunStatusSucceeded,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resume, err := NewAsyncOperationRepository(db).ClaimDueByTypes(
+		context.Background(), "worker-b", []string{model.WorkflowOperationRunResume}, time.Now().Add(time.Second), time.Now().Add(time.Minute),
+	)
+	if err != nil || resume == nil {
+		t.Fatalf("claim resume: operation=%+v err=%v", resume, err)
+	}
+	resumeLease := WorkflowOperationLease{OperationID: resume.ID, Owner: resume.LeaseOwner, FenceToken: resume.FenceToken, Generation: 2}
+	if _, err := repo.StartClaimedOperation(context.Background(), resumeLease); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: resumeLease, RuntimeStatus: model.WorkflowRunStatusSucceeded,
+		Steps: []WorkflowStepCommit{{
+			NodeID: "node-1", NodeType: "prompt", Attempt: 1, Output: `{"text":"changed"}`,
+			Capability: "PURE", SideEffectStatus: model.WorkflowStepSideEffectSucceeded, Status: model.WorkflowRunStatusSucceeded,
+		}},
+	})
+	var bizErr *common.BusinessError
+	if !errors.As(err, &bizErr) || bizErr.Code != common.CodeConflict {
+		t.Fatalf("expected committed step conflict, got %v", err)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ? AND node_id = ? AND attempt = ?", run.ID, "node-1", 1).First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.Output != `{"text":"original"}` || step.OperationID != operation.ID {
+		t.Fatalf("committed step was overwritten: %+v", step)
+	}
+}
+
+func TestWorkflowRepositoryCommitsTerminalResultAtomically(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+
+	committed, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: lease, RuntimeStatus: model.WorkflowRunStatusSucceeded, Output: `{"answer":"ok"}`,
+	})
+	if err != nil {
+		t.Fatalf("commit terminal: %v", err)
+	}
+	if committed.Status != model.WorkflowRunStatusSucceeded || committed.FinishedAt == nil || committed.Output != `{"answer":"ok"}` {
+		t.Fatalf("unexpected terminal run: %+v", committed)
+	}
+	var current model.AsyncOperation
+	if err := db.First(&current, operation.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != model.AsyncOperationStatusSucceeded {
+		t.Fatalf("current operation status=%s", current.Status)
+	}
+	var operationCount int64
+	if err := db.Model(&model.AsyncOperation{}).Count(&operationCount).Error; err != nil || operationCount != 1 {
+		t.Fatalf("operation count=%d err=%v", operationCount, err)
 	}
 }
 

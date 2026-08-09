@@ -26,9 +26,53 @@ type CreateWorkflowRunRequest struct {
 	Input              string
 }
 
+type workflowOperationPayload struct {
+	RunID      int64 `json:"run_id"`
+	Generation int64 `json:"generation"`
+}
+
 type WorkflowEventPage struct {
 	Records []model.WorkflowRunEvent
 	Cursor  int64
+}
+
+type WorkflowOperationLease struct {
+	OperationID int64
+	Owner       string
+	FenceToken  int64
+	Generation  int64
+}
+
+type WorkflowStepCommit struct {
+	NodeID           string
+	NodeType         string
+	Attempt          int
+	Input            string
+	InputHash        string
+	Output           string
+	ActionKey        string
+	Capability       string
+	SideEffectStatus string
+	Status           string
+	ErrorMsg         string
+}
+
+type WorkflowApprovalCommit struct {
+	NodeID     string
+	ApproverID int64
+}
+
+type WorkflowRuntimeCommit struct {
+	Lease         WorkflowOperationLease
+	RuntimeStatus string
+	Checkpoint    string
+	CurrentNodeID string
+	Output        string
+	ErrorCode     string
+	ErrorMsg      string
+	WakeAt        *time.Time
+	Steps         []WorkflowStepCommit
+	Approval      *WorkflowApprovalCommit
 }
 
 type ReliableWorkflowRepository interface {
@@ -36,6 +80,8 @@ type ReliableWorkflowRepository interface {
 	FindRunOwned(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error)
 	ListRunSteps(ctx context.Context, runID, userID int64) ([]model.WorkflowRunStep, error)
 	ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error)
+	StartClaimedOperation(ctx context.Context, lease WorkflowOperationLease) (*model.WorkflowRun, error)
+	CommitRuntimeResult(ctx context.Context, commit WorkflowRuntimeCommit) (*model.WorkflowRun, error)
 }
 
 type gormWorkflowReliableRunRepository struct {
@@ -100,7 +146,7 @@ func (r *gormWorkflowReliableRunRepository) CreateOrGetRun(ctx context.Context, 
 				IdempotencyKey: fmt.Sprintf("workflow-run:%d:g%d", candidate.ID, candidate.Generation),
 				Payload:        string(payload),
 				Status:         model.AsyncOperationStatusPending,
-				MaxAttempts:    1,
+				MaxAttempts:    3,
 				NextRunAt:      time.Now(),
 			}
 			if _, err := CreateOrGetAsyncOperation(ctx, tx, operation); err != nil {
@@ -124,6 +170,133 @@ func (r *gormWorkflowReliableRunRepository) CreateOrGetRun(ctx context.Context, 
 		}
 	}
 	return nil, false, err
+}
+
+func (r *gormWorkflowReliableRunRepository) StartClaimedOperation(ctx context.Context, lease WorkflowOperationLease) (*model.WorkflowRun, error) {
+	var run *model.WorkflowRun
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		operation, err := lockWorkflowOperation(tx, lease)
+		if err != nil {
+			return err
+		}
+		lockedRun, err := lockWorkflowRunByOperation(tx, operation, lease.Generation)
+		if err != nil {
+			return err
+		}
+		if err := validateWorkflowOperationStart(operation.OperationType, lockedRun.Status); err != nil {
+			return err
+		}
+		if lockedRun.Status == model.WorkflowRunStatusRunning {
+			run = lockedRun
+			return nil
+		}
+		if lockedRun.Status != model.WorkflowRunStatusPending && lockedRun.Status != model.WorkflowRunStatusDispatching {
+			return common.ErrConflict("工作流运行状态不可开始")
+		}
+		if lockedRun.Status == model.WorkflowRunStatusPending {
+			lockedRun.Status = model.WorkflowRunStatusDispatching
+			if err := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ?", lockedRun.ID, lease.Generation).
+				Update("status", lockedRun.Status).Error; err != nil {
+				return err
+			}
+			if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, "RUN_DISPATCHING", map[string]any{"generation": lease.Generation}); err != nil {
+				return err
+			}
+		}
+		now := time.Now()
+		lockedRun.Status = model.WorkflowRunStatusRunning
+		lockedRun.StartedAt = &now
+		result := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND generation = ? AND status = ?", lockedRun.ID, lease.Generation, model.WorkflowRunStatusDispatching).
+			Updates(map[string]any{"status": lockedRun.Status, "started_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("工作流运行状态已变化")
+		}
+		if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, "RUN_STARTED", map[string]any{"generation": lease.Generation}); err != nil {
+			return err
+		}
+		run = lockedRun
+		return nil
+	})
+	return run, err
+}
+
+func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Context, commit WorkflowRuntimeCommit) (*model.WorkflowRun, error) {
+	var run *model.WorkflowRun
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		operation, err := lockWorkflowOperation(tx, commit.Lease)
+		if err != nil {
+			return err
+		}
+		lockedRun, err := lockWorkflowRunByOperation(tx, operation, commit.Lease.Generation)
+		if err != nil {
+			return err
+		}
+		if lockedRun.Status != model.WorkflowRunStatusRunning {
+			return common.ErrConflict("工作流运行状态不可提交")
+		}
+		for _, step := range commit.Steps {
+			if err := upsertWorkflowRunStep(tx, lockedRun.ID, operation, step); err != nil {
+				return err
+			}
+		}
+
+		values := map[string]any{
+			"checkpoint":      commit.Checkpoint,
+			"current_node_id": commit.CurrentNodeID,
+			"output":          commit.Output,
+			"error_code":      commit.ErrorCode,
+			"error_msg":       commit.ErrorMsg,
+			"wake_at":         commit.WakeAt,
+		}
+		eventType := ""
+		switch commit.RuntimeStatus {
+		case "CHECKPOINTED":
+			lockedRun.Generation++
+			lockedRun.Status = model.WorkflowRunStatusDispatching
+			values["generation"] = lockedRun.Generation
+			values["status"] = lockedRun.Status
+			if err := createWorkflowOperation(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunResume, "workflow-resume", time.Now()); err != nil {
+				return err
+			}
+			eventType = "RUN_CHECKPOINTED"
+		case model.WorkflowRunStatusSucceeded, model.WorkflowRunStatusFailed, model.WorkflowRunStatusUnknown:
+			now := time.Now()
+			lockedRun.Status = commit.RuntimeStatus
+			lockedRun.FinishedAt = &now
+			values["status"] = lockedRun.Status
+			values["finished_at"] = now
+			eventType = "RUN_" + commit.RuntimeStatus
+		default:
+			return common.ErrConflict("Runtime 返回了不支持的工作流状态")
+		}
+		result := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND generation = ? AND status = ?", lockedRun.ID, commit.Lease.Generation, model.WorkflowRunStatusRunning).
+			Updates(values)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("工作流 generation 或状态已变化")
+		}
+		if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, eventType, map[string]any{
+			"generation": lockedRun.Generation, "status": lockedRun.Status,
+		}); err != nil {
+			return err
+		}
+		if err := finishWorkflowOperation(tx, operation, commit.RuntimeStatus); err != nil {
+			return err
+		}
+		if err := tx.First(lockedRun, lockedRun.ID).Error; err != nil {
+			return err
+		}
+		run = lockedRun
+		return nil
+	})
+	return run, err
 }
 
 func (r *gormWorkflowReliableRunRepository) FindRunOwned(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error) {
@@ -199,6 +372,123 @@ func appendWorkflowRunEvent(tx *gorm.DB, runID int64, eventType string, payload 
 		return nil, err
 	}
 	return event, nil
+}
+
+func validateWorkflowOperationStart(operationType, runStatus string) error {
+	valid := false
+	switch operationType {
+	case model.WorkflowOperationRunDispatch:
+		valid = runStatus == model.WorkflowRunStatusPending || runStatus == model.WorkflowRunStatusDispatching || runStatus == model.WorkflowRunStatusRunning
+	case model.WorkflowOperationRunResume:
+		valid = runStatus == model.WorkflowRunStatusDispatching || runStatus == model.WorkflowRunStatusRunning
+	case model.WorkflowOperationRunWake:
+		valid = runStatus == model.WorkflowRunStatusWaiting
+	}
+	if !valid {
+		return common.ErrConflict("异步操作类型与工作流运行状态不匹配")
+	}
+	return nil
+}
+
+func lockWorkflowOperation(tx *gorm.DB, lease WorkflowOperationLease) (*model.AsyncOperation, error) {
+	var operation model.AsyncOperation
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?",
+			lease.OperationID, model.AsyncOperationStatusRunning, lease.Owner, lease.FenceToken, time.Now()).
+		First(&operation).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrConflict("异步操作 lease 已失效或状态不可变更")
+	}
+	return &operation, err
+}
+
+func lockWorkflowRunByOperation(tx *gorm.DB, operation *model.AsyncOperation, generation int64) (*model.WorkflowRun, error) {
+	if operation.AggregateType != model.AsyncAggregateWorkflowRun {
+		return nil, common.ErrConflict("异步操作不属于工作流运行")
+	}
+	var payload workflowOperationPayload
+	if err := json.Unmarshal([]byte(operation.Payload), &payload); err != nil {
+		return nil, common.ErrConflict("异步操作 payload 无效")
+	}
+	if payload.RunID != operation.AggregateID || payload.Generation != generation {
+		return nil, common.ErrConflict("异步操作 payload 与运行 generation 不匹配")
+	}
+	var run model.WorkflowRun
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, operation.AggregateID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("workflow run")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if run.Generation != generation {
+		return nil, common.ErrConflict("工作流 generation 已变化")
+	}
+	return &run, nil
+}
+
+func upsertWorkflowRunStep(tx *gorm.DB, runID int64, operation *model.AsyncOperation, step WorkflowStepCommit) error {
+	if step.Attempt <= 0 {
+		step.Attempt = 1
+	}
+	values := map[string]any{
+		"node_type": step.NodeType, "input": step.Input, "input_hash": step.InputHash,
+		"output": step.Output, "action_key": step.ActionKey, "capability": step.Capability,
+		"side_effect_status": step.SideEffectStatus, "status": step.Status, "error_msg": step.ErrorMsg,
+		"operation_id": operation.ID, "fencing_token": operation.FenceToken,
+	}
+	var existing model.WorkflowRunStep
+	err := tx.Where("run_id = ? AND node_id = ? AND attempt = ?", runID, step.NodeID, step.Attempt).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return tx.Create(&model.WorkflowRunStep{
+			RunID: runID, NodeID: step.NodeID, NodeType: step.NodeType, Attempt: step.Attempt,
+			Input: step.Input, InputHash: step.InputHash, Output: step.Output, ActionKey: step.ActionKey,
+			Capability: step.Capability, SideEffectStatus: step.SideEffectStatus, Status: step.Status,
+			ErrorMsg: step.ErrorMsg, OperationID: operation.ID, FencingToken: operation.FenceToken,
+		}).Error
+	}
+	if err != nil {
+		return err
+	}
+	if existing.OperationID != operation.ID || existing.FencingToken != operation.FenceToken {
+		return common.ErrConflict("工作流节点尝试已由其他 operation 提交")
+	}
+	return tx.Model(&existing).Updates(values).Error
+}
+
+func createWorkflowOperation(ctx context.Context, tx *gorm.DB, runID, generation int64, operationType, keyPrefix string, nextRunAt time.Time) error {
+	payload, err := json.Marshal(map[string]any{"run_id": runID, "generation": generation})
+	if err != nil {
+		return err
+	}
+	_, err = CreateOrGetAsyncOperation(ctx, tx, &model.AsyncOperation{
+		AggregateType: model.AsyncAggregateWorkflowRun, AggregateID: runID, OperationType: operationType,
+		IdempotencyKey: fmt.Sprintf("%s:%d:g%d", keyPrefix, runID, generation), Payload: string(payload),
+		Status: model.AsyncOperationStatusPending, MaxAttempts: 3, NextRunAt: nextRunAt,
+	})
+	return err
+}
+
+func finishWorkflowOperation(tx *gorm.DB, operation *model.AsyncOperation, runtimeStatus string) error {
+	result, err := json.Marshal(map[string]any{"runtime_status": runtimeStatus})
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	update := tx.Model(&model.AsyncOperation{}).
+		Where("id = ? AND status = ? AND lease_owner = ? AND fence_token = ? AND lease_until > ?",
+			operation.ID, model.AsyncOperationStatusRunning, operation.LeaseOwner, operation.FenceToken, now).
+		Updates(map[string]any{
+			"status": model.AsyncOperationStatusSucceeded, "result": string(result), "last_error": "",
+			"lease_owner": "", "lease_until": nil, "finished_at": now,
+		})
+	if update.Error != nil {
+		return update.Error
+	}
+	if update.RowsAffected != 1 {
+		return common.ErrConflict("异步操作 lease 已失效或状态不可变更")
+	}
+	return nil
 }
 
 func findWorkflowOwnedForUpdate(tx *gorm.DB, workflowID, userID int64) (*model.Workflow, error) {
