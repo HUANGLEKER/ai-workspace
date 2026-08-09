@@ -12,6 +12,11 @@ const (
 	AsyncOperationStatusSucceeded = "SUCCEEDED"
 	AsyncOperationStatusFailed    = "FAILED"
 	AsyncOperationStatusCancelled = "CANCELLED"
+
+	AsyncAggregateWorkflowRun    = "WORKFLOW_RUN"
+	WorkflowOperationRunDispatch = "WORKFLOW_RUN_DISPATCH"
+	WorkflowOperationRunResume   = "WORKFLOW_RUN_RESUME"
+	WorkflowOperationRunWake     = "WORKFLOW_RUN_WAKE"
 )
 
 // AsyncOperation 是可被多个 worker 安全领取的通用异步操作记录。

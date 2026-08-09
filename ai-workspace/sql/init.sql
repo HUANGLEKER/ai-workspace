@@ -706,17 +706,29 @@ CREATE TABLE `workflow_run` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `workflow_id` bigint NOT NULL COMMENT '工作流ID',
   `user_id` bigint NOT NULL COMMENT '用户ID',
-  `status` varchar(32) NOT NULL COMMENT 'PENDING/RUNNING/WAITING/APPROVAL_REQUIRED/SUCCESS/FAILED/CANCELED',
+  `idempotency_key` varchar(191) NOT NULL COMMENT '客户端运行幂等键',
+  `request_hash` varchar(80) NOT NULL COMMENT '规范化运行请求摘要',
+  `definition_hash` varchar(80) NOT NULL COMMENT '定义快照摘要',
+  `definition_snapshot` json NOT NULL COMMENT '运行启动时定义快照',
+  `generation` bigint NOT NULL DEFAULT '0' COMMENT '运行意图代际',
+  `checkpoint` json DEFAULT NULL COMMENT '可恢复检查点',
+  `status` varchar(32) NOT NULL COMMENT 'PENDING/DISPATCHING/RUNNING/WAITING/APPROVAL_REQUIRED/SUCCEEDED/FAILED/UNKNOWN/CANCELLED',
+  `dispatch_status` varchar(32) DEFAULT NULL COMMENT '投递诊断状态',
   `input` json DEFAULT NULL COMMENT '运行输入',
   `output` json DEFAULT NULL COMMENT '运行输出',
   `current_node_id` varchar(128) DEFAULT NULL COMMENT '当前节点ID',
   `error_msg` text COMMENT '错误信息',
-  `start_time` datetime DEFAULT NULL COMMENT '开始时间',
-  `end_time` datetime DEFAULT NULL COMMENT '结束时间',
+  `error_code` varchar(64) DEFAULT NULL COMMENT '稳定错误码',
+  `wake_at` datetime DEFAULT NULL COMMENT '等待恢复时间',
+  `started_at` datetime DEFAULT NULL COMMENT '可靠运行开始时间',
+  `finished_at` datetime DEFAULT NULL COMMENT '可靠运行结束时间',
+  `start_time` datetime DEFAULT NULL COMMENT '历史开始时间',
+  `end_time` datetime DEFAULT NULL COMMENT '历史结束时间',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_workflow_run_idempotency` (`user_id`,`workflow_id`,`idempotency_key`,`deleted`),
   KEY `idx_workflow_id` (`workflow_id`),
   KEY `idx_user_id` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工作流运行记录';
@@ -728,10 +740,17 @@ CREATE TABLE `workflow_run_step` (
   `run_id` bigint NOT NULL COMMENT '运行ID',
   `node_id` varchar(128) NOT NULL COMMENT '节点ID',
   `node_type` varchar(64) NOT NULL COMMENT '节点类型',
+  `attempt` int NOT NULL DEFAULT '1' COMMENT '节点逻辑尝试',
+  `input_hash` varchar(80) DEFAULT NULL COMMENT '节点输入摘要',
+  `action_key` varchar(191) DEFAULT NULL COMMENT '稳定副作用键',
+  `capability` varchar(32) NOT NULL DEFAULT 'PURE' COMMENT '副作用能力',
+  `side_effect_status` varchar(32) NOT NULL DEFAULT 'NONE' COMMENT '副作用状态',
+  `operation_id` bigint DEFAULT NULL COMMENT '提交该步骤的异步操作',
+  `fencing_token` bigint NOT NULL DEFAULT '0' COMMENT '提交栅栏',
   `status` varchar(32) NOT NULL COMMENT '节点状态',
   `input` json DEFAULT NULL COMMENT '节点输入',
   `output` json DEFAULT NULL COMMENT '节点输出',
-  `retry_count` int DEFAULT '0' COMMENT '重试次数',
+  `retry_count` int DEFAULT '0' COMMENT '历史重试次数',
   `error_msg` text COMMENT '错误信息',
   `start_time` datetime DEFAULT NULL COMMENT '开始时间',
   `end_time` datetime DEFAULT NULL COMMENT '结束时间',
@@ -739,7 +758,9 @@ CREATE TABLE `workflow_run_step` (
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
-  KEY `idx_run_id` (`run_id`)
+  UNIQUE KEY `uk_workflow_run_step_attempt` (`run_id`,`node_id`,`attempt`,`deleted`),
+  KEY `idx_run_id` (`run_id`),
+  KEY `idx_workflow_run_step_operation` (`operation_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工作流运行步骤';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -749,15 +770,32 @@ CREATE TABLE `workflow_approval` (
   `run_id` bigint NOT NULL COMMENT '运行ID',
   `node_id` varchar(128) NOT NULL COMMENT '审批节点ID',
   `approver_id` bigint NOT NULL COMMENT '审批人ID',
-  `status` varchar(32) NOT NULL COMMENT 'PENDING/APPROVED/REJECTED',
+  `status` varchar(32) NOT NULL COMMENT 'PENDING/APPROVED/REJECTED/INVALIDATED',
   `comment` text COMMENT '审批意见',
   `deleted` bigint NOT NULL DEFAULT '0',
   `create_time` datetime DEFAULT NULL COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_workflow_approval_node` (`run_id`,`node_id`,`deleted`),
   KEY `idx_run_id` (`run_id`),
   KEY `idx_approver_id` (`approver_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工作流人工审批';
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `workflow_run_event` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `run_id` bigint NOT NULL COMMENT '运行ID',
+  `sequence` bigint NOT NULL COMMENT '运行内事件序号',
+  `event_type` varchar(64) NOT NULL COMMENT '事件类型',
+  `payload` json NOT NULL COMMENT '事件载荷',
+  `deleted` bigint NOT NULL DEFAULT '0',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_workflow_run_event_sequence` (`run_id`,`sequence`),
+  KEY `idx_workflow_run_event_run` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='工作流持久化运行事件';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
