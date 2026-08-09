@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -89,6 +90,8 @@ type WorkflowRepository interface {
 	FindApprovalOwned(approvalID, userID int64) (*model.WorkflowApproval, error)
 	SaveApproval(approval *model.WorkflowApproval) error
 	DecideApproval(approvalID, approverID int64, status, comment string) error
+	CreateOrGetRun(ctx context.Context, req CreateWorkflowRunRequest) (*model.WorkflowRun, bool, error)
+	ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error)
 }
 
 type agentRepo struct {
@@ -109,6 +112,7 @@ type mcpRepo struct {
 	repo OwnedRepository[model.McpServer]
 }
 type workflowRepo struct {
+	gormWorkflowReliableRunRepository
 	repo OwnedRepository[model.Workflow]
 	db   *gorm.DB
 }
@@ -138,7 +142,11 @@ func NewMCPRepository(db *gorm.DB) MCPRepository {
 }
 
 func NewWorkflowRepository(db *gorm.DB) WorkflowRepository {
-	return &workflowRepo{repo: NewOwnedRepository[model.Workflow](db), db: db}
+	return &workflowRepo{
+		repo:                              NewOwnedRepository[model.Workflow](db),
+		db:                                db,
+		gormWorkflowReliableRunRepository: gormWorkflowReliableRunRepository{db: db},
+	}
 }
 
 func (r *agentRepo) ListByUser(userID int64) ([]model.Agent, error) {
