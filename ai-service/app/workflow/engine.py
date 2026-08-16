@@ -73,14 +73,40 @@ def _canonical_hash(value: Any) -> str:
     return f"sha256:{hashlib.sha256(encoded.encode()).hexdigest()}"
 
 
-def validate_definition_hash(definition: dict[str, Any], expected_hash: str) -> None:
-    if _canonical_hash(definition) != expected_hash:
+def validate_definition_hash(
+    definition: dict[str, Any], expected_hash: str, definition_snapshot: str | None = None
+) -> None:
+    if definition_snapshot is None:
+        actual_hash = _canonical_hash(definition)
+    else:
+        try:
+            snapshot_definition = json.loads(definition_snapshot)
+        except json.JSONDecodeError as exc:
+            raise WorkflowExecutionError(
+                "CHECKPOINT_CONFLICT", "工作流 definition snapshot 不是合法 JSON"
+            ) from exc
+        if snapshot_definition != definition:
+            raise WorkflowExecutionError(
+                "CHECKPOINT_CONFLICT", "工作流 definition 与 snapshot 不匹配"
+            )
+        actual_hash = f"sha256:{hashlib.sha256(definition_snapshot.encode()).hexdigest()}"
+    if actual_hash != expected_hash:
         raise WorkflowExecutionError("CHECKPOINT_CONFLICT", "工作流 definition hash 不匹配")
 
 
 def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
-    for node in definition.get("nodes") or []:
+    nodes = definition.get("nodes") or []
+    node_ids: set[str] = set()
+    indegree: dict[str, int] = {}
+    adjacency: dict[str, list[str]] = {}
+    for node in nodes:
         node_id = str(node.get("id") or "")
+        if not node_id or node_id in node_ids:
+            raise WorkflowExecutionError(
+                "INVALID_DEFINITION", "可靠工作流节点 ID 缺失或重复", node_id or None
+            )
+        node_ids.add(node_id)
+        indegree[node_id] = 0
         if node_id == _END_CURSOR:
             raise WorkflowExecutionError(
                 "INVALID_DEFINITION",
@@ -91,8 +117,40 @@ def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
             raise WorkflowExecutionError(
                 "UNSUPPORTED_CONTROL_FLOW",
                 f"可靠模式不支持 {_node_type(node)} 节点",
-                str(node.get("id") or "") or None,
+                node_id,
             )
+        if _node_type(node) == "retry":
+            child = (node.get("data") or {}).get("node")
+            if isinstance(child, dict) and _node_type(child) in _UNSUPPORTED_RELIABLE_NODES:
+                raise WorkflowExecutionError(
+                    "UNSUPPORTED_CONTROL_FLOW",
+                    f"可靠模式不支持 retry 内的 {_node_type(child)} 节点",
+                    node_id,
+                )
+
+    for edge in definition.get("edges") or []:
+        source = str(edge.get("source") or "")
+        target = str(edge.get("target") or "")
+        if source not in node_ids or target not in node_ids:
+            raise WorkflowExecutionError(
+                "INVALID_DEFINITION", "可靠工作流边引用不存在的节点"
+            )
+        adjacency.setdefault(source, []).append(target)
+        indegree[target] += 1
+
+    queue = [node_id for node_id, degree in indegree.items() if degree == 0]
+    visited = 0
+    while queue:
+        node_id = queue.pop()
+        visited += 1
+        for target in adjacency.get(node_id, []):
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                queue.append(target)
+    if visited != len(node_ids):
+        raise WorkflowExecutionError(
+            "UNSUPPORTED_CONTROL_FLOW", "可靠模式不支持有向环"
+        )
 
 
 def node_capability(node: dict[str, Any]) -> str:
@@ -541,7 +599,9 @@ def _wait_until(node: dict[str, Any]) -> datetime:
 
 async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunResponse:
     """从 Gateway 提供的 checkpoint 执行到下一个可靠持久化边界。"""
-    validate_definition_hash(req.definition, req.definition_hash)
+    validate_definition_hash(
+        req.definition, req.definition_hash, req.definition_snapshot
+    )
     validate_reliable_control_flow(req.definition)
 
     nodes = req.definition.get("nodes") or []

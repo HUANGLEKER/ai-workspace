@@ -262,15 +262,18 @@ func workflowOperationGeneration(op *model.AsyncOperation) int64 {
 }
 
 type workflowRuntimeRequest struct {
-	WorkflowID     string          `json:"workflow_id"`
-	RunID          string          `json:"run_id"`
-	OperationID    string          `json:"operation_id"`
-	Generation     int64           `json:"generation"`
-	FencingToken   int64           `json:"fencing_token"`
-	DefinitionHash string          `json:"definition_hash"`
-	Definition     json.RawMessage `json:"definition"`
-	Inputs         json.RawMessage `json:"inputs"`
-	Checkpoint     json.RawMessage `json:"checkpoint"`
+	WorkflowID         string            `json:"workflow_id"`
+	RunID              string            `json:"run_id"`
+	OperationID        string            `json:"operation_id"`
+	Generation         int64             `json:"generation"`
+	FencingToken       int64             `json:"fencing_token"`
+	DefinitionHash     string            `json:"definition_hash"`
+	DefinitionSnapshot string            `json:"definition_snapshot"`
+	Definition         json.RawMessage   `json:"definition"`
+	Inputs             json.RawMessage   `json:"inputs"`
+	Checkpoint         json.RawMessage   `json:"checkpoint"`
+	Model              string            `json:"model,omitempty"`
+	MemoryContext      []MemoryReference `json:"memory_context,omitempty"`
 }
 
 func workflowRuntimeRequestFrom(run *model.WorkflowRun, op *model.AsyncOperation) workflowRuntimeRequest {
@@ -278,16 +281,26 @@ func workflowRuntimeRequestFrom(run *model.WorkflowRun, op *model.AsyncOperation
 	if len(checkpoint) == 0 {
 		checkpoint = json.RawMessage(`{}`)
 	}
+	inputs := json.RawMessage(run.Input)
+	var persisted persistedWorkflowRunInput
+	if err := json.Unmarshal([]byte(run.Input), &persisted); err == nil && persisted.Inputs != nil {
+		if encoded, marshalErr := json.Marshal(persisted.Inputs); marshalErr == nil {
+			inputs = encoded
+		}
+	}
 	return workflowRuntimeRequest{
-		WorkflowID:     fmt.Sprint(run.WorkflowID),
-		RunID:          fmt.Sprint(run.ID),
-		OperationID:    fmt.Sprint(op.ID),
-		Generation:     run.Generation,
-		FencingToken:   op.FenceToken,
-		DefinitionHash: run.DefinitionHash,
-		Definition:     json.RawMessage(run.DefinitionSnapshot),
-		Inputs:         json.RawMessage(run.Input),
-		Checkpoint:     checkpoint,
+		WorkflowID:         fmt.Sprint(run.WorkflowID),
+		RunID:              fmt.Sprint(run.ID),
+		OperationID:        fmt.Sprint(op.ID),
+		Generation:         run.Generation,
+		FencingToken:       op.FenceToken,
+		DefinitionHash:     run.DefinitionHash,
+		DefinitionSnapshot: run.DefinitionSnapshot,
+		Definition:         json.RawMessage(run.DefinitionSnapshot),
+		Inputs:             inputs,
+		Checkpoint:         checkpoint,
+		Model:              persisted.Model,
+		MemoryContext:      persisted.MemoryContext,
 	}
 }
 

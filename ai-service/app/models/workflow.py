@@ -28,6 +28,7 @@ class WorkflowRunRequest(BaseModel):
     generation: int
     fencing_token: int
     definition_hash: str
+    definition_snapshot: str | None = None
     definition: dict[str, Any]
     inputs: dict[str, Any] = Field(default_factory=dict)
     checkpoint: WorkflowCheckpoint = Field(default_factory=WorkflowCheckpoint)

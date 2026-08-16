@@ -82,6 +82,7 @@ type WorkflowRepository interface {
 	SaveRun(run *model.WorkflowRun) error
 	PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error)
 	FindRunOwned(runID, userID int64) (*model.WorkflowRun, error)
+	FindRunByIdempotency(ctx context.Context, workflowID, userID int64, idempotencyKey string) (*model.WorkflowRun, error)
 	CreateRunStep(step *model.WorkflowRunStep) error
 	ListRunSteps(runID int64) ([]model.WorkflowRunStep, error)
 	CreateApproval(approval *model.WorkflowApproval) error
@@ -338,6 +339,20 @@ func (r *workflowRepo) FindRunOwned(runID, userID int64) (*model.WorkflowRun, er
 	}
 	if run.UserID != userID {
 		return nil, common.ErrForbidden()
+	}
+	return &run, nil
+}
+
+func (r *workflowRepo) FindRunByIdempotency(ctx context.Context, workflowID, userID int64, idempotencyKey string) (*model.WorkflowRun, error) {
+	var run model.WorkflowRun
+	err := r.db.WithContext(ctx).
+		Where("workflow_id = ? AND user_id = ? AND idempotency_key = ?", workflowID, userID, idempotencyKey).
+		First(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &run, nil
 }

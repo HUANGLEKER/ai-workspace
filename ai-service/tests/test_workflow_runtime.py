@@ -151,7 +151,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
     def _reliable_request(self, definition, checkpoint=None, definition_hash=None):
         from app.models.workflow import WorkflowRunRequest
 
-        canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"))
+        canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return WorkflowRunRequest(
             workflow_id="workflow-1",
             run_id="123",
@@ -159,6 +159,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             generation=2,
             fencing_token=7,
             definition_hash=definition_hash or f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}",
+            definition_snapshot=canonical,
             definition=definition,
             inputs={"input": "hello"},
             checkpoint=checkpoint or {},
@@ -270,6 +271,46 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "FAILED")
         self.assertEqual(result.error.code, "CHECKPOINT_CONFLICT")
+
+    async def test_definition_snapshot_hash_accepts_gateway_number_lexemes(self):
+        from app.models.workflow import WorkflowRunRequest
+        from app.workflow.service import run_workflow
+
+        snapshot = '{"edges":[],"nodes":[{"data":{"topK":1e1},"id":"start","type":"start"}]}'
+        request = WorkflowRunRequest(
+            workflow_id="workflow-1",
+            run_id="123",
+            operation_id="456",
+            generation=1,
+            fencing_token=1,
+            definition_hash=f"sha256:{hashlib.sha256(snapshot.encode()).hexdigest()}",
+            definition_snapshot=snapshot,
+            definition=json.loads(snapshot),
+            inputs={"input": "hello"},
+        )
+
+        result = await run_workflow(request)
+
+        self.assertEqual(result.status, "SUCCEEDED")
+
+    async def test_reliable_mode_rejects_cycles(self):
+        from app.workflow.service import run_workflow
+
+        definition = {
+            "nodes": [
+                {"id": "start", "type": "start", "data": {}},
+                {"id": "write", "type": "http", "data": {"method": "POST", "url": "https://example.test"}},
+            ],
+            "edges": [
+                {"source": "start", "target": "write"},
+                {"source": "write", "target": "start"},
+            ],
+        }
+
+        result = await run_workflow(self._reliable_request(definition))
+
+        self.assertEqual(result.status, "FAILED")
+        self.assertEqual(result.error.code, "UNSUPPORTED_CONTROL_FLOW")
 
     async def test_reliable_mode_rejects_parallel_and_loop(self):
         from app.workflow.service import run_workflow
