@@ -97,6 +97,23 @@ func (s *WorkflowService) GetOwned(id, userID int64) (*model.Workflow, error) {
 	return s.repo.FindOwned(id, userID)
 }
 
+// FindStartedRun 查找幂等启动请求；同键不同请求返回冲突。
+func (s *WorkflowService) FindStartedRun(ctx context.Context, req StartWorkflowRunRequest) (*model.WorkflowRun, error) {
+	canonicalRequest, err := canonicalWorkflowRunInput(req.Input, req.UseMemory)
+	if err != nil {
+		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
+	}
+	requestHash := workflowRequestHash(canonicalRequest)
+	existing, err := s.repo.FindRunByIdempotency(ctx, req.WorkflowID, req.UserID, req.IdempotencyKey)
+	if err != nil || existing == nil {
+		return existing, err
+	}
+	if existing.RequestHash != requestHash {
+		return nil, common.ErrConflict("幂等键对应的工作流运行请求不一致")
+	}
+	return existing, nil
+}
+
 // StartRun 原子创建或取得幂等运行及其 dispatch operation，不直接调用 Runtime。
 func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequest) (*model.WorkflowRun, error) {
 	if strings.TrimSpace(req.IdempotencyKey) == "" {
@@ -107,14 +124,11 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
 	}
 	requestHash := workflowRequestHash(canonicalRequest)
-	existing, err := s.repo.FindRunByIdempotency(ctx, req.WorkflowID, req.UserID, req.IdempotencyKey)
+	existing, err := s.FindStartedRun(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
-		if existing.RequestHash != requestHash {
-			return nil, common.ErrConflict("幂等键对应的工作流运行请求不一致")
-		}
 		return existing, nil
 	}
 	workflow, err := s.GetOwned(req.WorkflowID, req.UserID)
@@ -145,7 +159,7 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	return run, err
 }
 
-// Run 保留任务 8 切换 HTTP handler 前的同步生产入口。
+// Run 保留 Webhook 可靠投递迁移前的同步内部入口。
 func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, input string, memoryContext []MemoryReference) (any, error) {
 	workflow, err := s.GetOwned(workflowID, userID)
 	if err != nil {
@@ -208,6 +222,10 @@ func (s *WorkflowService) PageRuns(userID int64, page common.PageQuery) (*common
 
 func (s *WorkflowService) GetRun(runID, userID int64) (*model.WorkflowRun, error) {
 	return s.repo.FindRunOwned(runID, userID)
+}
+
+func (s *WorkflowService) ListRunEvents(ctx context.Context, runID, userID, cursor int64, limit int) (*repository.WorkflowEventPage, error) {
+	return s.repo.ListEventsAfter(ctx, runID, userID, cursor, limit)
 }
 
 func (s *WorkflowService) ListRunSteps(runID, userID int64) ([]model.WorkflowRunStep, error) {

@@ -28,6 +28,14 @@ func OK(c *gin.Context, data any) {
 	c.JSON(http.StatusOK, Result[any]{Code: CodeOK, Message: "success", Data: data})
 }
 
+func Accepted(c *gin.Context, data any) {
+	c.JSON(http.StatusAccepted, Result[any]{Code: CodeOK, Message: "success", Data: data})
+}
+
+func FailStatus(c *gin.Context, httpStatus, code int, msg string) {
+	c.JSON(httpStatus, Result[any]{Code: code, Message: msg})
+}
+
 func OKMsg(c *gin.Context, msg string) {
 	c.JSON(http.StatusOK, Result[any]{Code: CodeOK, Message: msg})
 }
