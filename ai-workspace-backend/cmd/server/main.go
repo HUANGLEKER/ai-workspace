@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,6 +42,50 @@ func (p userAuthStateProvider) GetAuthState(userID int64) (middleware.AuthState,
 	return middleware.AuthState{
 		UserID: state.UserID, Enabled: state.Enabled, AuthEpoch: state.AuthEpoch, Roles: state.Roles,
 	}, nil
+}
+
+type operationConsumerStarter interface {
+	Start(context.Context)
+}
+
+func startOperationConsumers(ctx context.Context, consumers ...operationConsumerStarter) {
+	for _, consumer := range consumers {
+		consumer.Start(ctx)
+	}
+}
+
+type operationConsumerStopper interface {
+	Stop()
+}
+
+func stopOperationConsumers(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	consumers ...operationConsumerStopper,
+) error {
+	cancel()
+
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(len(consumers))
+	for _, consumer := range consumers {
+		go func() {
+			defer waitGroup.Done()
+			consumer.Stop()
+		}()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		waitGroup.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func main() {
@@ -115,12 +160,16 @@ func main() {
 	service.Init()
 	middleware.SetAuthStateProvider(userAuthStateProvider{service: service.UserSvc})
 
-	// ── 6.5 恢复历史 lifecycle 任务，并启动可恢复的 KB operation consumer ──
+	// ── 6.5 恢复历史 lifecycle 任务，并启动可恢复的 operation consumers ──
 	if err := service.KBSvc.RetryLifecycleTasks(); err != nil {
 		zap.L().Warn("恢复知识库生命周期任务失败", zap.Error(err))
 	}
 	operationCtx, stopOperations := context.WithCancel(context.Background())
-	service.KBOperationConsumer.Start(operationCtx)
+	startOperationConsumers(
+		operationCtx,
+		service.KBOperationConsumer,
+		service.WorkflowOperationConsumer,
+	)
 
 	// ── 7. 注册 JobHandler 并启动调度器 ──────────────────────────────
 	scheduler.Registry.Register("sampleJob", &scheduler.SampleJobHandler{})
@@ -171,8 +220,14 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	stopOperations()
-	service.KBOperationConsumer.Stop()
+	if err := stopOperationConsumers(
+		ctx,
+		stopOperations,
+		service.KBOperationConsumer,
+		service.WorkflowOperationConsumer,
+	); err != nil {
+		zap.L().Error("operation consumer 停止超时", zap.Error(err))
+	}
 	if err := srv.Shutdown(ctx); err != nil {
 		zap.L().Error("HTTP 服务关闭异常", zap.Error(err))
 	}

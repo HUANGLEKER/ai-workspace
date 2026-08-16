@@ -18,6 +18,7 @@ import (
 	"github.com/aiworkspace/backend/pkg/fastapi"
 	minioPkg "github.com/aiworkspace/backend/pkg/minio"
 	redisPkg "github.com/aiworkspace/backend/pkg/redis"
+	"gorm.io/gorm"
 )
 
 // EmbeddingCaller 是 KB 服务对 FastAPI 客户端的最小依赖面（嵌入构建/向量删除）。
@@ -62,6 +63,12 @@ func (minioStore) PresignedURL(ctx context.Context, objectName string, expiry ti
 	return minioPkg.PresignedURL(ctx, objectName, expiry)
 }
 
+var WorkflowOperationConsumer *WorkflowAsyncOperationConsumer
+
+func initWorkflowOperationConsumer(db *gorm.DB, runtime WorkflowRuntimeCaller) {
+	WorkflowOperationConsumer = NewWorkflowAsyncOperationConsumer(db, runtime)
+}
+
 // Init 组装全部 service 单例，必须在 database/redis/fastapi/minio 初始化之后调用。
 func Init() {
 	db := database.DB
@@ -76,6 +83,7 @@ func Init() {
 	AgentSvc = NewAgentService(db, fastapi.Client)
 	AgentTeamSvc = NewAgentTeamService(db, fastapi.Client)
 	WorkflowSvc = NewWorkflowService(db, fastapi.Client)
+	initWorkflowOperationConsumer(db, fastapi.Client)
 	MemorySvc = NewMemoryService(db, fastapi.Client)
 	PromptSvc = NewPromptService(db)
 	ToolSvc = NewToolService(db)

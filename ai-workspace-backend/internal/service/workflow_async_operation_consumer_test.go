@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,6 +73,160 @@ func (f *fakeWorkflowRuntime) requestCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.requests)
+}
+
+func TestInitWorkflowOperationConsumerBuildsProductionConsumer(t *testing.T) {
+	db := newTestDB(t)
+	runtime := &fakeWorkflowRuntime{}
+	original := WorkflowOperationConsumer
+	WorkflowOperationConsumer = nil
+	t.Cleanup(func() { WorkflowOperationConsumer = original })
+
+	initWorkflowOperationConsumer(db, runtime)
+
+	if WorkflowOperationConsumer == nil {
+		t.Fatal("Workflow operation consumer was not initialized")
+	}
+	if WorkflowOperationConsumer.runtime != runtime {
+		t.Fatal("Workflow operation consumer did not retain the Runtime dependency")
+	}
+}
+
+func TestKBAndWorkflowConsumersShareLifecycleWithoutClaimingEachOthersOperations(t *testing.T) {
+	db := newTestDB(t)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The keeper connection retains the shared in-memory database. Leave one
+	// operational connection so SQLite serializes the two consumers' writes.
+	sqlDB.SetMaxOpenConns(2)
+	kbAI := &fakeAI{}
+	kbService := NewKBService(db, kbAI, &fakeStore{})
+	kb := mustCreateKB(t, kbService, userA)
+	document := mustCreateDoc(t, kbService, kb.ID, model.DocStatusPending)
+	payload, err := json.Marshal(map[string]any{
+		"document_id":    strconv.FormatInt(document.ID, 10),
+		"kb_id":          strconv.FormatInt(kb.ID, 10),
+		"file_path":      document.FilePath,
+		"file_name":      document.FileName,
+		"target_version": document.DesiredVersion,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kbOperation, err := repository.NewAsyncOperationRepository(db).CreateOrGet(context.Background(), &model.AsyncOperation{
+		AggregateType:  "KB_DOCUMENT",
+		AggregateID:    document.ID,
+		OperationType:  model.KBOperationDocumentBuild,
+		IdempotencyKey: "joint-lifecycle-kb-build",
+		Payload:        string(payload),
+		MaxAttempts:    1,
+		NextRunAt:      time.Now().Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowRun, workflowOperation := createWorkflowConsumerRun(t, db)
+	workflowRuntime := &fakeWorkflowRuntime{responses: []json.RawMessage{
+		json.RawMessage(`{"status":"SUCCEEDED","checkpoint":{},"steps":[],"output":{}}`),
+	}}
+	kbConsumer := NewKBAsyncOperationConsumer(db, kbService)
+	workflowConsumer := NewWorkflowAsyncOperationConsumer(db, workflowRuntime)
+	root, cancel := context.WithCancel(context.Background())
+	kbConsumer.Start(root)
+	workflowConsumer.Start(root)
+	t.Cleanup(func() {
+		cancel()
+		kbConsumer.Stop()
+		workflowConsumer.Stop()
+	})
+
+	var storedKBOperation model.AsyncOperation
+	var storedWorkflowOperation model.AsyncOperation
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		kbErr := db.First(&storedKBOperation, kbOperation.ID).Error
+		workflowErr := db.First(&storedWorkflowOperation, workflowOperation.ID).Error
+		if kbErr == nil && workflowErr == nil &&
+			storedKBOperation.Status == model.AsyncOperationStatusSucceeded &&
+			storedWorkflowOperation.Status == model.AsyncOperationStatusSucceeded {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if storedKBOperation.Status != model.AsyncOperationStatusSucceeded ||
+		storedWorkflowOperation.Status != model.AsyncOperationStatusSucceeded {
+		var storedDocument model.KbDocument
+		documentErr := db.First(&storedDocument, document.ID).Error
+		t.Fatalf(
+			"operation statuses KB=%s KB error=%q Workflow=%s Workflow error=%q document status=%s document error=%v KB calls=%d",
+			storedKBOperation.Status,
+			storedKBOperation.LastError,
+			storedWorkflowOperation.Status,
+			storedWorkflowOperation.LastError,
+			storedDocument.Status,
+			documentErr,
+			kbAI.callCount(),
+		)
+	}
+
+	cancel()
+	stopped := make(chan struct{})
+	go func() {
+		var waitGroup sync.WaitGroup
+		waitGroup.Add(2)
+		go func() {
+			defer waitGroup.Done()
+			kbConsumer.Stop()
+		}()
+		go func() {
+			defer waitGroup.Done()
+			workflowConsumer.Stop()
+		}()
+		waitGroup.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("both consumers must stop after shared context cancellation")
+	}
+
+	if kbAI.callCount() != 1 {
+		t.Fatalf("KB Runtime calls=%d", kbAI.callCount())
+	}
+	if workflowRuntime.requestCount() != 1 {
+		t.Fatalf("Workflow Runtime calls=%d", workflowRuntime.requestCount())
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, workflowRun.ID).Error; err != nil || storedRun.Status != model.WorkflowRunStatusSucceeded {
+		t.Fatalf("workflow run=%+v err=%v", storedRun, err)
+	}
+}
+
+func TestWorkflowConsumerDoesNotClaimAfterStop(t *testing.T) {
+	db := newTestDB(t)
+	runtime := &fakeWorkflowRuntime{}
+	consumer := NewWorkflowAsyncOperationConsumer(db, runtime)
+	root, cancel := context.WithCancel(context.Background())
+	consumer.Start(root)
+	cancel()
+	consumer.Stop()
+
+	_, operation := createWorkflowConsumerRun(t, db)
+	time.Sleep(workflowOperationPollInterval + 100*time.Millisecond)
+
+	if runtime.requestCount() != 0 {
+		t.Fatalf("Runtime calls after Stop=%d", runtime.requestCount())
+	}
+	var stored model.AsyncOperation
+	if err := db.First(&stored, operation.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != model.AsyncOperationStatusPending {
+		t.Fatalf("operation status after Stop=%s", stored.Status)
+	}
 }
 
 func (f *fakeWorkflowRuntime) lastRequest(t *testing.T) map[string]any {
