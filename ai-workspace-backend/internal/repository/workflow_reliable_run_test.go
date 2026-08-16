@@ -295,6 +295,146 @@ func claimWorkflowOperation(t *testing.T, db *gorm.DB, now time.Time) (*gormWork
 	return repo, run, operation
 }
 
+func TestWorkflowRepositoryTransfersPreparedWriteToCurrentOperation(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	firstLease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), firstLease); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitRuntimeResult(context.Background(), WorkflowRuntimeCommit{
+		Lease: firstLease, RuntimeStatus: "CHECKPOINTED",
+		Checkpoint:    `{"next_node_id":"http-1","prepared_actions":["workflow:1:http-1:a1"]}`,
+		CurrentNodeID: "http-1",
+		Steps: []WorkflowStepCommit{{
+			NodeID: "http-1", NodeType: "http", Attempt: 1, Input: `{}`, InputHash: "sha256:input",
+			ActionKey: "workflow:1:http-1:a1", Capability: "NON_IDEMPOTENT_WRITE",
+			SideEffectStatus: model.WorkflowStepSideEffectIntentRecorded, Status: "PENDING", Output: "null",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resume, err := NewAsyncOperationRepository(db).ClaimDueByTypes(
+		context.Background(), "worker-b", []string{model.WorkflowOperationRunResume}, time.Now().Add(time.Second), time.Now().Add(time.Minute),
+	)
+	if err != nil || resume == nil {
+		t.Fatalf("claim resume=%+v err=%v", resume, err)
+	}
+	resumeLease := WorkflowOperationLease{OperationID: resume.ID, Owner: resume.LeaseOwner, FenceToken: resume.FenceToken, Generation: 2}
+	if _, err := repo.StartClaimedOperation(context.Background(), resumeLease); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.MarkSideEffectExecuting(context.Background(), resumeLease, "http-1", 1, "workflow:1:http-1:a1"); err != nil {
+		t.Fatalf("mark executing: %v", err)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ? AND node_id = ? AND attempt = ?", run.ID, "http-1", 1).First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.OperationID != resume.ID || step.FencingToken != resume.FenceToken || step.SideEffectStatus != model.WorkflowStepSideEffectExecuting {
+		t.Fatalf("transferred step=%+v", step)
+	}
+}
+
+func TestWorkflowRepositoryReconcilesExhaustedOperationAndRun(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Updates(map[string]any{
+		"attempts": operation.MaxAttempts, "lease_until": time.Now().Add(-time.Second),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := repo.ReconcileExhaustedOperations(context.Background(), time.Now(), "workflow lease exhausted")
+	if err != nil || count != 1 {
+		t.Fatalf("reconcile count=%d err=%v", count, err)
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRun.Status != model.WorkflowRunStatusFailed || storedRun.ErrorCode != "OPERATION_LEASE_EXHAUSTED" || storedRun.FinishedAt == nil {
+		t.Fatalf("reconciled run=%+v", storedRun)
+	}
+	var storedOperation model.AsyncOperation
+	if err := db.First(&storedOperation, operation.ID).Error; err != nil || storedOperation.Status != model.AsyncOperationStatusFailed || storedOperation.FinishedAt == nil {
+		t.Fatalf("reconciled operation=%+v err=%v", storedOperation, err)
+	}
+}
+
+func TestWorkflowRepositoryReconcilesExhaustedOperationBeforeRunStarts(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Updates(map[string]any{
+		"attempts": operation.MaxAttempts, "lease_until": time.Now().Add(-time.Second),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := repo.ReconcileExhaustedOperations(context.Background(), time.Now(), "workflow lease exhausted before start")
+	if err != nil || count != 1 {
+		t.Fatalf("reconcile count=%d err=%v", count, err)
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRun.Status != model.WorkflowRunStatusFailed || storedRun.ErrorCode != "OPERATION_LEASE_EXHAUSTED" || storedRun.FinishedAt == nil {
+		t.Fatalf("reconciled pre-start run=%+v", storedRun)
+	}
+}
+
+func TestWorkflowRepositoryReconcilesExhaustedIdempotentWriteAsUnknown(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	now := time.Now().Add(time.Second)
+	repo, run, operation := claimWorkflowOperation(t, db, now)
+	lease := WorkflowOperationLease{OperationID: operation.ID, Owner: operation.LeaseOwner, FenceToken: operation.FenceToken, Generation: run.Generation}
+	if _, err := repo.StartClaimedOperation(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.WorkflowRunStep{
+		RunID: run.ID, OperationID: operation.ID, FencingToken: operation.FenceToken,
+		NodeID: "http-1", NodeType: "http", Attempt: 1, ActionKey: "workflow:1:http-1:a1",
+		Capability: "IDEMPOTENT_WRITE", SideEffectStatus: model.WorkflowStepSideEffectExecuting,
+		Status: model.WorkflowRunStatusRunning,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", operation.ID).Updates(map[string]any{
+		"attempts": operation.MaxAttempts, "lease_until": time.Now().Add(-time.Second),
+		"fence_token": operation.FenceToken + 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := repo.ReconcileExhaustedOperations(context.Background(), time.Now(), "workflow lease exhausted")
+	if err != nil || count != 1 {
+		t.Fatalf("reconcile count=%d err=%v", count, err)
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRun.Status != model.WorkflowRunStatusUnknown || storedRun.ErrorCode != "SIDE_EFFECT_RESULT_UNKNOWN" {
+		t.Fatalf("reconciled run=%+v", storedRun)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ? AND node_id = ?", run.ID, "http-1").First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.Status != model.WorkflowRunStatusUnknown || step.SideEffectStatus != model.WorkflowStepSideEffectUnknown {
+		t.Fatalf("reconciled step=%+v", step)
+	}
+}
+
 func TestWorkflowRepositoryStartsClaimedOperationWithGenerationFence(t *testing.T) {
 	_, db := newReliableWorkflowRepository(t)
 	now := time.Now().Add(time.Second)

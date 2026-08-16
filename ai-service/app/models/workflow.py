@@ -14,6 +14,7 @@ class WorkflowCheckpoint(BaseModel):
     variables: dict[str, Any] = Field(default_factory=dict)
     completed_nodes: list[str] = Field(default_factory=list)
     resume_input: dict[str, Any] = Field(default_factory=dict)
+    prepared_actions: list[str] = Field(default_factory=list)
 
 
 class WorkflowRunRequest(BaseModel):

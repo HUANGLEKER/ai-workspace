@@ -619,6 +619,24 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
             capability=capability,
         )
 
+        if (
+            capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}
+            and node_action_key not in checkpoint.prepared_actions
+        ):
+            step.status = "PENDING"
+            step.side_effect_status = "INTENT_RECORDED"
+            return WorkflowRunResponse(
+                status="CHECKPOINTED",
+                checkpoint=WorkflowCheckpoint(
+                    next_node_id=node_id,
+                    variables=dict(variables),
+                    completed_nodes=completed_nodes,
+                    resume_input=checkpoint.resume_input,
+                    prepared_actions=[*checkpoint.prepared_actions, node_action_key],
+                ),
+                steps=[step],
+            )
+
         if node_type == "wait":
             wake_at = _wait_until(node)
             step.output = {"wake_at": wake_at.isoformat()}
@@ -677,7 +695,32 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
             output = await _run_node(
                 node, variables, req.model, memory_prompt, request_headers=request_headers
             )
-        except httpx.TimeoutException as exc:
+        except Exception as exc:
+            if (
+                capability not in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}
+                and not isinstance(exc, httpx.TimeoutException)
+            ):
+                raise
+            error_code = (
+                "NODE_TIMEOUT"
+                if isinstance(exc, httpx.TimeoutException)
+                else "NODE_EXECUTION_ERROR"
+            )
+            if capability == "IDEMPOTENT_WRITE":
+                step.status = "PENDING"
+                step.side_effect_status = "EXECUTING"
+                step.error = str(exc)
+                return WorkflowRunResponse(
+                    status="CHECKPOINTED",
+                    checkpoint=WorkflowCheckpoint(
+                        next_node_id=node_id,
+                        variables=dict(variables),
+                        completed_nodes=completed_nodes,
+                        resume_input=checkpoint.resume_input,
+                        prepared_actions=list(checkpoint.prepared_actions),
+                    ),
+                    steps=[step],
+                )
             step.status = "UNKNOWN" if capability == "NON_IDEMPOTENT_WRITE" else "FAILED"
             step.side_effect_status = (
                 "UNKNOWN"
@@ -694,7 +737,7 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
                     ),
                     steps=steps,
                     error={
-                        "code": "NODE_TIMEOUT",
+                        "code": error_code,
                         "message": str(exc),
                         "retryable": False,
                         "side_effect": "UNKNOWN",
@@ -719,7 +762,7 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
         variables["_last"] = output
         step.output = output
         if capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}:
-            step.side_effect_status = "CONFIRMED"
+            step.side_effect_status = "SUCCEEDED"
         steps.append(step)
         completed.add(node_id)
         completed_nodes.append(node_id)

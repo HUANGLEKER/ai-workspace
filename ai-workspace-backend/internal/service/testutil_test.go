@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,10 +19,13 @@ import (
 	"github.com/aiworkspace/backend/internal/model"
 )
 
+var testDBSequence atomic.Uint64
+
 // newTestDB 构造 sqlite 内存库并迁移测试涉及的表，无需任何外部基础设施
 func newTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+	dsn := fmt.Sprintf("file:service-test-%d?mode=memory&cache=shared", testDBSequence.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		Logger: gormLogger.Default.LogMode(gormLogger.Silent),
 	})
 	if err != nil {
@@ -46,7 +50,15 @@ func newTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("获取 sqlite 连接失败: %v", err)
 	}
-	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxOpenConns(4)
+	keeper, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("保留 sqlite 内存库连接失败: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = keeper.Close()
+		_ = sqlDB.Close()
+	})
 	return db
 }
 

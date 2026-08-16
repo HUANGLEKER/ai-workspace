@@ -81,6 +81,9 @@ type ReliableWorkflowRepository interface {
 	ListRunSteps(ctx context.Context, runID, userID int64) ([]model.WorkflowRunStep, error)
 	ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error)
 	StartClaimedOperation(ctx context.Context, lease WorkflowOperationLease) (*model.WorkflowRun, error)
+	MarkSideEffectExecuting(ctx context.Context, lease WorkflowOperationLease, nodeID string, attempt int, actionKey string) error
+	CommitSideEffectUnknown(ctx context.Context, lease WorkflowOperationLease, nodeID string, attempt int, actionKey, checkpoint, errorCode, errorMsg string) (*model.WorkflowRun, error)
+	ReconcileExhaustedOperations(ctx context.Context, now time.Time, lastError string) (int64, error)
 	CommitRuntimeResult(ctx context.Context, commit WorkflowRuntimeCommit) (*model.WorkflowRun, error)
 	CancelRun(ctx context.Context, runID, userID int64) (*model.WorkflowRun, error)
 	DecideApproval(ctx context.Context, approvalID, approverID int64, approved bool, comment string) (*model.WorkflowRun, error)
@@ -237,6 +240,200 @@ func (r *gormWorkflowReliableRunRepository) StartClaimedOperation(ctx context.Co
 		return nil
 	})
 	return run, err
+}
+
+func (r *gormWorkflowReliableRunRepository) MarkSideEffectExecuting(ctx context.Context, lease WorkflowOperationLease, nodeID string, attempt int, actionKey string) error {
+	if nodeID == "" || attempt <= 0 || actionKey == "" {
+		return common.ErrConflict("工作流副作用 intent 信息不完整")
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		operation, err := lockWorkflowOperation(tx, lease)
+		if err != nil {
+			return err
+		}
+		run, err := lockWorkflowRunByOperation(tx, operation, lease.Generation)
+		if err != nil {
+			return err
+		}
+		if run.Status != model.WorkflowRunStatusRunning {
+			return common.ErrConflict("工作流运行状态不可执行副作用")
+		}
+		result := tx.Model(&model.WorkflowRunStep{}).
+			Where("run_id = ? AND node_id = ? AND attempt = ? AND action_key = ? AND capability IN ?", run.ID, nodeID, attempt, actionKey,
+				[]string{"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}).
+			Where("side_effect_status = ? OR (side_effect_status = ? AND capability = ?)",
+				model.WorkflowStepSideEffectIntentRecorded, model.WorkflowStepSideEffectExecuting, "IDEMPOTENT_WRITE").
+			Updates(map[string]any{
+				"operation_id":       operation.ID,
+				"fencing_token":      operation.FenceToken,
+				"side_effect_status": model.WorkflowStepSideEffectExecuting,
+				"status":             model.WorkflowRunStatusRunning,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("工作流副作用 intent 不存在或已执行")
+		}
+		return nil
+	})
+}
+
+func (r *gormWorkflowReliableRunRepository) CommitSideEffectUnknown(ctx context.Context, lease WorkflowOperationLease, nodeID string, attempt int, actionKey, checkpoint, errorCode, errorMsg string) (*model.WorkflowRun, error) {
+	var committed *model.WorkflowRun
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		operation, err := lockWorkflowOperation(tx, lease)
+		if err != nil {
+			return err
+		}
+		run, err := lockWorkflowRunByOperation(tx, operation, lease.Generation)
+		if err != nil {
+			return err
+		}
+		if run.Status != model.WorkflowRunStatusRunning {
+			return common.ErrConflict("工作流运行状态不可提交未知副作用")
+		}
+		stepUpdate := tx.Model(&model.WorkflowRunStep{}).
+			Where("run_id = ? AND node_id = ? AND attempt = ? AND action_key = ? AND capability IN ? AND side_effect_status = ?",
+				run.ID, nodeID, attempt, actionKey, []string{"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}, model.WorkflowStepSideEffectExecuting).
+			Updates(map[string]any{
+				"operation_id": operation.ID, "fencing_token": operation.FenceToken,
+				"side_effect_status": model.WorkflowStepSideEffectUnknown,
+				"status":             model.WorkflowRunStatusUnknown, "error_msg": errorMsg,
+			})
+		if stepUpdate.Error != nil {
+			return stepUpdate.Error
+		}
+		if stepUpdate.RowsAffected != 1 {
+			return common.ErrConflict("待收敛的写副作用不存在")
+		}
+		now := time.Now()
+		runUpdate := tx.Model(&model.WorkflowRun{}).
+			Where("id = ? AND generation = ? AND status = ?", run.ID, lease.Generation, model.WorkflowRunStatusRunning).
+			Updates(map[string]any{
+				"status": model.WorkflowRunStatusUnknown, "checkpoint": checkpoint,
+				"current_node_id": nodeID, "error_code": errorCode, "error_msg": errorMsg, "finished_at": now,
+			})
+		if runUpdate.Error != nil {
+			return runUpdate.Error
+		}
+		if runUpdate.RowsAffected != 1 {
+			return common.ErrConflict("工作流 generation 或状态已变化")
+		}
+		if _, err := appendWorkflowRunEvent(tx, run.ID, "RUN_UNKNOWN", map[string]any{
+			"generation": run.Generation, "status": model.WorkflowRunStatusUnknown, "error_code": errorCode,
+		}); err != nil {
+			return err
+		}
+		if err := finishWorkflowOperation(tx, operation, model.WorkflowRunStatusUnknown); err != nil {
+			return err
+		}
+		if err := tx.First(run, run.ID).Error; err != nil {
+			return err
+		}
+		committed = run
+		return nil
+	})
+	return committed, err
+}
+
+func workflowRunCanReconcileExhausted(operationType, status string) bool {
+	switch operationType {
+	case model.WorkflowOperationRunDispatch:
+		return status == model.WorkflowRunStatusPending || status == model.WorkflowRunStatusDispatching || status == model.WorkflowRunStatusRunning
+	case model.WorkflowOperationRunResume:
+		return status == model.WorkflowRunStatusDispatching || status == model.WorkflowRunStatusRunning
+	case model.WorkflowOperationRunWake:
+		return status == model.WorkflowRunStatusWaiting || status == model.WorkflowRunStatusDispatching || status == model.WorkflowRunStatusRunning
+	default:
+		return false
+	}
+}
+
+func (r *gormWorkflowReliableRunRepository) ReconcileExhaustedOperations(ctx context.Context, now time.Time, lastError string) (int64, error) {
+	var reconciled int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var operations []model.AsyncOperation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("aggregate_type = ? AND operation_type IN ? AND status = ? AND attempts >= max_attempts AND lease_until <= ?",
+				model.AsyncAggregateWorkflowRun, []string{model.WorkflowOperationRunDispatch, model.WorkflowOperationRunResume, model.WorkflowOperationRunWake},
+				model.AsyncOperationStatusRunning, now).
+			Find(&operations).Error; err != nil {
+			return err
+		}
+		for index := range operations {
+			operation := &operations[index]
+			var payload workflowOperationPayload
+			if err := json.Unmarshal([]byte(operation.Payload), &payload); err != nil {
+				return err
+			}
+			var run model.WorkflowRun
+			runErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, operation.AggregateID).Error
+			if runErr != nil && !errors.Is(runErr, gorm.ErrRecordNotFound) {
+				return runErr
+			}
+			if runErr == nil && run.Generation == payload.Generation && workflowRunCanReconcileExhausted(operation.OperationType, run.Status) {
+				var uncertainWrites int64
+				uncertainWriteWhere := "run_id = ? AND operation_id = ? AND capability IN ? AND side_effect_status = ?"
+				uncertainWriteArgs := []any{
+					run.ID, operation.ID,
+					[]string{"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}, model.WorkflowStepSideEffectExecuting,
+				}
+				if err := tx.Model(&model.WorkflowRunStep{}).
+					Where(uncertainWriteWhere, uncertainWriteArgs...).
+					Count(&uncertainWrites).Error; err != nil {
+					return err
+				}
+				runStatus := model.WorkflowRunStatusFailed
+				errorCode := "OPERATION_LEASE_EXHAUSTED"
+				if uncertainWrites > 0 {
+					runStatus = model.WorkflowRunStatusUnknown
+					errorCode = "SIDE_EFFECT_RESULT_UNKNOWN"
+					stepResult := tx.Model(&model.WorkflowRunStep{}).
+						Where(uncertainWriteWhere, uncertainWriteArgs...).
+						Updates(map[string]any{
+							"side_effect_status": model.WorkflowStepSideEffectUnknown,
+							"status":             model.WorkflowRunStatusUnknown,
+							"error_msg":          lastError,
+						})
+					if stepResult.Error != nil {
+						return stepResult.Error
+					}
+					if stepResult.RowsAffected != uncertainWrites {
+						return common.ErrConflict("工作流耗尽副作用状态已变化")
+					}
+				}
+				result := tx.Model(&model.WorkflowRun{}).
+					Where("id = ? AND generation = ? AND status = ?", run.ID, payload.Generation, run.Status).
+					Updates(map[string]any{"status": runStatus, "error_code": errorCode, "error_msg": lastError, "finished_at": now})
+				if result.Error != nil {
+					return result.Error
+				}
+				if result.RowsAffected != 1 {
+					return common.ErrConflict("工作流耗尽状态已变化")
+				}
+				if _, err := appendWorkflowRunEvent(tx, run.ID, "RUN_"+runStatus, map[string]any{
+					"generation": run.Generation, "status": runStatus, "error_code": errorCode,
+				}); err != nil {
+					return err
+				}
+			}
+			result := tx.Model(&model.AsyncOperation{}).
+				Where("id = ? AND status = ? AND fence_token = ?", operation.ID, model.AsyncOperationStatusRunning, operation.FenceToken).
+				Updates(map[string]any{
+					"status": model.AsyncOperationStatusFailed, "last_error": lastError,
+					"lease_owner": "", "lease_until": nil, "finished_at": now,
+				})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 1 {
+				reconciled++
+			}
+		}
+		return nil
+	})
+	return reconciled, err
 }
 
 func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Context, commit WorkflowRuntimeCommit) (*model.WorkflowRun, error) {

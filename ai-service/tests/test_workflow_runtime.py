@@ -164,6 +164,16 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             checkpoint=checkpoint or {},
         )
 
+    async def _run_prepared_write(self, definition):
+        from app.workflow.service import run_workflow
+
+        prepared = await run_workflow(self._reliable_request(definition))
+        self.assertEqual(prepared.status, "CHECKPOINTED")
+        self.assertTrue(prepared.checkpoint.prepared_actions)
+        return await run_workflow(
+            self._reliable_request(definition, checkpoint=prepared.checkpoint)
+        )
+
     async def test_wait_returns_checkpoint_without_sleeping(self):
         from app.workflow.service import run_workflow
 
@@ -306,7 +316,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status.return_value = None
 
         with patch("httpx.AsyncClient.request", new=AsyncMock(return_value=response)) as request:
-            result = await run_workflow(self._reliable_request(definition))
+            result = await self._run_prepared_write(definition)
 
         self.assertEqual(result.status, "CHECKPOINTED")
         self.assertEqual(result.checkpoint.next_node_id, "after-write")
@@ -316,6 +326,33 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             request.await_args.kwargs["headers"],
             {"Idempotency-Key": "workflow:123:http-1:a1"},
         )
+
+    async def test_non_idempotent_write_requires_persisted_intent_before_execution(self):
+        from app.workflow.service import run_workflow
+
+        definition = {
+            "nodes": [
+                {"id": "start", "type": "start", "data": {}},
+                {
+                    "id": "http-1",
+                    "type": "http",
+                    "data": {"method": "POST", "url": "https://example.test/write"},
+                },
+            ],
+            "edges": [{"source": "start", "target": "http-1"}],
+        }
+
+        with patch("httpx.AsyncClient.request", new=AsyncMock()) as request:
+            prepared = await run_workflow(self._reliable_request(definition))
+
+        self.assertEqual(prepared.status, "CHECKPOINTED")
+        self.assertEqual(prepared.checkpoint.next_node_id, "http-1")
+        self.assertEqual(
+            prepared.checkpoint.prepared_actions,
+            ["workflow:123:http-1:a1"],
+        )
+        self.assertEqual(prepared.steps[-1].side_effect_status, "INTENT_RECORDED")
+        request.assert_not_awaited()
 
     async def test_non_idempotent_timeout_returns_unknown(self):
         import httpx
@@ -338,12 +375,76 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "httpx.AsyncClient.request",
             new=AsyncMock(side_effect=httpx.TimeoutException("result unknown")),
         ):
-            result = await run_workflow(self._reliable_request(definition))
+            result = await self._run_prepared_write(definition)
 
         self.assertEqual(result.status, "UNKNOWN")
         self.assertEqual(result.steps[-1].capability, "NON_IDEMPOTENT_WRITE")
         self.assertEqual(result.steps[-1].side_effect_status, "UNKNOWN")
         self.assertEqual(result.error.side_effect, "UNKNOWN")
+
+    async def test_non_idempotent_http_status_error_returns_unknown(self):
+        import httpx
+
+        definition = {
+            "nodes": [
+                {"id": "start", "type": "start", "data": {}},
+                {
+                    "id": "http-1",
+                    "type": "http",
+                    "data": {"method": "POST", "url": "https://example.test/write"},
+                },
+            ],
+            "edges": [{"source": "start", "target": "http-1"}],
+        }
+        request = httpx.Request("POST", "https://example.test/write")
+        response = httpx.Response(500, request=request)
+        error = httpx.HTTPStatusError(
+            "write response rejected",
+            request=request,
+            response=response,
+        )
+
+        with patch(
+            "httpx.AsyncClient.request",
+            new=AsyncMock(side_effect=error),
+        ):
+            result = await self._run_prepared_write(definition)
+
+        self.assertEqual(result.status, "UNKNOWN")
+        self.assertEqual(result.steps[-1].status, "UNKNOWN")
+        self.assertEqual(result.steps[-1].side_effect_status, "UNKNOWN")
+        self.assertEqual(result.error.side_effect, "UNKNOWN")
+
+    async def test_idempotent_connect_error_returns_recoverable_checkpoint(self):
+        import httpx
+
+        definition = {
+            "nodes": [
+                {"id": "start", "type": "start", "data": {}},
+                {
+                    "id": "http-1",
+                    "type": "http",
+                    "data": {
+                        "method": "POST",
+                        "url": "https://example.test/write",
+                        "idempotent": True,
+                    },
+                },
+            ],
+            "edges": [{"source": "start", "target": "http-1"}],
+        }
+        request = httpx.Request("POST", "https://example.test/write")
+
+        with patch(
+            "httpx.AsyncClient.request",
+            new=AsyncMock(side_effect=httpx.ConnectError("connection lost", request=request)),
+        ):
+            result = await self._run_prepared_write(definition)
+
+        self.assertEqual(result.status, "CHECKPOINTED")
+        self.assertEqual(result.checkpoint.next_node_id, "http-1")
+        self.assertEqual(result.steps[-1].status, "PENDING")
+        self.assertEqual(result.steps[-1].side_effect_status, "EXECUTING")
 
     async def test_get_http_node_is_read_only(self):
         from app.workflow.service import run_workflow
@@ -397,7 +498,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "httpx.AsyncClient.request",
             new=AsyncMock(side_effect=httpx.TimeoutException("result unknown")),
         ) as request:
-            result = await run_workflow(self._reliable_request(definition))
+            result = await self._run_prepared_write(definition)
 
         self.assertEqual(result.status, "UNKNOWN")
         self.assertEqual(result.steps[-1].capability, "NON_IDEMPOTENT_WRITE")
@@ -425,7 +526,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status.return_value = None
 
         with patch("httpx.AsyncClient.request", new=AsyncMock(return_value=response)):
-            result = await run_workflow(self._reliable_request(definition))
+            result = await self._run_prepared_write(definition)
 
         self.assertEqual(result.status, "SUCCEEDED")
         self.assertIsNone(result.checkpoint.next_node_id)
@@ -457,7 +558,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status.return_value = None
 
         with patch("httpx.AsyncClient.request", new=AsyncMock(return_value=response)):
-            checkpointed = await run_workflow(self._reliable_request(definition))
+            checkpointed = await self._run_prepared_write(definition)
         resumed = await run_workflow(
             self._reliable_request(definition, checkpoint=checkpointed.checkpoint)
         )
@@ -541,7 +642,7 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(resumed.status, "SUCCEEDED")
                 self.assertIsNone(resumed.checkpoint.next_node_id)
 
-    async def test_idempotent_retry_timeout_keeps_structured_unknown_side_effect(self):
+    async def test_idempotent_retry_timeout_returns_recoverable_checkpoint(self):
         import httpx
 
         from app.workflow.service import run_workflow
@@ -573,13 +674,16 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "httpx.AsyncClient.request",
             new=AsyncMock(side_effect=httpx.TimeoutException("result unknown")),
         ) as request:
-            result = await run_workflow(self._reliable_request(definition))
+            result = await self._run_prepared_write(definition)
 
-        self.assertEqual(result.status, "FAILED")
-        self.assertEqual(result.error.code, "NODE_TIMEOUT")
-        self.assertTrue(result.error.retryable)
-        self.assertEqual(result.error.side_effect, "UNKNOWN")
-        self.assertEqual(result.steps[-1].side_effect_status, "UNKNOWN")
+        self.assertEqual(result.status, "CHECKPOINTED")
+        self.assertEqual(result.checkpoint.next_node_id, "retry-write")
+        self.assertEqual(
+            result.checkpoint.prepared_actions,
+            ["workflow:123:retry-write:a1"],
+        )
+        self.assertEqual(result.steps[-1].status, "PENDING")
+        self.assertEqual(result.steps[-1].side_effect_status, "EXECUTING")
         self.assertEqual(request.await_count, 3)
 
     async def test_reserved_end_cursor_cannot_be_used_as_node_id(self):

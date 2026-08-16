@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,6 +253,22 @@ func TestPostForDataPropagatesRequestID(t *testing.T) {
 	ctx := reqid.With(context.Background(), "rid-api-upgrade")
 	if _, err := client.PostForData(ctx, "/memory/search", map[string]string{"q": "hello"}); err != nil {
 		t.Fatalf("PostForData returned error: %v", err)
+	}
+}
+
+func TestPostForDataOnceDoesNotRetryTransientHTTPError(t *testing.T) {
+	var calls atomic.Int32
+	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+
+	_, err := client.PostForDataOnce(context.Background(), "/workflow/run", map[string]string{"input": "run"})
+	if err == nil {
+		t.Fatal("PostForDataOnce returned nil error")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d want=1", calls.Load())
 	}
 }
 

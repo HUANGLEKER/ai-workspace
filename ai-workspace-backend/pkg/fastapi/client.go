@@ -141,6 +141,17 @@ func newTLSTransport(cfg config.FastAPITLSConfig, responseHeaderTimeout time.Dur
 	}, nil
 }
 
+// PostForDataOnce 发起一次不自动重试的 JSON POST，解包 data 字段后返回原始 JSON。
+// 适用于可能包含外部副作用、必须由上层 operation 决定是否重放的调用。
+func (c *fastapiClient) PostForDataOnce(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("序列化请求体失败: %w", err)
+	}
+	resp, err := c.doJSONOnce(ctx, c.httpClient, http.MethodPost, path, data)
+	return c.decodeDataResponse(path, resp, err)
+}
+
 // PostForData 发起一次性 JSON POST，解包 data 字段后返回原始 JSON。
 // 适用于 Agent/Workflow 运行等需要完整响应体的场景。
 func (c *fastapiClient) PostForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
