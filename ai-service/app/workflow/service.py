@@ -1,25 +1,57 @@
-"""工作流业务逻辑：委托 engine 执行画布序列化的 definition 图。
+"""工作流业务逻辑：委托 engine 执行画布定义或可靠 checkpoint operation。"""
+from app.models.workflow import (
+    LegacyWorkflowRunRequest,
+    LegacyWorkflowRunResponse,
+    WorkflowRunRequest,
+    WorkflowRunResponse,
+    WorkflowRuntimeError,
+)
+from app.workflow.engine import WorkflowExecutionError, run_definition, run_reliable_definition
 
-definition 为空时 engine 回退为默认单节点（取 prompt 调 LLM），保持向后兼容。
-"""
-from app.models.workflow import WorkflowRunRequest, WorkflowRunResponse
-from app.workflow.engine import run_definition
 
+async def run_workflow(
+    req: WorkflowRunRequest | LegacyWorkflowRunRequest,
+) -> WorkflowRunResponse | LegacyWorkflowRunResponse:
+    """执行可靠 operation；迁移期间兼容旧同步运行请求。"""
+    if isinstance(req, LegacyWorkflowRunRequest):
+        try:
+            outputs = await run_definition(
+                req.definition or "", req.inputs, req.model, req.memory_context
+            )
+            return LegacyWorkflowRunResponse(
+                session_id=req.session_id,
+                workflow_id=req.workflow_id,
+                outputs=outputs,
+                status="completed",
+            )
+        except Exception as exc:
+            return LegacyWorkflowRunResponse(
+                session_id=req.session_id,
+                workflow_id=req.workflow_id,
+                outputs={"error": str(exc)},
+                status="failed",
+            )
 
-async def run_workflow(req: WorkflowRunRequest) -> WorkflowRunResponse:
-    """执行工作流：按 definition 图运行（空则回退默认单节点）；异常转 failed 状态。"""
     try:
-        outputs = await run_definition(req.definition or "", req.inputs, req.model, req.memory_context)
+        return await run_reliable_definition(req)
+    except WorkflowExecutionError as exc:
         return WorkflowRunResponse(
-            session_id=req.session_id,
-            workflow_id=req.workflow_id,
-            outputs=outputs,
-            status="completed",
+            status="FAILED",
+            checkpoint=req.checkpoint,
+            error=WorkflowRuntimeError(
+                code=exc.code,
+                message=str(exc),
+                retryable=exc.retryable,
+                side_effect=exc.side_effect,
+                node_id=exc.node_id,
+            ),
         )
-    except Exception as e:  # 任意环节失败均不向上抛出，统一转为 failed 状态响应，由调用方决策重试策略
+    except Exception as exc:
         return WorkflowRunResponse(
-            session_id=req.session_id,
-            workflow_id=req.workflow_id,
-            outputs={"error": str(e)},
-            status="failed",
+            status="FAILED",
+            checkpoint=req.checkpoint,
+            error=WorkflowRuntimeError(
+                code="RUNTIME_ERROR",
+                message=str(exc),
+            ),
         )

@@ -12,7 +12,7 @@ from app.evaluation.metrics import calculate_contains_match, calculate_exact_mat
 from app.llm.provider import get_chat_llm
 from app.models.agent import AgentRunRequest
 from app.models.rag import RagChatRequest
-from app.models.workflow import WorkflowRunRequest
+from app.models.workflow import LegacyWorkflowRunRequest
 from app.rag.service import stream_rag_chat
 from app.workflow.service import run_workflow
 
@@ -154,7 +154,7 @@ async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any])
 
 
 async def _invoke_workflow(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any]]:
-    req = WorkflowRunRequest(
+    req = LegacyWorkflowRunRequest(
         workflow_id=str(target_id),
         session_id=str(config.get("session_id") or "eval"),
         inputs=case_input if isinstance(case_input, dict) else {"input": case_input},

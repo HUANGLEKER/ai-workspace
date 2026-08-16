@@ -22,8 +22,10 @@ definition schema:
 import ast
 import asyncio
 import copy
+import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -33,9 +35,89 @@ from app.llm.provider import get_chat_llm
 from app.config.settings import settings
 from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
+from app.models.workflow import (
+    WorkflowApprovalResult,
+    WorkflowCheckpoint,
+    WorkflowRunRequest,
+    WorkflowRunResponse,
+    WorkflowStepResult,
+)
 
-_VAR_RE = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
+_VAR_RE = re.compile(r"\{\{\s*([\w.-]+)\s*\}\}")
 MAX_NODES = 50  # 单次执行节点数上限，防御异常大图
+_UNSUPPORTED_RELIABLE_NODES = {"loop", "parallel", "join"}
+_END_CURSOR = "__workflow_end__"
+
+
+class WorkflowExecutionError(Exception):
+    """可转换为可靠 Runtime 结构化错误的执行异常。"""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        node_id: str | None = None,
+        *,
+        retryable: bool = False,
+        side_effect: str = "NONE",
+    ):
+        super().__init__(message)
+        self.code = code
+        self.node_id = node_id
+        self.retryable = retryable
+        self.side_effect = side_effect
+
+
+def _canonical_hash(value: Any) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return f"sha256:{hashlib.sha256(encoded.encode()).hexdigest()}"
+
+
+def validate_definition_hash(definition: dict[str, Any], expected_hash: str) -> None:
+    if _canonical_hash(definition) != expected_hash:
+        raise WorkflowExecutionError("CHECKPOINT_CONFLICT", "工作流 definition hash 不匹配")
+
+
+def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
+    for node in definition.get("nodes") or []:
+        node_id = str(node.get("id") or "")
+        if node_id == _END_CURSOR:
+            raise WorkflowExecutionError(
+                "INVALID_DEFINITION",
+                f"节点 ID {_END_CURSOR} 为 Runtime 保留值",
+                node_id,
+            )
+        if _node_type(node) in _UNSUPPORTED_RELIABLE_NODES:
+            raise WorkflowExecutionError(
+                "UNSUPPORTED_CONTROL_FLOW",
+                f"可靠模式不支持 {_node_type(node)} 节点",
+                str(node.get("id") or "") or None,
+            )
+
+
+def node_capability(node: dict[str, Any]) -> str:
+    """分类节点的可重放能力；写操作仅在显式声明时视为幂等。"""
+    node_type = _node_type(node)
+    data = node.get("data") or {}
+    if node_type == "retry":
+        child = data.get("node")
+        if isinstance(child, dict):
+            return node_capability(child)
+        return "PURE"
+    if node_type in {"http", "webhook"}:
+        method = str(data.get("method") or ("POST" if node_type == "webhook" else "GET")).upper()
+        if method in {"GET", "HEAD"}:
+            return "READ_ONLY"
+        if data.get("idempotent") is True:
+            return "IDEMPOTENT_WRITE"
+        return "NON_IDEMPOTENT_WRITE"
+    if node_type == "agent":
+        return "NON_IDEMPOTENT_WRITE"
+    return "PURE"
+
+
+def action_key(run_id: str, node_id: str, attempt: int) -> str:
+    return f"workflow:{run_id}:{node_id}:a{attempt}"
 
 
 def _render(template: str, vars: dict[str, Any]) -> str:
@@ -165,7 +247,13 @@ def _topo_order(nodes: list[dict], edges: list[dict]) -> list[str]:
     return order
 
 
-async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_prompt: str = "") -> Any:
+async def _run_node(
+    node: dict,
+    vars: dict[str, Any],
+    model: str | None,
+    memory_prompt: str = "",
+    request_headers: dict[str, str] | None = None,
+) -> Any:
     """执行单个节点，返回其输出文本。"""
     ntype = _node_type(node)
     data = node.get("data") or {}
@@ -191,14 +279,21 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_
         body_tpl = data.get("body")
         async with httpx.AsyncClient(timeout=30.0) as client:
             if method == "GET":
-                resp = await client.get(url)
+                resp = await client.get(url, headers=request_headers)
             else:
                 payload = _render(str(body_tpl), vars) if body_tpl else None
                 # body 模板渲染后若是合法 JSON 则按 JSON 发送，否则按原始文本
                 try:
-                    resp = await client.request(method, url, json=json.loads(payload) if payload else None)
+                    resp = await client.request(
+                        method,
+                        url,
+                        json=json.loads(payload) if payload else None,
+                        headers=request_headers,
+                    )
                 except (json.JSONDecodeError, TypeError):
-                    resp = await client.request(method, url, content=payload)
+                    resp = await client.request(
+                        method, url, content=payload, headers=request_headers
+                    )
             resp.raise_for_status()
             return resp.text[:4000]
 
@@ -274,17 +369,34 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_
         child = data.get("node")
         if not isinstance(child, dict):
             raise ValueError("retry 节点需要 data.node 子节点")
+        child_capability = node_capability(child)
+        if child_capability == "NON_IDEMPOTENT_WRITE":
+            return await _run_node(
+                child,
+                {**vars, "attempt": 1},
+                model,
+                memory_prompt,
+                request_headers=request_headers,
+            )
         max_retries = int(data.get("maxRetries") or data.get("max_retries") or 0)
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 2):
             retry_vars = {**vars, "attempt": attempt}
             try:
-                output = await _run_node(child, retry_vars, model, memory_prompt)
+                output = await _run_node(
+                    child,
+                    retry_vars,
+                    model,
+                    memory_prompt,
+                    request_headers=request_headers,
+                )
                 return {"output": output, "retry_count": attempt - 1}
             except Exception as exc:
                 last_error = exc
                 if attempt > max_retries:
                     break
+        if isinstance(last_error, httpx.TimeoutException):
+            raise last_error
         raise ValueError(f"retry 节点失败: {last_error}")
 
     if ntype == "wait":
@@ -306,7 +418,12 @@ async def _run_node(node: dict, vars: dict[str, Any], model: str | None, memory_
         payload_tpl = str(data.get("payload") or data.get("body") or "{}")
         payload = _json_or_text(_render(payload_tpl, vars))
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.request(str(data.get("method") or "POST").upper(), url, json=payload)
+            resp = await client.request(
+                str(data.get("method") or "POST").upper(),
+                url,
+                json=payload,
+                headers=request_headers,
+            )
             resp.raise_for_status()
             return {
                 "status_code": getattr(resp, "status_code", 200) or 200,
@@ -386,6 +503,243 @@ def _next_node_id(node: dict, output: Any, outgoing: list[dict]) -> str | None:
         return default_target or outgoing[0].get("target")
 
     return outgoing[0].get("target")
+
+
+def _reliable_checkpoint(
+    next_node_id: str | None,
+    variables: dict[str, Any],
+    completed_nodes: list[str],
+    resume_input: dict[str, Any],
+) -> WorkflowCheckpoint:
+    return WorkflowCheckpoint(
+        next_node_id=next_node_id,
+        variables=dict(variables),
+        completed_nodes=completed_nodes,
+        resume_input=resume_input,
+    )
+
+
+def _wait_until(node: dict[str, Any]) -> datetime:
+    data = node.get("data") or {}
+    raw_wake_at = data.get("wakeAt") or data.get("wake_at")
+    if raw_wake_at:
+        try:
+            wake_at = datetime.fromisoformat(str(raw_wake_at).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise WorkflowExecutionError(
+                "INVALID_WAIT", "wait 节点 wake_at 无效", str(node.get("id") or "") or None
+            ) from exc
+        return wake_at if wake_at.tzinfo else wake_at.replace(tzinfo=timezone.utc)
+    try:
+        seconds = float(data.get("seconds") or data.get("delaySeconds") or 0)
+    except (TypeError, ValueError) as exc:
+        raise WorkflowExecutionError(
+            "INVALID_WAIT", "wait 节点 duration 无效", str(node.get("id") or "") or None
+        ) from exc
+    return datetime.now(timezone.utc) + timedelta(seconds=max(seconds, 0))
+
+
+async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunResponse:
+    """从 Gateway 提供的 checkpoint 执行到下一个可靠持久化边界。"""
+    validate_definition_hash(req.definition, req.definition_hash)
+    validate_reliable_control_flow(req.definition)
+
+    nodes = req.definition.get("nodes") or []
+    if not nodes:
+        raise WorkflowExecutionError("INVALID_DEFINITION", "可靠工作流 definition 缺少节点")
+    if len(nodes) > MAX_NODES:
+        raise WorkflowExecutionError("INVALID_DEFINITION", f"节点数超过上限 {MAX_NODES}")
+
+    edges = req.definition.get("edges") or []
+    node_map = {str(node["id"]): node for node in nodes}
+    _topo_order(nodes, edges)
+    outgoing: dict[str, list[dict]] = {node_id: [] for node_id in node_map}
+    for edge in edges:
+        source, target = edge.get("source"), edge.get("target")
+        if source in node_map and target in node_map:
+            outgoing[source].append(edge)
+
+    checkpoint = req.checkpoint
+    user_input = req.inputs.get("input") or req.inputs.get("prompt") or ""
+    memory_prompt = format_memory_context(req.memory_context)
+    variables = {
+        "input": user_input,
+        "prompt": user_input,
+        "memory": memory_prompt,
+        **req.inputs,
+        **checkpoint.variables,
+    }
+    if checkpoint.resume_input:
+        variables["resume_input"] = checkpoint.resume_input
+        variables.update(checkpoint.resume_input)
+
+    completed_nodes = list(dict.fromkeys(checkpoint.completed_nodes))
+    completed = set(completed_nodes)
+    current = checkpoint.next_node_id or _entry_node_id(nodes, edges)
+    steps: list[WorkflowStepResult] = []
+    last_output = variables.get("_last", "")
+
+    for _ in range(MAX_NODES):
+        if current == _END_CURSOR:
+            return WorkflowRunResponse(
+                status="SUCCEEDED",
+                checkpoint=_reliable_checkpoint(
+                    None, variables, completed_nodes, checkpoint.resume_input
+                ),
+                steps=steps,
+                output=last_output,
+            )
+        if not current:
+            return WorkflowRunResponse(
+                status="SUCCEEDED",
+                checkpoint=_reliable_checkpoint(None, variables, completed_nodes, checkpoint.resume_input),
+                steps=steps,
+                output=last_output,
+            )
+        if current not in node_map:
+            raise WorkflowExecutionError("CHECKPOINT_CONFLICT", "checkpoint 指向不存在的节点", current)
+        if current in completed:
+            raise WorkflowExecutionError("CHECKPOINT_CONFLICT", "checkpoint 将已完成节点设为下一节点", current)
+
+        node = node_map[current]
+        node_id = current
+        node_type = _node_type(node)
+        next_node_id = _next_node_id(node, None, outgoing.get(node_id, []))
+        capability = node_capability(node)
+        node_action_key = (
+            action_key(req.run_id, node_id, 1)
+            if capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}
+            else ""
+        )
+        step = WorkflowStepResult(
+            node_id=node_id,
+            node_type=node_type,
+            input_hash=_canonical_hash(variables),
+            action_key=node_action_key,
+            capability=capability,
+        )
+
+        if node_type == "wait":
+            wake_at = _wait_until(node)
+            step.output = {"wake_at": wake_at.isoformat()}
+            steps.append(step)
+            completed.add(node_id)
+            completed_nodes.append(node_id)
+            return WorkflowRunResponse(
+                status="WAITING",
+                checkpoint=_reliable_checkpoint(
+                    next_node_id or _END_CURSOR,
+                    variables,
+                    completed_nodes,
+                    checkpoint.resume_input,
+                ),
+                steps=steps,
+                wake_at=wake_at,
+            )
+
+        if node_type == "approval":
+            data = node.get("data") or {}
+            try:
+                approver_id = int(data.get("approverId") or data.get("approver_id"))
+            except (TypeError, ValueError) as exc:
+                raise WorkflowExecutionError(
+                    "INVALID_APPROVAL", "approval 节点缺少合法 approver_id", node_id
+                ) from exc
+            approval = WorkflowApprovalResult(
+                node_id=node_id,
+                approver_id=approver_id,
+                message=_render(
+                    str(data.get("message") or "Workflow approval required."), variables
+                ),
+            )
+            step.output = approval.model_dump()
+            steps.append(step)
+            completed.add(node_id)
+            completed_nodes.append(node_id)
+            return WorkflowRunResponse(
+                status="APPROVAL_REQUIRED",
+                checkpoint=_reliable_checkpoint(
+                    next_node_id or _END_CURSOR,
+                    variables,
+                    completed_nodes,
+                    checkpoint.resume_input,
+                ),
+                steps=steps,
+                approval=approval,
+            )
+
+        request_headers = (
+            {"Idempotency-Key": node_action_key}
+            if capability == "IDEMPOTENT_WRITE"
+            else None
+        )
+        try:
+            output = await _run_node(
+                node, variables, req.model, memory_prompt, request_headers=request_headers
+            )
+        except httpx.TimeoutException as exc:
+            step.status = "UNKNOWN" if capability == "NON_IDEMPOTENT_WRITE" else "FAILED"
+            step.side_effect_status = (
+                "UNKNOWN"
+                if capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}
+                else "NONE"
+            )
+            step.error = str(exc)
+            steps.append(step)
+            if capability == "NON_IDEMPOTENT_WRITE":
+                return WorkflowRunResponse(
+                    status="UNKNOWN",
+                    checkpoint=_reliable_checkpoint(
+                        node_id, variables, completed_nodes, checkpoint.resume_input
+                    ),
+                    steps=steps,
+                    error={
+                        "code": "NODE_TIMEOUT",
+                        "message": str(exc),
+                        "retryable": False,
+                        "side_effect": "UNKNOWN",
+                        "node_id": node_id,
+                    },
+                )
+            return WorkflowRunResponse(
+                status="FAILED",
+                checkpoint=_reliable_checkpoint(
+                    node_id, variables, completed_nodes, checkpoint.resume_input
+                ),
+                steps=steps,
+                error={
+                    "code": "NODE_TIMEOUT",
+                    "message": str(exc),
+                    "retryable": True,
+                    "side_effect": step.side_effect_status,
+                    "node_id": node_id,
+                },
+            )
+        variables[node_id] = output
+        variables["_last"] = output
+        step.output = output
+        if capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}:
+            step.side_effect_status = "CONFIRMED"
+        steps.append(step)
+        completed.add(node_id)
+        completed_nodes.append(node_id)
+        if node_type not in ("start", "end", "condition", "switch"):
+            last_output = (
+                output.get("output")
+                if node_type == "retry" and isinstance(output, dict) and "output" in output
+                else output
+            )
+        current = _next_node_id(node, output, outgoing.get(node_id, []))
+        if capability in {"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}:
+            return WorkflowRunResponse(
+                status="CHECKPOINTED" if current else "SUCCEEDED",
+                checkpoint=_reliable_checkpoint(
+                    current, variables, completed_nodes, checkpoint.resume_input
+                ),
+                steps=steps,
+                output=last_output,
+            )
+    raise WorkflowExecutionError("INVALID_DEFINITION", f"执行节点数超过上限 {MAX_NODES}")
 
 
 async def run_definition(

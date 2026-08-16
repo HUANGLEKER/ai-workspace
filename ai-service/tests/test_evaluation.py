@@ -36,7 +36,7 @@ class EvaluationRunnerTest(unittest.IsolatedAsyncioTestCase):
     async def test_rag_agent_and_workflow_targets_call_runtime_services(self):
         from app.evaluation.runner import EvalCase, run_evaluation_experiment
         from app.models.agent import AgentRunResponse
-        from app.models.workflow import WorkflowRunResponse
+        from app.models.workflow import LegacyWorkflowRunResponse
 
         async def fake_rag(req):
             yield 'data: {"type":"sources","sources":[{"cited":true}]}\n\n'
@@ -47,7 +47,7 @@ class EvaluationRunnerTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch("app.evaluation.runner.stream_rag_chat", side_effect=fake_rag) as rag,
             patch("app.evaluation.runner.run_agent", new=AsyncMock(return_value=AgentRunResponse(session_id="eval", output="done", steps=[{"type": "tool_call"}]))) as agent,
-            patch("app.evaluation.runner.run_workflow", new=AsyncMock(return_value=WorkflowRunResponse(session_id="eval", workflow_id="4", outputs={"answer": "done"}, status="completed"))) as workflow,
+            patch("app.evaluation.runner.run_workflow", new=AsyncMock(return_value=LegacyWorkflowRunResponse(session_id="eval", workflow_id="4", outputs={"answer": "done"}, status="completed"))) as workflow,
         ):
             for target_type in ("rag", "agent", "workflow"):
                 summary, results = await run_evaluation_experiment(
