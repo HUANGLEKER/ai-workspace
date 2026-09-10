@@ -8,6 +8,8 @@
  * 各 API 模块只需提供 URL、请求体以及如何将载荷映射为展示文本。
  */
 
+import { localizeRequestError } from '@/locales/zh-CN'
+
 export interface StreamSSEOptions {
   /** 每收到一个解码后的文本片段时触发 */
   onChunk: (text: string) => void
@@ -44,6 +46,88 @@ const defaultExtract = (data: string): string | undefined => {
   }
 }
 
+export interface SSEEvent { id: string; event: string; data: string }
+export interface StreamEventSSEOptions {
+  lastEventId?: number
+  signal?: AbortSignal
+  onEvent: (event: SSEEvent) => void
+  onDone: () => void
+  onError: (message: string) => void
+}
+
+/** Shared UTF-8/line framing. GET events need a blank delimiter; token streams retain their final-line behavior. */
+async function* decodedSSELines(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal, flushFinalLine = false) {
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (!signal?.aborted) {
+    const { done, value } = await reader.read()
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+    let index: number
+    while ((index = buffer.search(/[\r\n]/)) >= 0) {
+      if (!done && buffer[index] === '\r' && index === buffer.length - 1) break
+      const size = buffer[index] === '\r' && buffer[index + 1] === '\n' ? 2 : 1
+      const line = buffer.slice(0, index)
+      buffer = buffer.slice(index + size)
+      yield line
+      if (signal?.aborted) return
+    }
+    if (done) {
+      if (flushFinalLine && buffer) yield buffer
+      return
+    }
+  }
+}
+
+/** Consume complete GET SSE events; incomplete frames are replayed after reconnect. */
+export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): Promise<void> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  try {
+    const token = localStorage.getItem('token')
+    const response = await fetch(url, {
+      method: 'GET', signal: opts.signal,
+      headers: {
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(opts.lastEventId != null ? { 'Last-Event-ID': String(opts.lastEventId) } : {})
+      }
+    })
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      const result = await response.json()
+      throw new Error(result.message || `请求失败：${result.code ?? response.status}`)
+    }
+    if (!response.ok) throw new Error(`请求失败：${response.status}`)
+    if (!contentType.includes('text/event-stream') || !response.body) throw new Error('请求失败：响应格式异常')
+    reader = response.body.getReader()
+    let id = '', event = '', data: string[] = []
+    const line = (value: string) => {
+      if (value === '') {
+        if (data.length) opts.onEvent({ id, event: event || 'message', data: data.join('\n') })
+        event = ''; data = []
+        return
+      }
+      if (value.startsWith(':')) return
+      const colon = value.indexOf(':')
+      const field = colon < 0 ? value : value.slice(0, colon)
+      let payload = colon < 0 ? '' : value.slice(colon + 1)
+      if (payload.startsWith(' ')) payload = payload.slice(1)
+      if (field === 'data') data.push(payload)
+      else if (field === 'event') event = payload
+      else if (field === 'id' && !payload.includes('\0')) id = payload
+    }
+    for await (const value of decodedSSELines(reader, opts.signal)) line(value)
+    opts.onDone()
+  } catch (error) {
+    if (opts.signal?.aborted || (error as Error).name === 'AbortError') opts.onDone()
+    else opts.onError(localizeRequestError((error as Error).message || '连接失败'))
+  } finally {
+    if (reader) {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+  }
+}
+
 /**
  * 以 JSON 格式 POST body 到 url，并以 SSE 方式消费响应流。
  * 流结束时 Promise resolve；不会 reject，错误通过 onError 回调传递。
@@ -53,6 +137,7 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
   const token = localStorage.getItem('token')
   let finished = false
   let failed = false
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const finish = () => {
     if (!finished && !failed) {
       finished = true
@@ -94,9 +179,7 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       return
     }
 
-    const reader = response.body!.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
+    reader = response.body!.getReader()
 
     // 返回 true 表示收到 [DONE] 哨兵，外层循环应停止读取
     const handleLine = (line: string): boolean => {
@@ -120,22 +203,12 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       return false
     }
 
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      // 末尾可能是不完整的行，暂存到 buffer 等待下一次 read 补全
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        if (handleLine(line)) {
-          finish()
-          return
-        }
+    for await (const line of decodedSSELines(reader, signal, true)) {
+      if (handleLine(line)) {
+        finish()
+        return
       }
     }
-    // 流关闭后冲刷 buffer 中残留的最后一行
-    if (buffer) handleLine(buffer)
     finish()
   } catch (e) {
     // 用户主动中止不视为错误，正常完结已接收到的内容
@@ -143,6 +216,11 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       finish()
       return
     }
-    fail((e as Error).message || '连接失败')
+    fail(localizeRequestError((e as Error).message || '连接失败'))
+  } finally {
+    if (reader) {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
   }
 }

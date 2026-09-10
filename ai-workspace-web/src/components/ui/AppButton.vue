@@ -34,8 +34,8 @@ const variantClass = computed(
       primary: 'bg-primary text-primary-fg hover:bg-primary-hover',
       secondary: 'border border-zinc-200/80 bg-white text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700',
       ghost: 'text-zinc-500 hover:bg-zinc-100/50 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
-      danger: 'bg-red-600 text-white hover:bg-red-500',
-      'danger-ghost': 'text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40'
+      danger: 'bg-red-700 text-white hover:bg-red-800',
+      'danger-ghost': 'text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40'
     })[props.variant]
 )
 

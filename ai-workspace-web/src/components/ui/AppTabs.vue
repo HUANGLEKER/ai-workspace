@@ -8,7 +8,7 @@
         v-for="tab in tabs"
         :key="tab.name"
         :value="tab.name"
-        class="rounded-xl px-4 py-1.5 text-sm text-zinc-500 transition-all duration-200 ease-out data-[state=active]:bg-white data-[state=active]:text-zinc-800 data-[state=active]:shadow-sm focus:outline-none dark:text-zinc-400 dark:data-[state=active]:bg-zinc-900 dark:data-[state=active]:text-zinc-100"
+        class="rounded-xl px-4 py-1.5 text-sm text-zinc-600 transition-all duration-200 ease-out data-[state=active]:bg-white data-[state=active]:text-zinc-800 data-[state=active]:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:text-zinc-400 dark:data-[state=active]:bg-zinc-900 dark:data-[state=active]:text-zinc-100"
       >
         {{ tab.label }}
       </TabsTrigger>

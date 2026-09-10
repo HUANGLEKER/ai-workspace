@@ -2,9 +2,26 @@
  * 工作流管理 API
  *
  * 工作流定义按 createBy 用户私有，definition 字段为 LangGraph 节点/连线的 JSON 字符串。
- * runWorkflow 传入提示词字符串，后端包装为 inputs.prompt 转发 FastAPI /workflow/run 执行。
+ * runWorkflow 幂等受理异步运行；通过 REST 快照和 GET SSE 追踪持久化状态。
  */
 import request from './request'
+
+import type { WorkflowRunStatus } from './workflow-status'
+export { isWorkflowTerminal, type WorkflowRunStatus } from './workflow-status'
+export interface WorkflowRunAccepted {
+  runId: number
+  status: WorkflowRunStatus
+  statusUrl: string
+  eventsUrl: string
+}
+export interface WorkflowRunEvent {
+  runId: number
+  sequence: number
+  type: string
+  status?: WorkflowRunStatus
+  timestamp: string
+  data: Record<string, unknown>
+}
 
 export interface Workflow {
   id?: number
@@ -30,7 +47,7 @@ export interface WorkflowRunRecord {
   id: number
   workflowId: number
   userId: number
-  status: string
+  status: WorkflowRunStatus
   input?: string
   output?: string
   currentNodeId?: string
@@ -38,6 +55,12 @@ export interface WorkflowRunRecord {
   startTime?: string
   endTime?: string
   createTime?: string
+  generation?: number
+  dispatchStatus?: string
+  errorCode?: string
+  wakeAt?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
 }
 
 export interface WorkflowRunStep {
@@ -49,6 +72,10 @@ export interface WorkflowRunStep {
   input?: string
   output?: string
   retryCount?: number
+  attempt?: number
+  actionKey?: string
+  capability?: string
+  sideEffectStatus?: string
   errorMsg?: string
   createTime?: string
 }
@@ -75,8 +102,8 @@ export const getWorkflow = (id: number) => request.get<unknown, Workflow>(`/work
 export const addWorkflow = (data: Workflow) => request.post('/workflow/add', data)
 export const updateWorkflow = (data: Workflow) => request.put('/workflow/update', data)
 export const deleteWorkflow = (id: number) => request.delete(`/workflow/delete/${id}`)
-export const runWorkflow = (id: number, input: string, useMemory = false) =>
-  request.post<unknown, WorkflowRunResult>(`/workflow/${id}/run`, { input, useMemory })
+export const runWorkflow = (id: number, input: string, useMemory: boolean, idempotencyKey: string) =>
+  request.post<unknown, WorkflowRunAccepted>(`/workflow/${id}/run`, { input, useMemory }, { headers: { 'Idempotency-Key': idempotencyKey } })
 export const pageWorkflowRuns = (page = 1, size = 10) =>
   request.get<unknown, PageResult<WorkflowRunRecord>>('/workflow/run/page', { params: { page, size } })
 export const getWorkflowRun = (id: number) => request.get<unknown, WorkflowRunRecord>(`/workflow/run/${id}`)

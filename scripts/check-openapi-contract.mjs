@@ -21,6 +21,16 @@ const requiredPaths = [
   '/api/webhook/trigger/{path}',
   '/api/dashboard/stats',
   '/api/dashboard/workspace',
+  '/api/workflow/{workflowId}/run',
+  '/api/workflow/run/{runId}',
+  '/api/workflow/run/{runId}/steps',
+  '/api/workflow/run/{runId}/cancel',
+  '/api/workflow/run/{runId}/events',
+  '/api/workflow/run/page',
+  '/api/workflow/run/{runId}/retry',
+  '/api/workflow/approval/list',
+  '/api/workflow/approval/{approvalId}/approve',
+  '/api/workflow/approval/{approvalId}/reject',
 ]
 
 const requiredSchemas = [
@@ -34,6 +44,14 @@ const requiredSchemas = [
   'DashboardRecentItem',
   'DashboardActivity',
   'DashboardSystemStatus',
+  'WorkflowRunStatus',
+  'WorkflowRunAccepted',
+  'WorkflowRunAcceptedResponse',
+  'WorkflowRun',
+  'WorkflowRunResponse',
+  'WorkflowRunStep',
+  'WorkflowRunEvent',
+  'WorkflowApproval',
 ]
 
 function assertContains(content, needle, label) {
@@ -52,6 +70,20 @@ for (const schema of requiredSchemas) {
 
 assertContains(spec, 'required: [resourceId, type, title, occurredAt, path]', 'DashboardActivity schema')
 assertContains(spec, 'resourceId: { type: integer, format: int64 }', 'DashboardActivity schema')
+
+const workflowStart = spec.split('  /api/workflow/{workflowId}/run:')[1]?.split('\n  /api/')[0] || ''
+assertContains(workflowStart, "'202':", 'Workflow start response')
+if (!/name: Idempotency-Key\s+in: header\s+required: true/.test(workflowStart)) {
+  throw new Error('Workflow start must require Idempotency-Key')
+}
+const workflowEvents = spec.split('  /api/workflow/run/{runId}/events:')[1]?.split('\n  /api/')[0] || ''
+assertContains(workflowEvents, 'text/event-stream:', 'Workflow events response')
+assertContains(workflowEvents, 'name: Last-Event-ID', 'Workflow replay cursor')
+assertContains(spec, 'enum: [PENDING, DISPATCHING, RUNNING, WAITING, APPROVAL_REQUIRED, SUCCEEDED, FAILED, UNKNOWN, CANCELLED]', 'Workflow status vocabulary')
+// Catch broken local refs before SDK generation, without requiring a generator installation.
+for (const match of spec.matchAll(/\$ref:\s*['"]#\/components\/(schemas|parameters|securitySchemes)\/([^'"\s]+)['"]/g)) {
+  if (!spec.includes(`    ${match[2]}:`)) throw new Error(`Unresolved OpenAPI reference: ${match[0]}`)
+}
 
 assertContains(psScript, 'openapi/ai-workspace.v1.yaml', 'PowerShell SDK script')
 assertContains(shScript, 'openapi/ai-workspace.v1.yaml', 'Bash SDK script')

@@ -6,6 +6,15 @@ import { resolve } from 'node:path'
 const root = resolve(__dirname, '../../..')
 
 describe('SDK/OpenAPI assets', () => {
+  it('documents reliable Workflow routes, accepted responses and replay cursors', () => {
+    const spec = readFileSync(resolve(root, '../openapi/ai-workspace.v1.yaml'), 'utf-8')
+    for (const path of ['/api/workflow/{workflowId}/run', '/api/workflow/run/{runId}', '/api/workflow/run/{runId}/steps', '/api/workflow/run/{runId}/cancel', '/api/workflow/run/{runId}/events', '/api/workflow/approval/{approvalId}/approve', '/api/workflow/approval/{approvalId}/reject']) expect(spec).toContain(`  ${path}:`)
+    expect(spec).toContain('name: Idempotency-Key\n')
+    expect(spec).toContain("'202':")
+    expect(spec).toContain('enum: [PENDING, DISPATCHING, RUNNING, WAITING, APPROVAL_REQUIRED, SUCCEEDED, FAILED, UNKNOWN, CANCELLED]')
+    expect(spec).toContain('text/event-stream:')
+    expect(spec).toContain('name: Last-Event-ID')
+  })
   it('OpenAPI spec 覆盖 Sprint 16 plugin 和 webhook API', () => {
     const spec = readFileSync(resolve(root, '../openapi/ai-workspace.v1.yaml'), 'utf-8')
     expect(spec).toContain('/api/plugin/import')

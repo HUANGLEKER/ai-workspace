@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { localizeStatus } from '../zh-CN'
+import { localizeRequestError, localizeStatus } from '../zh-CN'
 
 const sourceRoot = join(process.cwd(), 'src')
 const allowedTokens = new Set([
@@ -46,6 +46,17 @@ function visibleStrings(source: string): Array<{ line: number; value: string }> 
 }
 
 describe('简体中文界面契约', () => {
+  it('translates transport failures while preserving business errors', () => {
+    expect(localizeRequestError('Network Error')).toBe('网络连接失败，请检查网络后重试')
+    expect(localizeRequestError('Failed to fetch')).toBe('网络连接失败，请检查网络后重试')
+    expect(localizeRequestError('timeout of 30000ms exceeded')).toBe('请求超时，请稍后重试')
+    expect(localizeRequestError('没有权限')).toBe('没有权限')
+  })
+  it('covers the reliable workflow and approval states', () => {
+    for (const state of ['DISPATCHING', 'WAITING', 'APPROVAL_REQUIRED', 'SUCCEEDED', 'UNKNOWN', 'APPROVED', 'REJECTED', 'INVALIDATED']) {
+      expect(localizeStatus(state)).not.toBe(state)
+    }
+  })
   it('将已知运行状态显示为中文并保留未知动态值', () => {
     expect(localizeStatus('RUNNING')).toBe('运行中')
     expect(localizeStatus('custom-provider-state')).toBe('custom-provider-state')

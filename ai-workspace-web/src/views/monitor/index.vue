@@ -15,7 +15,7 @@
       </div>
       <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <article v-for="svc in health" :key="svc.name" class="rounded-panel border border-line bg-surface p-4">
-          <div class="flex items-center justify-between gap-2"><strong class="text-sm text-ink">{{ svc.name }}</strong><AppTag :variant="svc.status === 'UP' ? 'success' : 'danger'">{{ svc.status }}</AppTag></div>
+          <div class="flex items-center justify-between gap-2"><strong class="text-sm text-ink">{{ svc.name }}</strong><AppTag :variant="svc.status === 'UP' ? 'success' : 'danger'">{{ localizeStatus(svc.status) }}</AppTag></div>
           <p class="mt-2 break-all text-xs text-ink-muted">{{ svc.status === 'UP' ? `${svc.latency} ms` : svc.message }} · {{ svc.target }}</p>
         </article>
       </div>
@@ -40,6 +40,7 @@
 </template>
 
 <script setup lang="ts">
+import { localizeStatus } from '@/locales/zh-CN'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { RefreshCw } from 'lucide-vue-next'

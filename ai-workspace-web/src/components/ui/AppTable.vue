@@ -1,5 +1,5 @@
 <template>
-  <div class="relative overflow-x-auto rounded-xl border border-line">
+  <div role="region" aria-label="数据表格" tabindex="0" class="relative overflow-x-auto rounded-xl border border-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
     <table class="w-full border-collapse text-sm">
       <thead>
         <tr class="border-b border-line bg-canvas">
@@ -27,7 +27,7 @@
             :class="alignClass(col.align)"
           >
             <slot :name="`cell-${col.key}`" :row="row">
-              <span class="break-words">{{ (row as Record<string, unknown>)[col.key] ?? '—' }}</span>
+              <span class="break-words">{{ cellText(row, col.key) }}</span>
             </slot>
           </td>
         </tr>
@@ -42,6 +42,7 @@
 <script setup lang="ts" generic="T">
 import AppEmpty from './AppEmpty.vue'
 import AppLoading from './AppLoading.vue'
+import { localizeStatus } from '@/locales/zh-CN'
 
 export interface TableColumn {
   key: string
@@ -55,4 +56,8 @@ withDefaults(defineProps<{ columns: TableColumn[]; data: T[]; loading?: boolean;
 })
 
 const alignClass = (a?: string) => (a === 'center' ? 'text-center' : a === 'right' ? 'text-right' : 'text-left')
+function cellText(row: T, key: string) {
+  const value = (row as Record<string, unknown>)[key]
+  return key === 'status' && typeof value === 'string' ? localizeStatus(value) : value ?? '—'
+}
 </script>

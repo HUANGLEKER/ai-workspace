@@ -53,7 +53,7 @@
               <template #actions><AppButton size="sm" variant="secondary" :loading="runsLoading" @click="loadRuns">刷新</AppButton></template>
               <div v-if="runsError" class="rounded-panel border border-danger/30 bg-danger/5 p-5 text-sm text-danger">{{ runsError }}<AppButton class="ml-3" size="sm" variant="secondary" @click="loadRuns">重试</AppButton></div>
               <div v-else class="divide-y divide-line rounded-panel border border-line bg-surface-raised px-4">
-                <div v-for="run in runs" :key="run.id" class="flex flex-wrap items-center gap-3 py-3"><div class="min-w-0 flex-1"><div class="flex items-center gap-2"><strong class="text-sm text-ink">#{{ run.id }}</strong><AppTag :variant="statusVariant(run.status)">{{ run.status }}</AppTag></div><p class="mt-1 truncate text-xs text-ink-subtle">workflow #{{ run.workflowId }} · {{ run.createTime || '-' }}</p></div><AppButton size="sm" variant="ghost" @click="openSteps(run.id)">步骤</AppButton><AppButton size="sm" variant="ghost" @click="retryRun(run.id)">重试</AppButton><AppButton v-if="canCancel(run.status)" size="sm" variant="danger-ghost" @click="cancelRun(run.id)">取消</AppButton></div>
+                <div v-for="run in runs" :key="run.id" class="flex flex-wrap items-center gap-3 py-3"><div class="min-w-0 flex-1"><div class="flex items-center gap-2"><strong class="text-sm text-ink">#{{ run.id }}</strong><AppTag :variant="statusVariant(run.status)">{{ localizeStatus(run.status) }}</AppTag></div><p class="mt-1 truncate text-xs text-ink-subtle">工作流 #{{ run.workflowId }} · {{ run.createTime || '-' }}</p></div><AppButton size="sm" variant="ghost" @click="openSteps(run.id)">步骤</AppButton><AppButton size="sm" variant="ghost" @click="followRun(run)">查看运行</AppButton><AppButton v-if="canCancel(run.status)" size="sm" variant="danger-ghost" @click="cancelRun(run.id)">取消</AppButton></div>
                 <AppEmpty v-if="!runsLoading && runs.length === 0" class="py-10" description="暂无运行记录" /><AppLoading v-if="runsLoading" />
               </div>
             </ContentSection>
@@ -63,7 +63,7 @@
             <ContentSection title="待审批" description="需要人工判断的工作流节点会集中显示在这里。">
               <template #actions><AppButton size="sm" variant="secondary" :loading="approvalsLoading" @click="loadApprovals">刷新</AppButton></template>
               <div v-if="approvalsError" class="rounded-panel border border-danger/30 bg-danger/5 p-5 text-sm text-danger">{{ approvalsError }}<AppButton class="ml-3" size="sm" variant="secondary" @click="loadApprovals">重试</AppButton></div>
-              <div v-else class="grid gap-3"><button v-for="approval in approvals" :key="approval.id" type="button" class="rounded-panel border border-line bg-surface-raised p-4 text-left shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" @click="openApproval(approval)"><div class="flex items-center justify-between"><strong class="text-sm text-ink">运行 #{{ approval.runId }}</strong><AppTag variant="warning">{{ approval.status }}</AppTag></div><p class="mt-2 text-xs text-ink-muted">节点 {{ approval.nodeId }} · 点击处理</p></button><AppEmpty v-if="!approvalsLoading && approvals.length === 0" class="py-10" description="暂无待审批" /><AppLoading v-if="approvalsLoading" /></div>
+              <div v-else class="grid gap-3"><button v-for="approval in approvals" :key="approval.id" type="button" class="rounded-panel border border-line bg-surface-raised p-4 text-left shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" @click="openApproval(approval)"><div class="flex items-center justify-between"><strong class="text-sm text-ink">运行 #{{ approval.runId }}</strong><AppTag variant="warning">{{ localizeStatus(approval.status) }}</AppTag></div><p class="mt-2 text-xs text-ink-muted">节点 {{ approval.nodeId }} · 点击处理</p></button><AppEmpty v-if="!approvalsLoading && approvals.length === 0" class="py-10" description="暂无待审批" /><AppLoading v-if="approvalsLoading" /></div>
             </ContentSection>
           </template>
         </AppTabs>
@@ -85,9 +85,9 @@
     <ContextPanel :open="panel.snapshot.value.open && panel.snapshot.value.kind !== 'definition'" :title="panelTitle" mode="overlay" @close="panel.close">
       <template v-if="panel.snapshot.value.kind === 'run'">
         <AppTextarea v-model="runPrompt" :rows="3" placeholder="输入提示词 (prompt)" />
-        <div class="mt-3 flex items-center justify-between gap-3"><label class="flex items-center gap-2 text-sm text-ink-muted"><AppSwitch v-model="runUseMemory" />使用记忆</label><AppButton variant="primary" :loading="running" @click="doRun">运行</AppButton></div>
-        <p v-if="runError" class="mt-4 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">本次运行失败：{{ runError }}</p>
-        <div v-if="runStatus" class="mt-5"><div class="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">{{ runResultLabel }}：<AppTag :variant="runStatus === 'completed' ? 'success' : 'danger'">{{ runStatus }}</AppTag></div><pre v-if="runOutput" class="whitespace-pre-wrap break-words rounded-xl bg-surface-sunken p-3 text-sm text-ink">{{ runOutput }}</pre></div>
+        <div class="mt-3 flex items-center justify-between gap-3"><label class="flex items-center gap-2 text-sm text-ink-muted"><AppSwitch v-model="runUseMemory" />使用记忆</label><AppButton variant="primary" :loading="running" :disabled="runStatus === 'UNKNOWN' && panel.currentRunWorkflowId.value === runTarget?.id" @click="doRun">{{ panel.hasUnconfirmedAttempt.value ? '恢复运行请求' : '运行' }}</AppButton></div>
+        <p v-if="panel.hasUnconfirmedAttempt.value && !running" role="status" class="mt-3 text-sm text-ink-muted">启动结果尚未确认。恢复时将使用上次提交的输入，避免重复执行。</p><p v-if="runError" class="mt-4 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">运行提示：{{ runError }}</p>
+        <p v-if="panel.streamError.value" role="status" class="mt-3 text-sm text-ink-muted">{{ panel.streamError.value }}，正在恢复连接。</p><p v-if="runStatus === 'UNKNOWN'" class="mt-3 text-sm text-warning">执行结果待核实，请先检查外部操作结果，避免重复执行。</p><div v-if="runStatus" class="mt-5"><div class="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">{{ runResultLabel }}：<AppTag :variant="statusVariant(runStatus)">{{ localizeStatus(runStatus) }}</AppTag></div><pre v-if="runOutput" class="whitespace-pre-wrap break-words rounded-xl bg-surface-sunken p-3 text-sm text-ink">{{ runOutput }}</pre></div>
       </template>
       <template v-else-if="panel.snapshot.value.kind === 'steps'">
         <div v-if="stepsError" class="text-sm text-danger">{{ stepsError }}<AppButton class="ml-2" size="sm" @click="openSteps(panel.snapshot.value.id!)">重试</AppButton></div><AppLoading v-else-if="stepsLoading" /><RunTimeline v-else-if="runSteps.length" :steps="runSteps.map(normalizeTimelineStep)" /><AppEmpty v-else description="该运行暂无步骤" />
@@ -98,7 +98,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Pencil, Play, Plus, Trash2, Workflow } from 'lucide-vue-next'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
 import RunTimeline from '@/components/RunTimeline.vue'
@@ -106,11 +107,16 @@ import ApprovalCard from '@/components/workflow/ApprovalCard.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 import { normalizeTimelineStep } from '@/components/ui/display'
 import { AppButton, AppDialog, AppEmpty, AppFormItem, AppInput, AppLoading, AppRadioGroup, AppSelect, AppSwitch, AppTabs, AppTag, AppTextarea, ContentSection, PageHeader, PageShell, SplitWorkspace, confirm, toast } from '@/components/ui'
-import { addWorkflow, approveWorkflowApproval, cancelWorkflowRun, deleteWorkflow, listWorkflowApprovals, listWorkflowRunSteps, listWorkflows, pageWorkflowRuns, rejectWorkflowApproval, retryWorkflowRun, runWorkflow, updateWorkflow, type Workflow as WorkflowType, type WorkflowApproval, type WorkflowRunRecord } from '@/api/workflow'
+import { addWorkflow, approveWorkflowApproval, cancelWorkflowRun, deleteWorkflow, listWorkflowApprovals, listWorkflowRunSteps, listWorkflows, pageWorkflowRuns, rejectWorkflowApproval, getWorkflowRun, isWorkflowTerminal, runWorkflow, updateWorkflow, type Workflow as WorkflowType, type WorkflowApproval, type WorkflowRunRecord } from '@/api/workflow'
 import { listModels } from '@/api/chat'
+import { localizeStatus } from '@/locales/zh-CN'
+import { createWorkflowRunTracker } from './run-tracker'
 import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, settleWorkflowMutation, submitWorkflowMutation, toWorkflowMutationPayload } from './workspace'
 
+const route = useRoute(), router = useRouter()
+let selectionGeneration = 0
 const panel = createWorkflowWorkspaceState()
+const tracker = createWorkflowRunTracker(panel, undefined, () => { void loadRuns(); void loadApprovals() })
 const activeTab = ref('workflows')
 const tabs = [{ name: 'workflows', label: '工作流' }, { name: 'runs', label: '运行记录' }, { name: 'approvals', label: '待审批' }]
 const workflows = ref<WorkflowType[]>([]), runs = ref<WorkflowRunRecord[]>([]), approvals = ref<WorkflowApproval[]>([]), models = ref<{ modelName?: string }[]>([])
@@ -133,8 +139,15 @@ const definitionSummary = computed(() => { if (!form.definition?.trim()) return 
 const panelTitle = computed(() => panel.snapshot.value.kind === 'run' ? `运行 · ${runTarget.value?.name || ''}` : panel.snapshot.value.kind === 'steps' ? `运行 #${panel.snapshot.value.id} 步骤` : '处理审批')
 const runResultLabel = computed(() => panel.currentRunWorkflowId.value === runTarget.value?.id ? '本次运行状态' : `保留的工作流 #${panel.currentRunWorkflowId.value ?? '-'} 运行状态`)
 
-onMounted(() => { void load(); void loadModels(); void loadRuns(); void loadApprovals() })
-onBeforeUnmount(() => { panel.dispose(); canvasController.close() })
+watch(panel.currentRunId, runId => {
+  if (runId) void router.replace({ query: { ...route.query, runId: String(runId) } })
+})
+onMounted(() => {
+  void load(); void loadModels(); void loadRuns(); void loadApprovals()
+  const runId = Number(route.query.runId)
+  if (Number.isSafeInteger(runId) && runId > 0) void restoreRun(runId)
+})
+onBeforeUnmount(() => { selectionGeneration++; tracker.stop(); panel.dispose(); canvasController.close() })
 async function load() { const ticket = panel.issueRequest('workflows'); loading.value = true; loadError.value = ''; try { const data = await listWorkflows(); if (panel.acceptRequest(ticket, 'workflows')) workflows.value = data } catch { if (panel.acceptRequest(ticket, 'workflows')) loadError.value = '工作流加载失败，请重试。' } finally { if (panel.acceptRequest(ticket, 'workflows')) loading.value = false } }
 async function loadModels() { const ticket = panel.issueRequest('models'); try { const data = await listModels(); if (panel.acceptRequest(ticket, 'models')) models.value = data } catch { if (panel.acceptRequest(ticket, 'models')) models.value = [] } }
 async function loadRuns() { const ticket = panel.issueRequest('runs'); runsLoading.value = true; runsError.value = ''; try { const page = await pageWorkflowRuns(1, 10); if (panel.acceptRequest(ticket, 'runs')) runs.value = page.records || [] } catch { if (panel.acceptRequest(ticket, 'runs')) runsError.value = '运行记录加载失败，请重试。' } finally { if (panel.acceptRequest(ticket, 'runs')) runsLoading.value = false } }
@@ -149,11 +162,41 @@ function openRun(row: WorkflowType) { invalidateVisibleLoads(); runTarget.value 
 function openApproval(approval: WorkflowApproval) { invalidateVisibleLoads(); selectedApproval.value = approval; panel.open('approval', approval.id) }
 async function handleSubmit() { if (!form.name.trim()) return toast.warning('请输入名称'); submitting.value = true; try { const saved = await settleWorkflowMutation(() => submitWorkflowMutation({ add: addWorkflow, update: updateWorkflow }, form, editing.value?.id ?? null)); if (!saved) return; toast.success(editing.value ? '修改成功' : '创建成功'); dialogVisible.value = false; await load() } finally { submitting.value = false } }
 async function handleDelete(id: number) { if (!await confirm({ title: '删除确认', message: '确定删除该工作流吗？', confirmText: '确定删除', danger: true })) return; if (!await settleWorkflowMutation(() => deleteWorkflow(id))) return; toast.success('删除成功'); await load() }
-async function doRun() { if (!runTarget.value?.id) return; const workflowId = runTarget.value.id; const token = panel.beginRun(workflowId); try { const res = await runWorkflow(workflowId, runPrompt.value, runUseMemory.value); const payload = res.result || res; panel.completeRun(token, payload.status || 'completed', JSON.stringify(payload.outputs || payload, null, 2)); if (!panel.running.value && panel.currentRunWorkflowId.value === workflowId) await Promise.all([loadRuns(), loadApprovals()]) } catch (error) { panel.failRun(token, error instanceof Error ? error.message : '运行请求失败，请重试。') } }
+async function doRun() {
+  if (!runTarget.value?.id || panel.running.value) return
+  tracker.stop()
+  selectionGeneration++
+  const token = panel.beginRun(runTarget.value.id, runPrompt.value, runUseMemory.value)
+  runPrompt.value = token.input
+  runUseMemory.value = token.useMemory
+  try {
+    const accepted = await runWorkflow(token.workflowId, token.input, token.useMemory, token.idempotencyKey)
+    if (panel.acceptRun(token, accepted)) void tracker.follow(accepted)
+  } catch (error) {
+    panel.failRun(token, error instanceof Error ? error.message : '运行请求未确认；再次点击运行将恢复同一次请求。')
+  }
+}
+function followRun(run: WorkflowRunRecord) {
+  selectionGeneration++
+  tracker.stop()
+  runTarget.value = workflows.value.find(workflow => workflow.id === run.workflowId) || { id: run.workflowId, name: `#${run.workflowId}` }
+  panel.open('run', run.workflowId)
+  const token = panel.beginTracking(run.workflowId)
+  const accepted = { runId: run.id, status: run.status, statusUrl: `/api/workflow/run/${run.id}`, eventsUrl: `/api/workflow/run/${run.id}/events` }
+  if (panel.acceptRun(token, accepted)) void tracker.follow(accepted)
+}
+async function restoreRun(runId: number) {
+  const generation = ++selectionGeneration
+  try {
+    const run = await getWorkflowRun(runId)
+    if (generation === selectionGeneration) followRun(run)
+  } catch {
+    if (generation === selectionGeneration) runsError.value = '运行状态恢复失败，请从运行记录重试。'
+  }
+}
 async function openSteps(runId: number) { invalidateVisibleLoads(); panel.open('steps', runId); const ticket = panel.issueRequest('steps', runId); stepsLoading.value = true; stepsError.value = ''; try { const data = await listWorkflowRunSteps(runId); if (panel.acceptRequest(ticket, 'steps', runId) && panel.snapshot.value.kind === 'steps' && panel.snapshot.value.id === runId) runSteps.value = data } catch { if (panel.acceptRequest(ticket, 'steps', runId)) stepsError.value = '步骤加载失败，请重试。' } finally { if (panel.acceptRequest(ticket, 'steps', runId)) stepsLoading.value = false } }
-async function retryRun(id: number) { if (!await settleWorkflowMutation(() => retryWorkflowRun(id))) return; toast.success('已重新运行'); await loadRuns() }
 async function cancelRun(id: number) { if (!await settleWorkflowMutation(() => cancelWorkflowRun(id))) return; toast.success('已取消'); await loadRuns() }
 async function handleApproval(id: number, approve: boolean) { const handled = await settleWorkflowMutation(() => approve ? approveWorkflowApproval(id) : rejectWorkflowApproval(id)); if (!handled) return; toast.success('审批已处理'); panel.close(); selectedApproval.value = null; await Promise.all([loadApprovals(), loadRuns()]) }
-function canCancel(status: string) { return !['SUCCESS', 'FAILED', 'CANCELED'].includes(status) }
-function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'info' { if (['SUCCESS', 'completed'].includes(status)) return 'success'; if (['FAILED', 'CANCELED', 'failed'].includes(status)) return 'danger'; if (['APPROVAL_REQUIRED', 'WAITING', 'PENDING'].includes(status)) return 'warning'; return 'info' }
+function canCancel(status: string) { return !isWorkflowTerminal(status) }
+function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'info' { if (['SUCCEEDED'].includes(status)) return 'success'; if (['FAILED', 'CANCELLED', 'UNKNOWN', 'failed'].includes(status)) return 'danger'; if (['APPROVAL_REQUIRED', 'WAITING', 'PENDING'].includes(status)) return 'warning'; return 'info' }
 </script>

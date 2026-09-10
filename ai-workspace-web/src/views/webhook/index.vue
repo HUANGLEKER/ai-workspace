@@ -30,7 +30,7 @@
       <div v-if="eventRequest.error.value" class="mb-3 rounded-panel border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{{ eventRequest.error.value }} <AppButton size="sm" variant="ghost" @click="loadEvents">重试</AppButton></div>
       <AppTable :columns="eventColumns" :data="filteredEvents" :loading="eventsLoading" :empty-text="events.length ? '当前页没有匹配的事件' : '暂无触发事件'">
         <template #cell-status="{ row }">
-          <AppTag :variant="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'info'">{{ row.status }}</AppTag>
+          <AppTag :variant="row.status === 'SUCCESS' ? 'success' : row.status === 'FAILED' ? 'danger' : 'info'">{{ localizeStatus(row.status) }}</AppTag>
         </template>
       </AppTable>
       <AppPagination v-if="eventTotal > eventPage.size" v-model:page="eventPage.page" v-model:size="eventPage.size" :total="eventTotal" class="mt-4" @change="loadEvents" />
@@ -61,6 +61,7 @@
 </template>
 
 <script setup lang="ts">
+import { localizeStatus } from '@/locales/zh-CN'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Plus, Trash2 } from 'lucide-vue-next'

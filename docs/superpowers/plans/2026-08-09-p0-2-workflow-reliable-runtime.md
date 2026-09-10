@@ -1,5 +1,8 @@
 # P0-2 Workflow 可靠运行实现计划
 
+
+> 2026-09-10 核对：本计划的当前实现、已补齐事项和实际验证结果见 [文档待办执行记录](../../verification/2026-09-10-unfinished-tasks.md)。历史步骤的复选框保留原记录，不据此推断代码缺失或历史测试结果。
+
 > **面向 AI 代理的工作者：** 必需子技能：使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 逐任务实现此计划。步骤使用复选框（`- [ ]`）语法来跟踪进度。每个行为变更必须先运行红灯测试，再写生产代码。
 
 **目标：** 将 Workflow 从同步、进程内整图执行改为基于 MySQL 事实、`AsyncOperation` 投递、checkpoint 恢复和可重放 SSE 的可靠串行运行。

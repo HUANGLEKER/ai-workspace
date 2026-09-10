@@ -6,6 +6,212 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/workflow/{workflowId}/run:
+    post:
+      summary: Accept an idempotent asynchronous workflow run
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Reuse the same key and request after a lost response. A different request with the same key conflicts.
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input: { type: string }
+                useMemory: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Run accepted, including replay of an existing request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunAcceptedResponse' }
+        '400':
+          description: Invalid request or idempotency key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
+        '409':
+          description: Key already used with a different request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
+  /api/workflow/run/page:
+    get:
+      summary: Page the current user's workflow runs
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, default: 10 }
+      responses:
+        '200':
+          description: Standard paginated result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/WorkflowResult'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [records, total, pageNum, pageSize]
+                        properties:
+                          records:
+                            type: array
+                            items: { $ref: '#/components/schemas/WorkflowRun' }
+                          total: { type: integer, format: int64 }
+                          pageNum: { type: integer }
+                          pageSize: { type: integer }
+  /api/workflow/run/{runId}:
+    get:
+      summary: Get the current user's persisted workflow run
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowRunId' }]
+      responses:
+        '200':
+          description: Persisted run snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunResponse' }
+  /api/workflow/run/{runId}/steps:
+    get:
+      summary: List persisted steps of an owned run
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowRunId' }]
+      responses:
+        '200':
+          description: Persisted step attempts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/WorkflowResult'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/WorkflowRunStep' }
+  /api/workflow/run/{runId}/cancel:
+    post:
+      summary: Cancel an owned run without replaying its side effects
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowRunId' }]
+      responses:
+        '200':
+          description: Standard business result; inspect code for state conflicts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
+  /api/workflow/run/{runId}/events:
+    get:
+      summary: Replay persisted workflow events and follow new events
+      description: Each SSE frame has an id containing the sequence, event workflow, and JSON data matching WorkflowRunEvent. Comment frames are keepalives. Reconnect after a REST refresh using the last applied sequence. The stream closes at a terminal state.
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/WorkflowRunId'
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Owned workflow event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: "id: 1\nevent: workflow\ndata: {\"runId\":42,\"sequence\":1,\"type\":\"RUN_CREATED\",\"status\":\"DISPATCHING\",\"timestamp\":\"2026-09-10T00:00:00Z\",\"data\":{}}\n\n"
+  /api/workflow/run/{runId}/retry:
+    post:
+      deprecated: true
+      summary: Existing runs cannot be replayed
+      description: Always returns a conflict for an owned run. A deliberate new execution must use a new Idempotency-Key on the start endpoint. UNKNOWN outcomes require checking external side effects first.
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowRunId' }]
+      responses:
+        '409':
+          description: Replay not supported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
+  /api/workflow/approval/list:
+    get:
+      summary: List the current user's workflow approvals
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED, INVALIDATED] }
+      responses:
+        '200':
+          description: Standard approval list result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/WorkflowResult'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/WorkflowApproval' }
+  /api/workflow/approval/{approvalId}/approve:
+    post:
+      summary: Approve an owned pending approval and schedule resume
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowApprovalId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowApprovalDecision' }
+      responses:
+        '200':
+          description: Standard business result; inspect code for conflicts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
+  /api/workflow/approval/{approvalId}/reject:
+    post:
+      summary: Reject an owned pending approval and fail the run
+      tags: [Workflow]
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkflowApprovalId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowApprovalDecision' }
+      responses:
+        '200':
+          description: Standard business result; inspect code for conflicts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowResult' }
   /api/dashboard/stats:
     get:
       summary: Get current user dashboard statistics
@@ -178,13 +384,135 @@ paths:
         '200':
           description: Trigger result
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
+    WorkflowRunId:
+      name: runId
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    WorkflowApprovalId:
+      name: approvalId
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
     Id:
       name: id
       in: path
       required: true
       schema: { type: integer, format: int64 }
   schemas:
+    WorkflowRunStatus:
+      type: string
+      enum: [PENDING, DISPATCHING, RUNNING, WAITING, APPROVAL_REQUIRED, SUCCEEDED, FAILED, UNKNOWN, CANCELLED]
+    WorkflowResult:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: integer }
+        message: { type: string }
+        data: {}
+    WorkflowRunAcceptedResponse:
+      allOf:
+        - $ref: '#/components/schemas/WorkflowResult'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/WorkflowRunAccepted' }
+    WorkflowRunResponse:
+      allOf:
+        - $ref: '#/components/schemas/WorkflowResult'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/WorkflowRun' }
+    WorkflowRunAccepted:
+      type: object
+      required: [runId, status, statusUrl, eventsUrl]
+      properties:
+        runId: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/WorkflowRunStatus' }
+        statusUrl: { type: string }
+        eventsUrl: { type: string }
+    WorkflowRun:
+      type: object
+      required: [id, workflowId, userId, status]
+      properties:
+        id: { type: integer, format: int64 }
+        workflowId: { type: integer, format: int64 }
+        userId: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/WorkflowRunStatus' }
+        generation: { type: integer, format: int64 }
+        dispatchStatus: { type: string }
+        input: { type: string, description: Serialized JSON input }
+        output: { type: string, description: Serialized JSON output }
+        currentNodeId: { type: string }
+        errorCode: { type: string }
+        errorMsg: { type: string }
+        wakeAt: { type: string, format: date-time, nullable: true }
+        startedAt: { type: string, format: date-time, nullable: true }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        startTime: { type: string, format: date-time, nullable: true }
+        endTime: { type: string, format: date-time, nullable: true }
+        createTime: { type: string, format: date-time }
+        updateTime: { type: string, format: date-time }
+    WorkflowRunStep:
+      type: object
+      required: [id, runId, nodeId, nodeType, status]
+      properties:
+        id: { type: integer, format: int64 }
+        runId: { type: integer, format: int64 }
+        nodeId: { type: string }
+        nodeType: { type: string }
+        status: { type: string }
+        attempt: { type: integer }
+        actionKey: { type: string }
+        capability: { type: string }
+        sideEffectStatus: { type: string }
+        input: { type: string }
+        output: { type: string }
+        errorMsg: { type: string }
+        retryCount: { type: integer }
+        startTime: { type: string, format: date-time, nullable: true }
+        endTime: { type: string, format: date-time, nullable: true }
+        createTime: { type: string, format: date-time }
+        updateTime: { type: string, format: date-time }
+    WorkflowRunEvent:
+      type: object
+      required: [runId, sequence, type, timestamp, data]
+      properties:
+        runId: { type: integer, format: int64 }
+        sequence: { type: integer, format: int64 }
+        type: { type: string }
+        status: { $ref: '#/components/schemas/WorkflowRunStatus' }
+        timestamp: { type: string, format: date-time }
+        data:
+          type: object
+          properties:
+            generation: { type: integer, format: int64 }
+            status: { $ref: '#/components/schemas/WorkflowRunStatus' }
+            error_code: { type: string }
+            node_id: { type: string }
+    WorkflowApproval:
+      type: object
+      required: [id, runId, nodeId, approverId, status]
+      properties:
+        id: { type: integer, format: int64 }
+        runId: { type: integer, format: int64 }
+        nodeId: { type: string }
+        approverId: { type: integer, format: int64 }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, INVALIDATED] }
+        comment: { type: string }
+        createTime: { type: string, format: date-time }
+        updateTime: { type: string, format: date-time }
+    WorkflowApprovalDecision:
+      type: object
+      properties:
+        comment: { type: string }
     DashboardStatsResponse:
       type: object
       required: [code, message, data]

@@ -49,6 +49,11 @@ afterEach(() => {
 })
 
 describe('streamSSE 流解析', () => {
+  it('recognizes CRLF DONE and ignores any later token', async () => {
+    const out = await run(sseResponse([enc('data: {"token":"first"}\r\n\r\ndata: [DONE]\r\n\r\ndata: {"token":"late"}\r\n\r\n')]))
+    expect(out.chunks).toEqual(['first'])
+    expect(out.done).toBe(1)
+  })
   it('解析 token 帧并以 [DONE] 收尾，onDone 恰好一次', async () => {
     const out = await run(sseResponse([
       enc('data: {"token":"he"}\n\ndata: {"token":"llo"}\n\n'),

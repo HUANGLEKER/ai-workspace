@@ -15,6 +15,7 @@ import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { toast } from '@/components/ui/toast'
 import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
+import { localizeRequestError } from '@/locales/zh-CN'
 
 const request = axios.create({
   baseURL: '/api',
@@ -95,7 +96,7 @@ request.interceptors.response.use(
     if (res.code === 401) {
       return handleUnauthorized(response.config as RetriableConfig, res.message)
     }
-    const msg = res.message || '操作失败'
+    const msg = localizeRequestError(res.message || '操作失败')
     if (!(response.config as RetriableConfig).silent) {
       toast.error(msg)
     }
@@ -105,7 +106,7 @@ request.interceptors.response.use(
     if (error.response?.status === 401) {
       return handleUnauthorized(error.config as RetriableConfig, error.response?.data?.message)
     }
-    const msg = error.response?.data?.message || error.message || '网络连接失败'
+    const msg = localizeRequestError(error.response?.data?.message || error.message || '网络连接失败')
     if (!(error.config as RetriableConfig)?.silent) {
       toast.error(msg)
     }

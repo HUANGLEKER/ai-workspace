@@ -1,5 +1,8 @@
 # Workflow Consumer 生产装配实现计划
 
+
+> 2026-09-10 核对：本计划的当前实现、已补齐事项和实际验证结果见 [文档待办执行记录](../../verification/2026-09-10-unfinished-tasks.md)。历史步骤的复选框保留原记录，不据此推断代码缺失或历史测试结果。
+
 > **面向 AI 代理的工作者：** 必需子技能：使用 superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans 逐任务实现此计划。步骤使用复选框（`- [ ]`）语法来跟踪进度。
 
 **目标：** 将已实现的 Workflow AsyncOperation consumer 接入 Gateway 生产初始化、启动和优雅关闭生命周期。

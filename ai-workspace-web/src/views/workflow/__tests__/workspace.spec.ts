@@ -103,7 +103,7 @@ describe('createWorkflowWorkspaceState', () => {
 
     expect(workspace.running.value).toBe(false)
     expect(workspace.runError.value).toBe('network down')
-    expect(workspace.runStatus.value).toBe('failed')
+    expect(workspace.runStatus.value).toBe('')
     expect(workspace.runOutput.value).toBe('')
   })
 })
