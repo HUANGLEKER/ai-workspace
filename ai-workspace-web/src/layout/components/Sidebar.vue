@@ -44,19 +44,37 @@
       </template>
     </nav>
 
-    <button
-      class="hidden h-11 items-center justify-center border-t border-line text-zinc-500 transition-all duration-200 ease-out hover:bg-zinc-100/50 hover:text-zinc-800 md:flex dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-      @click="$emit('toggle')"
-    >
-      <PanelLeft class="h-4 w-4" />
-    </button>
+    <div class="border-t border-line/60 p-3">
+      <AppTooltip v-if="collapsed" content="展开侧边栏" side="right">
+        <button
+          class="group flex w-full items-center justify-center rounded-control py-2 text-ink-muted transition-all duration-200 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+          aria-label="展开侧边栏"
+          title="展开侧边栏"
+          @click="$emit('toggle')"
+        >
+          <PanelLeftOpen class="h-4 w-4 shrink-0 text-ink-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink" />
+        </button>
+      </AppTooltip>
+      <button
+        v-else
+        class="group flex w-full items-center justify-between rounded-control px-3 py-2 text-ink-muted transition-all duration-200 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-[0.99]"
+        aria-label="折叠侧边栏"
+        title="折叠侧边栏"
+        @click="$emit('toggle')"
+      >
+        <div class="flex min-w-0 items-center gap-3">
+          <PanelLeftClose class="h-4 w-4 shrink-0 text-ink-muted transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:text-ink" />
+          <span class="truncate text-sm font-normal">收起侧栏</span>
+        </div>
+      </button>
+    </div>
   </aside>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { PanelLeft } from 'lucide-vue-next'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { AppTooltip } from '@/components/ui'
 import { getVisibleNavGroups, isNavItemActive, productIcon as ProductIcon } from '../navigation'

@@ -7,6 +7,7 @@
       <DropdownMenuContent
         :side-offset="6"
         align="end"
+        @close-auto-focus="onCloseAutoFocus"
         class="z-[8500] min-w-[160px] rounded-2xl border border-line bg-surface p-1.5 shadow-md transition-all duration-200 ease-out"
       >
         <template v-for="(item, idx) in items" :key="item.key">
@@ -37,6 +38,11 @@ export interface DropdownItem {
   divided?: boolean
 }
 
-defineProps<{ items: DropdownItem[] }>()
-defineEmits<{ select: [string] }>()
+const props = withDefaults(defineProps<{ items: DropdownItem[]; restoreFocus?: boolean }>(), { restoreFocus: true })
+const emit = defineEmits<{ select: [string]; closeAutoFocus: [event: Event] }>()
+
+function onCloseAutoFocus(event: Event) {
+  if (!props.restoreFocus) event.preventDefault()
+  emit('closeAutoFocus', event)
+}
 </script>

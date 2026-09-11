@@ -43,6 +43,7 @@ describe('workspace shell accessibility', () => {
     expect(desktopRail.firstElementChild?.classList.contains('h-[72px]')).toBe(true)
   })
 
+
   it('keeps mobile labels visible when desktop rail is collapsed', async () => {
     const host = await mount(ProductRail, { collapsed: true, mobileOpen: true })
     const drawer = host.querySelector('[data-mobile-rail]')!
@@ -70,7 +71,10 @@ describe('workspace shell accessibility', () => {
     expect(closes).toBe(1)
     expect(host.querySelector('[aria-label="切换主题"]')).not.toBeNull()
     expect(host.querySelector('[aria-label="个人资料"]')).not.toBeNull()
-    expect(host.querySelector('[aria-label="折叠产品导航"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="展开产品导航"]')).not.toBeNull()
+
+    const expandedHost = await mount(ProductRail, { collapsed: false, mobileOpen: false })
+    expect(expandedHost.querySelector('[aria-label="折叠产品导航"]')).not.toBeNull()
   })
 
   it('shows the resolved service state and hides unavailable health checks', async () => {
