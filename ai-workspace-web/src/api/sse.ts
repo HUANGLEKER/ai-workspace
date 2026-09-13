@@ -1,3 +1,5 @@
+import { refreshSession, expireSession } from './authSession'
+import { userEpoch } from '@/stores/userScope'
 /**
  * 共享 SSE 流式工具
  *
@@ -11,6 +13,7 @@
 import { localizeRequestError } from '@/locales/zh-CN'
 
 export interface StreamSSEOptions {
+  isActive?: () => boolean
   /** 每收到一个解码后的文本片段时触发 */
   onChunk: (text: string) => void
   /** 流结束时恰好触发一次：[DONE] 哨兵、自然关闭或用户中止均会调用 */
@@ -79,7 +82,8 @@ async function* decodedSSELines(reader: ReadableStreamDefaultReader<Uint8Array>,
 }
 
 /** Consume complete GET SSE events; incomplete frames are replayed after reconnect. */
-export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): Promise<void> {
+export async function streamEventSSE(url: string, opts: StreamEventSSEOptions, retried = false): Promise<void> {
+  const epoch = userEpoch()
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
     const token = localStorage.getItem('token')
@@ -91,9 +95,19 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): 
         ...(opts.lastEventId != null ? { 'Last-Event-ID': String(opts.lastEventId) } : {})
       }
     })
+    if (response.status === 401) {
+      if (!retried && await refreshSession() && epoch === userEpoch()) return streamEventSSE(url, opts, true)
+      if (epoch === userEpoch()) await expireSession()
+      return
+    }
     const contentType = response.headers.get('content-type') || ''
     if (contentType.includes('application/json')) {
       const result = await response.json()
+      if (result.code === 401) {
+        if (!retried && await refreshSession() && epoch === userEpoch()) return streamEventSSE(url, opts, true)
+        if (epoch === userEpoch()) await expireSession()
+        return
+      }
       throw new Error(result.message || `请求失败：${result.code ?? response.status}`)
     }
     if (!response.ok) throw new Error(`请求失败：${response.status}`)
@@ -102,7 +116,7 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): 
     let id = '', event = '', data: string[] = []
     const line = (value: string) => {
       if (value === '') {
-        if (data.length) opts.onEvent({ id, event: event || 'message', data: data.join('\n') })
+        if (data.length && epoch === userEpoch()) opts.onEvent({ id, event: event || 'message', data: data.join('\n') })
         event = ''; data = []
         return
       }
@@ -116,8 +130,9 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): 
       else if (field === 'id' && !payload.includes('\0')) id = payload
     }
     for await (const value of decodedSSELines(reader, opts.signal)) line(value)
-    opts.onDone()
+    if (epoch === userEpoch()) opts.onDone()
   } catch (error) {
+    if (epoch !== userEpoch()) return
     if (opts.signal?.aborted || (error as Error).name === 'AbortError') opts.onDone()
     else opts.onError(localizeRequestError((error as Error).message || '连接失败'))
   } finally {
@@ -132,8 +147,14 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions): 
  * 以 JSON 格式 POST body 到 url，并以 SSE 方式消费响应流。
  * 流结束时 Promise resolve；不会 reject，错误通过 onError 回调传递。
  */
-export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptions): Promise<void> {
-  const { onChunk, onDone, onError, signal, extract = defaultExtract, onMeta } = opts
+export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptions, retried = false): Promise<void> {
+  const epoch = userEpoch()
+  const { signal, extract = defaultExtract } = opts
+  const active = () => epoch === userEpoch() && (opts.isActive?.() ?? true)
+  const onChunk = (text: string) => { if (active()) opts.onChunk(text) }
+  const onDone = () => { if (active()) opts.onDone() }
+  const onError = (error: string) => { if (active()) opts.onError(error) }
+  const onMeta = (data: string) => { if (active()) opts.onMeta?.(data) }
   const token = localStorage.getItem('token')
   let finished = false
   let failed = false
@@ -161,6 +182,11 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       signal
     })
 
+    if (response.status === 401) {
+      if (!retried && await refreshSession() && epoch === userEpoch()) return streamSSE(url, body, opts, true)
+      if (epoch === userEpoch()) { fail('登录已过期'); await expireSession() }
+      return
+    }
     if (!response.ok) {
       fail(`请求失败：${response.status}`)
       return
@@ -172,6 +198,11 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
     if (contentType.includes('application/json')) {
       try {
         const result = await response.json()
+        if (result.code === 401) {
+          if (!retried && await refreshSession() && epoch === userEpoch()) return streamSSE(url, body, opts, true)
+          if (epoch === userEpoch()) { fail('登录已过期'); await expireSession() }
+          return
+        }
         fail(result.message || `请求失败：${result.code ?? '未知错误'}`)
       } catch {
         fail('请求失败：响应格式异常')

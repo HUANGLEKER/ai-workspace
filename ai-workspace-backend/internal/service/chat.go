@@ -29,6 +29,7 @@ const maxSummarizeConcurrency = 5
 
 // ChatService 聊天业务逻辑；依赖经构造函数注入，便于单测以 sqlite 内存库构造
 type ChatService struct {
+	conversation *repository.ConversationRepository
 	repo         repository.ChatRepository
 	ai           RunCaller // 调 FastAPI /summarize 做会话摘要；nil 时跳过摘要（如部分单测）
 	summarizeSem chan struct{}
@@ -36,7 +37,7 @@ type ChatService struct {
 
 // NewChatService 构造聊天服务
 func NewChatService(db *gorm.DB, ai RunCaller) *ChatService {
-	return &ChatService{repo: repository.NewChatRepository(db), ai: ai, summarizeSem: make(chan struct{}, maxSummarizeConcurrency)}
+	return &ChatService{conversation: repository.NewConversationRepository(db, false), repo: repository.NewChatRepository(db), ai: ai, summarizeSem: make(chan struct{}, maxSummarizeConcurrency)}
 }
 
 func (s *ChatService) tryAcquireSummarizeSlot() (func(), bool) {
@@ -185,6 +186,10 @@ func (s *ChatService) MaybeSummarize(sessionID int64, modelName string, llmConfi
 	if err != nil {
 		return
 	}
+	snapshot, err := s.repo.ListMessages(sessionID)
+	if err != nil {
+		return
+	}
 	// 保留窗口起点：最近第 maxContextMessages 条消息（含）之后保持原文，之前的待摘要
 	boundary, err := s.repo.SummaryBoundary(sessionID, maxContextMessages-1)
 	if err != nil {
@@ -225,7 +230,7 @@ func (s *ChatService) MaybeSummarize(sessionID int64, modelName string, llmConfi
 		return
 	}
 	newUpto := olds[len(olds)-1].ID
-	if err := s.repo.UpdateSessionSummary(sessionID, resp.Summary, newUpto); err != nil {
+	if err := s.conversation.SaveSummary(sessionID, snapshot, sess.Summary, sess.SummaryUptoID, resp.Summary, newUpto); err != nil {
 		zap.L().Warn("会话摘要更新失败", zap.Int64("sessionId", sessionID), zap.Error(err))
 		return
 	}
@@ -267,6 +272,21 @@ func (s *ChatService) GetModelConfigByName(modelName string) *model.ChatModel {
 		return nil
 	}
 	return m
+}
+
+// Explicitly selected models must remain enabled; only an empty binding uses the default provider.
+func (s *ChatService) RequireEnabledModel(name string) error {
+	if name == "" {
+		return nil
+	}
+	m, err := s.repo.FindEnabledModelByName(name)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return common.NewBizError(common.CodeBadRequest, "会话模型已禁用或不存在，请选择可用模型新建会话")
+	}
+	return nil
 }
 
 // LlmConfigBody 把模型配置转为 FastAPI llm_config 字段；api_url/api_key 均为空时
@@ -319,4 +339,14 @@ func (s *ChatService) UpdateModel(m *model.ChatModel) error {
 // DeleteModel 删除 LLM 模型配置
 func (s *ChatService) DeleteModel(id int64) error {
 	return s.repo.DeleteModel(id)
+}
+
+func (s *ChatService) BeginTurn(sid, uid, target int64, content string) (*model.ChatMessage, error) {
+	return s.conversation.Begin(sid, uid, target, content)
+}
+func (s *ChatService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
+	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)
+}
+func (s *ChatService) DeleteMessage(sid, uid, id int64) error {
+	return s.conversation.Delete(sid, uid, id)
 }

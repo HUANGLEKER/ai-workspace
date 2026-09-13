@@ -14,7 +14,6 @@ import (
 	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/service"
-	"github.com/aiworkspace/backend/pkg/fastapi"
 )
 
 // ─── 会话 ─────────────────────────────────────────────────────────────
@@ -149,11 +148,12 @@ func ListMessages(c *gin.Context) {
 //  5. 最终在 goroutine 内持久化 assistant 回复（断连保存）
 func ChatSend(c *gin.Context) {
 	var req struct {
-		SessionID int64  `json:"sessionId" binding:"required"`
-		Content   string `json:"content"   binding:"required"`
-		Model     string `json:"model"`
-		WebSearch bool   `json:"webSearch"` // 可选；开启后 FastAPI 经 LLM tool-calling 联网搜索
-		UseMemory bool   `json:"useMemory"`
+		SessionID           int64  `json:"sessionId" binding:"required"`
+		Content             string `json:"content"`
+		RegenerateMessageID int64  `json:"regenerateMessageId"`
+		Model               string `json:"model"`
+		WebSearch           bool   `json:"webSearch"` // 可选；开启后 FastAPI 经 LLM tool-calling 联网搜索
+		UseMemory           bool   `json:"useMemory"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.BadRequest(c, err.Error())
@@ -169,14 +169,23 @@ func ChatSend(c *gin.Context) {
 	}
 	// 配额与实际调用均使用持久化会话绑定模型，客户端字段只作兼容输入，不能选择限流桶。
 	req.Model = sess.ModelName
+	if err := service.ChatSvc.RequireEnabledModel(req.Model); err != nil {
+		handleBizError(c, err)
+		return
+	}
 	if !middleware.EnforceModelRateLimit(c, req.Model) {
 		return
 	}
 
-	// 持久化用户消息，确保即使后续流失败也有记录
-	if err := service.ChatSvc.SaveMessage(req.SessionID, "user", req.Content); err != nil {
-		common.ServerError(c, "保存消息失败: "+err.Error())
+	turn, err := service.ChatSvc.BeginTurn(req.SessionID, userID, req.RegenerateMessageID, req.Content)
+	if err != nil {
+		handleBizError(c, err)
 		return
+	}
+	req.Content = turn.Content
+	if req.RegenerateMessageID > 0 {
+		sess.Summary = ""
+		sess.SummaryUptoID = 0
 	}
 
 	// 默认标题的会话用首条消息自动生成标题，置于发送 SSE 头之前以便用普通 JSON 错误响应兜底
@@ -254,14 +263,14 @@ func ChatSend(c *gin.Context) {
 	ctx := c.Request.Context()
 	start := time.Now()
 
-	streamErr := fastapi.Client.Stream(ctx, "/chat", body, func(line string) error {
+	streamErr := streamConversation(ctx, "/chat", body, func(line string) error {
 		if !strings.HasPrefix(line, "data: ") {
 			return nil
 		}
 		data := strings.TrimPrefix(line, "data: ")
 		// [DONE] 哨兵表示流结束，透传给浏览器
 		if strings.TrimSpace(data) == "[DONE]" {
-			fmt.Fprintf(w, "data: [DONE]\n\n")
+			// Emit DONE only after durable persistence.
 			if canFlush {
 				flusher.Flush()
 			}
@@ -270,6 +279,9 @@ func ChatSend(c *gin.Context) {
 		// 解析 token 并追加到 assistantReply 用于持久化
 		var payload map[string]any
 		if err := json.Unmarshal([]byte(data), &payload); err == nil {
+			if message, ok := payload["error"].(string); ok && message != "" {
+				return fmt.Errorf("%s", message)
+			}
 			if token, ok := payload["token"].(string); ok {
 				assistantReply.WriteString(token)
 			}
@@ -288,17 +300,6 @@ func ChatSend(c *gin.Context) {
 		return nil
 	})
 
-	if streamErr != nil {
-		// 客户端断连属于正常情况，仅在非 context canceled 时记录错误
-		if ctx.Err() == nil {
-			// 用 json.Marshal 序列化，避免错误信息中的引号破坏 JSON 帧
-			errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
-			fmt.Fprintf(w, "data: %s\n\n", errFrame)
-			if canFlush {
-				flusher.Flush()
-			}
-		}
-	}
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "chat",
@@ -312,12 +313,34 @@ func ChatSend(c *gin.Context) {
 
 	// 断连保存：不论客户端是否中途断开，只要有已生成内容就持久化
 	if assistantReply.Len() > 0 {
-		if err := service.ChatSvc.SaveMessageWithTokens(req.SessionID, "assistant", assistantReply.String(), completionTokens); err != nil {
+		assistantID, saveErr := service.ChatSvc.FinishTurn(req.SessionID, userID, turn.ID, assistantReply.String(), "", completionTokens)
+		if saveErr != nil {
+			err := saveErr
 			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
+		}
+		if saveErr == nil {
+			emitMessageIDs(c, turn.ID, assistantID)
+		} else {
+			emitConversationError(c, "保存回复失败，请重新加载会话")
 		}
 		// Memory（P3-2）：异步滚动摘要，消息数超阈值时压缩旧消息控制 token 成本
 		llmCfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model))
 		go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, llmCfg)
+	}
+	if streamErr != nil {
+		// 客户端断连属于正常情况，仅在非 context canceled 时记录错误
+		if ctx.Err() == nil {
+			// 用 json.Marshal 序列化，避免错误信息中的引号破坏 JSON 帧
+			errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+			fmt.Fprintf(w, "data: %s\n\n", errFrame)
+			if canFlush {
+				flusher.Flush()
+			}
+		}
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+	if canFlush {
+		flusher.Flush()
 	}
 }
 

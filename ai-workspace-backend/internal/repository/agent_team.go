@@ -25,6 +25,7 @@ type AgentTeamRepository interface {
 	DeleteTeam(id int64) error
 	CreateRun(run *model.AgentRun) error
 	SaveRun(run *model.AgentRun) error
+	FinishRun(run *model.AgentRun, steps []model.AgentRunStep) error
 	FindRunOwned(runID, userID int64) (*model.AgentRun, error)
 	CreateRunStep(step *model.AgentRunStep) error
 	ListRunSteps(runID int64) ([]model.AgentRunStep, error)
@@ -118,4 +119,15 @@ func (r *agentTeamRepo) ListRunSteps(runID int64) ([]model.AgentRunStep, error) 
 	var list []model.AgentRunStep
 	err := r.db.Where("run_id = ?", runID).Order("step_no ASC, id ASC").Find(&list).Error
 	return list, err
+}
+
+func (r *agentTeamRepo) FinishRun(run *model.AgentRun, steps []model.AgentRunStep) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if len(steps) > 0 {
+			if err := tx.Create(&steps).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Save(run).Error
+	})
 }

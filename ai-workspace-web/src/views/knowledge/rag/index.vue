@@ -9,11 +9,11 @@
         placeholder="选择知识库"
         class="!w-full"
         @update:model-value="onKbChange"
-      /><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton></template>
+      /><label class="my-2 block text-xs text-ink-muted">新会话模型<AppSelect v-model="selectedModel" :options="modelOptions" /></label><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton></template>
       </ConversationSidebar>
     </template>
     <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="handleWelcomePrompt" />
-    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" show-retrieval :show-citation="inspectorSources.length > 0" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-retrieval="inspector.open('retrieval')" @open-citation="inspector.open('citation')" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
+    <template v-else><ConversationHeader :title="currentSession.title" :scope-label="selectedKbName" :model="currentSession.modelName" :web-search="webSearch" :use-memory="useMemory" show-retrieval :show-citation="inspectorSources.length > 0" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-retrieval="inspector.open('retrieval')" @open-citation="inspector.open('citation')" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -35,8 +35,10 @@
       >
         <template #composer>
           <UnifiedComposer
+            :busy="messagesLoading"
             v-model="inputText"
-            v-model:selected-model="selectedModel"
+            :selected-model="currentSession.modelName"
+            :model-locked="true"
             v-model:web-search="webSearch"
             v-model:use-memory="useMemory"
             :streaming="streaming"
@@ -54,12 +56,14 @@
       <ArtifactPanel v-if="inspectorSnapshot.kind === 'artifact'" :artifacts="artifact.artifacts.value" :active-id="artifact.activeId.value" :active="artifact.active.value" :fullscreen="artifact.fullscreen.value" :versions="artifact.versions.value" @select="artifact.select" @close="closeArtifactInspector" @toggle-fullscreen="artifact.fullscreen.value = !artifact.fullscreen.value" />
       <MemoryReferencePanel v-else-if="inspectorSnapshot.kind === 'memory'" :memories="memoryRefs" />
       <CitationPanel v-else-if="inspectorSnapshot.kind === 'citation'" :sources="inspectorSources" />
-      <div v-else-if="inspectorSnapshot.kind === 'retrieval'" class="space-y-4 text-sm"><div><div class="text-xs text-ink-muted">知识空间</div><div class="mt-1 font-medium text-ink">{{ selectedKbName }}</div></div><div><div class="text-xs text-ink-muted">检索设置</div><dl class="mt-2 space-y-2"><div class="flex justify-between"><dt>模型</dt><dd>{{ selectedModel || '默认模型' }}</dd></div><div class="flex justify-between"><dt>联网检索</dt><dd>{{ webSearch ? '开启' : '关闭' }}</dd></div><div class="flex justify-between"><dt>长期记忆</dt><dd>{{ useMemory ? '开启' : '关闭' }}</dd></div></dl></div></div>
+      <div v-else-if="inspectorSnapshot.kind === 'retrieval'" class="space-y-4 text-sm"><div><div class="text-xs text-ink-muted">知识空间</div><div class="mt-1 font-medium text-ink">{{ selectedKbName }}</div></div><div><div class="text-xs text-ink-muted">检索设置</div><dl class="mt-2 space-y-2"><div class="flex justify-between"><dt>模型</dt><dd>{{ currentSession?.modelName || '默认模型' }}</dd></div><div class="flex justify-between"><dt>联网检索</dt><dd>{{ webSearch ? '开启' : '关闭' }}</dd></div><div class="flex justify-between"><dt>长期记忆</dt><dd>{{ useMemory ? '开启' : '关闭' }}</dd></div></dl></div></div>
     </template>
   </AIWorkspaceLayout>
 </template>
 
 <script setup lang="ts">
+import { createConversationRun } from '@/composables/conversationRun'
+import { deleteRagMessage as deletePersistedMessage } from '@/api/kb'
 /**
  * 知识库问答页（RAG）
  *
@@ -93,7 +97,7 @@ import { useThinkingPhases } from '@/composables/useThinkingPhases'
 import { useArtifactPanel } from '@/composables/useArtifactPanel'
 
 const ragStore = useRagStore()
-const { sessions, sessionsLoading, currentSession, messages, selectedModel, modelOptions, selectedKbId, kbOptions, selectedKbName } =
+const { sessions, sessionsLoading, messagesLoading, currentSession, messages, selectedModel, modelOptions, selectedKbId, kbOptions, selectedKbName } =
   storeToRefs(ragStore)
 const inputText = ref('')
 const streaming = ref(false)
@@ -120,7 +124,9 @@ function resetContext() { resetConversationContext({ clearMemory: () => { memory
 const usage = ref<TokenUsage | null>(null)
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
   useStreamingMarkdown((t) => artifact.sync(t))
-let streamController: AbortController | null = null
+const conversationRun = createConversationRun(() => currentSession.value?.id)
+let assistantMessageId: number | undefined
+let streamActive = () => false
 let fadeTimer: ReturnType<typeof setTimeout> | null = null
 const CARET_FADE_MS = 300
 
@@ -132,6 +138,7 @@ function scheduleScroll() {
 }
 
 function finalizeStream(finalText: string) {
+  const active = streamActive, messageId = assistantMessageId
   const turnSources = liveSources.value
   if (!finalText) {
     caretFading.value = false
@@ -143,8 +150,9 @@ function finalizeStream(finalText: string) {
   caretFading.value = true
   fadeTimer = setTimeout(() => {
     fadeTimer = null
+    if (!active()) return
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ role: 'assistant', content: finalText, sources: turnSources.length ? turnSources : undefined })
+    messages.value.push({ id: messageId, role: 'assistant', content: finalText, sources: turnSources.length ? turnSources : undefined })
     caretFading.value = false
     resetStream()
     thinkingState.reset()
@@ -190,12 +198,16 @@ onMounted(async () => {
 })
 
 function onKbChange(id: unknown) {
+  conversationRun.invalidate()
+  streaming.value = false
   cancelFade()
   resetContext()
   ragStore.selectKb(id as number | undefined)
 }
 
 async function selectSession(session: RagSession) {
+  conversationRun.invalidate()
+  streaming.value = false
   cancelFade()
   resetContext()
   await ragStore.selectSession(session)
@@ -238,6 +250,7 @@ async function handleDeleteSession(id: number) {
   if (!ok) return
   const resetCurrent = shouldResetDeletedSession(currentSession.value?.id, id)
   try {
+    if (resetCurrent) { conversationRun.invalidate(); streaming.value = false; cancelFade() }
     await ragStore.removeSession(id)
     if (resetCurrent) resetContext()
     toast.success('删除成功')
@@ -261,6 +274,7 @@ async function clearMessages() {
 }
 
 onBeforeUnmount(() => {
+  conversationRun.dispose()
   if (fadeTimer) clearTimeout(fadeTimer)
 })
 
@@ -297,25 +311,25 @@ async function clearSystemPrompt() {
 
 async function handleSend() {
   const content = inputText.value.trim()
-  if (!content || streaming.value || !currentSession.value) return
+  if (!content || messagesLoading.value || streaming.value || !currentSession.value) return
 
   noAnimateIdx.value = -1
   if (caretFading.value && streamText.value) {
     if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null }
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ role: 'assistant', content: streamText.value, sources: liveSources.value.length ? liveSources.value : undefined })
+    messages.value.push({ id: assistantMessageId, role: 'assistant', content: streamText.value, sources: liveSources.value.length ? liveSources.value : undefined })
     caretFading.value = false
     resetStream()
   }
 
   inputText.value = ''
   messages.value.push({ role: 'user', content })
-  await scrollToBottom()
+  void scrollToBottom()
   streamReply(content)
 }
 
 /** 启动一轮流式问答（发送新问题与「重新生成」共用） */
-function streamReply(content: string) {
+function streamReply(content: string, regenerateMessageId?: number) {
   if (!currentSession.value) return
   streaming.value = true
   usage.value = null
@@ -325,10 +339,12 @@ function streamReply(content: string) {
   thinkingState.start()
   artifact.newTurn()
   let firstToken = true
-  streamController = new AbortController()
+  const run = conversationRun.start(currentSession.value.id)
+  streamActive = run.active
+  assistantMessageId = undefined
 
   ragChatStream(
-    { sessionId: currentSession.value.id, question: content, model: selectedModel.value || undefined, webSearch: webSearch.value, useMemory: useMemory.value },
+    { sessionId: currentSession.value.id, question: content, regenerateMessageId, model: currentSession.value.modelName || undefined, webSearch: webSearch.value, useMemory: useMemory.value },
     (text) => {
       if (firstToken) {
         firstToken = false
@@ -347,19 +363,25 @@ function streamReply(content: string) {
       flushStream()
       const finalText = streamText.value
       streaming.value = false
-      streamController = null
       thinkingState.finish()
       artifact.sync(finalText)
       finalizeStream(finalText)
     },
     (err) => {
       streaming.value = false
-      streamController = null
-      cancelFade()
+      flushStream()
+      thinkingState.finish()
+      finalizeStream(streamText.value)
       toast.error('问答失败：' + err)
     },
-    streamController.signal,
+    run.signal,
     {
+      isActive: run.active,
+      onMessageIds: (ids: { userId: number; assistantId: number }) => {
+        assistantMessageId = ids.assistantId
+        const lastUser = [...messages.value].reverse().find(m => m.role === 'user')
+        if (lastUser) lastUser.id = ids.userId
+      },
       onUsage: (u) => { usage.value = u },
       onTitle: (title) => { if (currentSession.value) ragStore.setSessionTitle(currentSession.value.id, title) },
       onStatus: () => thinkingState.addPhase('websearch', '联网搜索中'),
@@ -398,7 +420,7 @@ void clearSystemPrompt
 void handleExtractMemory
 
 function handleStop() {
-  streamController?.abort()
+  conversationRun.stop()
 }
 
 async function copyMessage(msg: ChatMessage) {
@@ -411,9 +433,10 @@ async function copyMessage(msg: ChatMessage) {
 }
 
 function regenerateMessage(idx: number) {
-  if (streaming.value || caretFading.value) return
+  if (messagesLoading.value || streaming.value || caretFading.value) return
   const target = messages.value[idx]
   if (!target || target.role !== 'assistant') return
+  if (!target.id) { toast.warning('请重新加载会话后重试'); return }
   let userIdx = idx - 1
   while (userIdx >= 0 && messages.value[userIdx].role !== 'user') userIdx--
   if (userIdx < 0) return
@@ -421,11 +444,17 @@ function regenerateMessage(idx: number) {
   messages.value = messages.value.slice(0, userIdx + 1)
   noAnimateIdx.value = -1
   scrollToBottom()
-  streamReply(prompt)
+  streamReply(prompt, target.id)
 }
 
-function deleteMessage(idx: number) {
-  messages.value.splice(idx, 1)
-  toast.success('已删除')
+async function deleteMessage(idx: number) {
+  if (streaming.value || caretFading.value) return
+  const message = messages.value[idx], session = currentSession.value
+  if (!session || !message?.id) { toast.warning('请重新加载会话后重试'); return }
+  try {
+    await deletePersistedMessage(session.id, message.id)
+    if (currentSession.value?.id === session.id) messages.value = messages.value.filter(m => m.id !== message.id)
+    toast.success('已删除')
+  } catch { toast.error('删除失败') }
 }
 </script>

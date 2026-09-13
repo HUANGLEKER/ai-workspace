@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"math"
 
 	"gorm.io/gorm"
 
@@ -14,20 +15,25 @@ import (
 var AgentTeamSvc *AgentTeamService
 
 type AgentTeamService struct {
+	agents    *AgentService
 	repo      repository.AgentTeamRepository
 	agentRepo repository.AgentRepository
 	ai        RunCaller
 }
 
 type AgentTeamRunResult struct {
-	RunID  int64                `json:"runId"`
-	Output string               `json:"output"`
-	Steps  []model.AgentRunStep `json:"steps"`
+	Status   string               `json:"status"`
+	ErrorMsg string               `json:"errorMsg"`
+	RunID    int64                `json:"runId"`
+	Output   string               `json:"output"`
+	Steps    []model.AgentRunStep `json:"steps"`
 }
 
 type agentTeamRunResponse struct {
-	Output string                 `json:"output"`
-	Steps  []agentTeamStepPayload `json:"steps"`
+	Status   string                 `json:"status"`
+	ErrorMsg string                 `json:"error_msg"`
+	Output   string                 `json:"output"`
+	Steps    []agentTeamStepPayload `json:"steps"`
 }
 
 type agentTeamStepPayload struct {
@@ -43,7 +49,7 @@ type agentTeamStepPayload struct {
 }
 
 func NewAgentTeamService(db *gorm.DB, ai RunCaller) *AgentTeamService {
-	return &AgentTeamService{repo: repository.NewAgentTeamRepository(db), agentRepo: repository.NewAgentRepository(db), ai: ai}
+	return &AgentTeamService{agents: NewAgentService(db, ai), repo: repository.NewAgentTeamRepository(db), agentRepo: repository.NewAgentRepository(db), ai: ai}
 }
 
 func (s *AgentTeamService) ResolveOwnedModels(teamID, userID int64) ([]string, error) {
@@ -178,7 +184,41 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 	if err != nil {
 		return nil, err
 	}
-	run := &model.AgentRun{TeamID: teamID, UserID: userID, Input: mustJSON(map[string]string{"input": input}), Status: model.AgentRunStatusRunning}
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(team.Config), &cfg); err != nil {
+		return nil, common.NewBizError(common.CodeBadRequest, "团队配置无效")
+	}
+	rawMembers, ok := cfg["agents"].([]any)
+	if !ok || len(rawMembers) == 0 {
+		return nil, common.NewBizError(common.CodeBadRequest, "团队至少需要一个成员")
+	}
+	members := make([]map[string]any, 0, len(rawMembers))
+	for _, raw := range rawMembers {
+		var id int64
+		switch member := raw.(type) {
+		case float64:
+			if member == math.Trunc(member) && member < math.MaxInt64 {
+				id = int64(member)
+			}
+		case map[string]any:
+			if n, ok := member["id"].(float64); ok {
+				if n == math.Trunc(n) && n < math.MaxInt64 {
+					id = int64(n)
+				}
+			}
+		}
+		if id <= 0 {
+			return nil, common.NewBizError(common.CodeBadRequest, "团队成员 ID 无效")
+		}
+		body, err := s.agents.BuildRunBody(id, userID, input, "team", false, nil)
+		if err != nil {
+			return nil, err
+		}
+		body["id"] = id
+		members = append(members, body)
+	}
+	cfg["agents"] = members
+	run := &model.AgentRun{TeamID: teamID, UserID: userID, Input: mustJSON(map[string]string{"input": input}), Output: "null", Status: model.AgentRunStatusRunning}
 	if err = s.repo.CreateRun(run); err != nil {
 		return nil, err
 	}
@@ -188,7 +228,7 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 		"team_id":      team.ID,
 		"input":        input,
 		"routing_mode": team.RoutingMode,
-		"config":       json.RawMessage(team.Config),
+		"config":       cfg,
 	})
 	if err != nil {
 		run.Status = model.AgentRunStatusFailed
@@ -206,11 +246,20 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 			return nil, err
 		}
 	}
-	run.Status = model.AgentRunStatusSuccess
-	run.Output = mustJSON(map[string]string{"output": resp.Output})
-	if err = s.repo.SaveRun(run); err != nil {
-		return nil, err
+	if len(raw) == 0 || (resp.Output == "" && len(resp.Steps) == 0) {
+		resp.Status = "FAILED"
+		resp.ErrorMsg = "运行时未返回执行结果"
 	}
+	run.Status = model.AgentRunStatusSuccess
+	if resp.Status == "FAILED" || resp.ErrorMsg != "" {
+		run.Status = model.AgentRunStatusFailed
+	}
+	for _, step := range resp.Steps {
+		if step.Status == "FAILED" {
+			run.Status = model.AgentRunStatusFailed
+		}
+	}
+	run.Output = mustJSON(map[string]string{"output": resp.Output, "error": resp.ErrorMsg})
 
 	steps := make([]model.AgentRunStep, 0, len(resp.Steps))
 	for i, item := range resp.Steps {
@@ -219,29 +268,33 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 			stepNo = i + 1
 		}
 		step := model.AgentRunStep{
-			RunID:     run.ID,
-			AgentID:   item.AgentID,
-			StepNo:    stepNo,
-			StepType:  item.StepType,
-			Input:     string(item.Input),
-			Output:    string(item.Output),
-			Status:    item.Status,
-			LatencyMS: item.LatencyMS,
-			ErrorMsg:  item.ErrorMsg,
+			RunID:      run.ID,
+			AgentID:    item.AgentID,
+			StepNo:     stepNo,
+			StepType:   item.StepType,
+			Input:      persistedJSON(item.Input),
+			Output:     persistedJSON(item.Output),
+			TokenUsage: "null",
+			Status:     item.Status,
+			LatencyMS:  item.LatencyMS,
+			ErrorMsg:   item.ErrorMsg,
 		}
 		if item.TokenUsage != nil {
-			step.TokenUsage = string(*item.TokenUsage)
+			step.TokenUsage = persistedJSON(*item.TokenUsage)
 		}
 		if step.Status == "" {
 			step.Status = model.AgentRunStatusSuccess
 		}
-		if err = s.repo.CreateRunStep(&step); err != nil {
-			return nil, err
-		}
 		steps = append(steps, step)
 	}
 
-	return &AgentTeamRunResult{RunID: run.ID, Output: resp.Output, Steps: steps}, nil
+	if err = s.repo.FinishRun(run, steps); err != nil {
+		run.Status = model.AgentRunStatusFailed
+		run.Output = mustJSON(map[string]string{"error": err.Error()})
+		_ = s.repo.SaveRun(run)
+		return nil, err
+	}
+	return &AgentTeamRunResult{RunID: run.ID, Output: resp.Output, Steps: steps, Status: run.Status, ErrorMsg: resp.ErrorMsg}, nil
 }
 
 func (s *AgentTeamService) ListRunSteps(runID, userID int64) ([]model.AgentRunStep, error) {

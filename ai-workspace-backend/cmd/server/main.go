@@ -165,6 +165,7 @@ func main() {
 		zap.L().Warn("恢复知识库生命周期任务失败", zap.Error(err))
 	}
 	operationCtx, stopOperations := context.WithCancel(context.Background())
+	service.StartEvaluationRecovery(operationCtx)
 	startOperationConsumers(
 		operationCtx,
 		service.KBOperationConsumer,

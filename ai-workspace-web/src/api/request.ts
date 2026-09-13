@@ -1,3 +1,5 @@
+import { refreshSession } from './authSession'
+import { userEpoch } from '@/stores/userScope'
 /**
  * Axios 实例封装
  *
@@ -24,6 +26,7 @@ const request = axios.create({
 
 // 请求拦截：从 localStorage 读取 token 并写入 Authorization 头
 request.interceptors.request.use(config => {
+  (config as RetriableConfig)._userEpoch ??= userEpoch()
   const token = localStorage.getItem('token')
   if (token) {
     config.headers['Authorization'] = `Bearer ${token}`
@@ -33,35 +36,13 @@ request.interceptors.request.use(config => {
 
 /** 标记已重试过的请求，防止刷新后仍 401 时无限循环；silent 表示由调用方自行处理错误提示 */
 interface RetriableConfig extends InternalAxiosRequestConfig {
+  _userEpoch?: number
   _retried?: boolean
   silent?: boolean
 }
 
 /** 并发 401 共享同一个刷新 Promise，避免同时发出多个 /auth/refresh（旧 token 已被轮换吊销会连环失败） */
-let refreshing: Promise<boolean> | null = null
-
-function tryRefreshToken(): Promise<boolean> {
-  if (!refreshing) {
-    // 用裸 axios 绕过本实例拦截器，防止刷新请求自身的 401 触发递归
-    refreshing = axios
-      .post('/api/auth/refresh', null, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-      })
-      .then(r => {
-        const token = r.data?.code === 200 ? r.data?.data?.token : null
-        if (token) {
-          useAuthStore().setToken(token)
-          return true
-        }
-        return false
-      })
-      .catch(() => false)
-      .finally(() => {
-        refreshing = null
-      })
-  }
-  return refreshing
-}
+const tryRefreshToken = refreshSession
 
 function redirectToLogin() {
   useAuthStore().logout()
@@ -73,12 +54,16 @@ function redirectToLogin() {
 
 /** 401 统一处理：先静默刷新重放一次，失败再跳登录 */
 async function handleUnauthorized(config: RetriableConfig | undefined, serverMsg?: string): Promise<unknown> {
+  if (config?._userEpoch != null && config._userEpoch !== userEpoch()) return Promise.reject(new Error('登录上下文已变更'))
   // 登录接口自身返回 401（账户或密码错误）：直接把后端消息抛给登录页，不刷新、不跳转
   if (config?.url && /\/auth\/login/.test(config.url)) {
     return Promise.reject(new Error(serverMsg || '账户或密码错误'))
   }
+  const epoch = userEpoch()
   const isAuthPath = !!config?.url && /\/auth\/(refresh|logout)/.test(config.url)
-  if (config && !config._retried && !isAuthPath && (await tryRefreshToken())) {
+  const refreshed = config && !config._retried && !isAuthPath && (await tryRefreshToken())
+  if (epoch !== userEpoch()) return Promise.reject(new Error('登录上下文已变更'))
+  if (config && refreshed) {
     config._retried = true
     return request(config) // 重放：请求拦截器会注入新 token
   }

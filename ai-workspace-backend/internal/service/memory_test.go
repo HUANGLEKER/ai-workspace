@@ -3,11 +3,43 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 )
+
+func TestMemorySearchRevalidatesDisabledAndStaleIndex(t *testing.T) {
+	ai := &fakeAI{}
+	db := newTestDB(t)
+	svc := NewMemoryService(db, ai)
+	item := &model.MemoryItem{ScopeType: "global", Content: "current"}
+	if err := svc.Create(context.Background(), item, 7); err != nil {
+		t.Fatal(err)
+	}
+	ai.sendErr = errors.New("index unavailable")
+	if err := svc.Disable(context.Background(), item.ID, 7); err == nil {
+		t.Fatal("expected deletion failure")
+	}
+	ai.sendErr = nil
+	ai.postData = json.RawMessage(fmt.Sprintf(`{"memories":[{"memory_id":%d,"content":"stale","scope_type":"chat","scope_id":1}]}`, item.ID))
+	refs, err := svc.Search(context.Background(), MemorySearchInput{UserID: 7, Query: "test", ScopeType: "chat", ScopeID: 1, IncludeGlobal: true})
+	if err != nil || len(refs) != 0 {
+		t.Fatalf("disabled memory leaked: %+v %v", refs, err)
+	}
+	item.Status = 1
+	db.Save(item)
+	refs, err = svc.Search(context.Background(), MemorySearchInput{UserID: 7, Query: "test", ScopeType: "chat", ScopeID: 1, IncludeGlobal: true})
+	if err != nil || len(refs) != 1 || refs[0].Content != "current" || refs[0].ScopeType != "global" {
+		t.Fatalf("stale index not replaced: %+v %v", refs, err)
+	}
+	refs, err = svc.Search(context.Background(), MemorySearchInput{UserID: 8, Query: "test", IncludeGlobal: true})
+	if err != nil || len(refs) != 0 {
+		t.Fatal("foreign memory leaked")
+	}
+}
 
 func TestMemoryServiceCreatesItemAndBuildsEmbedding(t *testing.T) {
 	ai := &fakeAI{}

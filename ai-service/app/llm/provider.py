@@ -55,10 +55,12 @@ def get_chat_llm(model: str | None = None, temperature: float = 0.7,
     api_key/api_base 由请求级 llm_config 提供（多模型路由）；任一为空则该项
     回退 .env 全局配置，完全向后兼容旧调用方。
     """
+    from app.llm.run_context import config_context
+    config = config_context.get() or {}
     return _build_chat_llm(
         model=model or settings.llm_model,
-        api_key=api_key or settings.llm_api_key,
-        base_url=api_base or settings.llm_api_base,
+        api_key=api_key or config.get("api_key") or settings.llm_api_key,
+        base_url=api_base or config.get("api_base") or settings.llm_api_base,
         temperature=temperature,
     )
 

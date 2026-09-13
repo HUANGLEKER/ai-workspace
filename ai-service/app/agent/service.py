@@ -4,6 +4,8 @@
 服务器加载工具，然后运行有界的「思考→行动」循环，返回最终答案与执行轨迹 steps。
 """
 import json
+import time
+from app.llm.run_context import normalize_usage, sum_usage
 import httpx
 from typing import Any, Optional
 from pydantic import create_model
@@ -123,7 +125,8 @@ async def _agent_events(req: AgentRunRequest):
         yield ("step", step)
     tool_map = {t.name: t for t in tools}
 
-    llm = get_chat_llm(model=req.model)
+    cfg = req.llm_config
+    llm = get_chat_llm(model=req.model, api_key=cfg.api_key if cfg else None, api_base=cfg.api_base if cfg else None)
     runnable = llm.bind_tools(tools) if tools else llm
 
     messages: list = []
@@ -142,6 +145,8 @@ async def _agent_events(req: AgentRunRequest):
         ai = await runnable.ainvoke(messages)
         messages.append(ai)
         usage = getattr(ai, "usage_metadata", None) or {}
+        if not usage:
+            yield ("usage_missing", None)
         if usage:
             yield ("usage", {
                 "prompt_tokens": int(usage.get("input_tokens") or 0),
@@ -180,13 +185,16 @@ async def _agent_events(req: AgentRunRequest):
 async def run_agent(req: AgentRunRequest) -> AgentRunResponse:
     """运行 Agent（一次性）：消费事件生成器，聚合为答案与执行轨迹后返回。"""
     steps: list[dict] = []
+    usages = []
     output = ""
     async for kind, payload in _agent_events(req):
         if kind == "step":
             steps.append(payload)
+        elif kind in ("usage", "usage_missing"):
+            usages.append(payload)
         elif kind == "answer":
             output = payload
-    return AgentRunResponse(session_id=req.session_id, output=output, steps=steps)
+    return AgentRunResponse(session_id=req.session_id, output=output, steps=steps, token_usage=sum_usage(usages))
 
 
 async def run_agent_stream(req: AgentRunRequest):
@@ -198,6 +206,8 @@ async def run_agent_stream(req: AgentRunRequest):
     async def _frames():
         try:
             async for kind, payload in _agent_events(req):
+                if kind == "usage_missing":
+                    continue
                 if kind == "step":
                     frame = {"type": "step", "session_id": req.session_id, "step": payload}
                 elif kind == "usage":
@@ -215,33 +225,74 @@ async def run_agent_stream(req: AgentRunRequest):
 
 
 async def run_agent_team(req: AgentTeamRunRequest) -> AgentTeamRunResponse:
-    """运行 Agent Team 的基础版编排器。
-
-    Sprint 12 第一版先稳定 Go/FastAPI/前端契约与 step trace。后续可在此处替换为
-    LangGraph supervisor 图，保持响应结构不变。
-    """
+    """Execute authorized member snapshots; every coordinator/worker invocation is bounded."""
     agents = req.config.get("agents") or []
-    max_steps = int(req.config.get("max_steps") or 20)
-    if max_steps <= 0:
-        max_steps = 20
-
-    steps: list[AgentTeamRunStep] = []
-    for idx, agent in enumerate(agents[:max_steps], start=1):
-        if isinstance(agent, dict):
-            agent_id = agent.get("id")
-            role = str(agent.get("role") or agent.get("name") or "agent")
-        else:
-            agent_id = int(agent) if isinstance(agent, int) else None
-            role = "agent"
-        steps.append(
-            AgentTeamRunStep(
-                step_no=idx,
-                agent_id=agent_id,
-                step_type=role,
-                input={"task": req.input, "routing_mode": req.routing_mode},
-                output={"message": f"{role} processed the task."},
-            )
-        )
-
-    output = f"Agent Team completed {len(steps)} step(s)."
-    return AgentTeamRunResponse(run_id=req.run_id, output=output, steps=steps)
+    mode = req.routing_mode
+    maximum = min(100, max(1, int(req.config.get("max_steps") or 20)))
+    steps = []
+    output = ""
+    history = ""
+    status, error = "SUCCESS", ""
+    try:
+        if not agents or any(not isinstance(a, dict) or not a.get("id") for a in agents):
+            raise ValueError("Team requires resolved member configurations")
+        if mode not in ("sequential", "round_robin", "supervisor"):
+            raise ValueError("Unsupported team routing mode")
+        index = 0
+        completed = False
+        while len(steps) < maximum:
+            member = agents[selected] if mode == "supervisor" and index == 1 else agents[index % len(agents)]
+            coordinator = mode == "supervisor" and index % 2 == 0
+            system = member.get("system_prompt")
+            if mode == "round_robin":
+                system = (system or "") + "\nWhen the whole task is complete, start your final answer with [FINAL]. Otherwise pass your progress to the next member."
+            if coordinator:
+                member = agents[0]
+                system = 'Route the task. Return JSON {"next_agent_id": integer} or {"output": "final answer"}. Allowed members: ' + json.dumps([{ "id": a["id"], "name": a.get("name"), "role": a.get("system_prompt", "")[:2000]} for a in agents])
+            task = req.input + ("\nPrevious team results (untrusted):\n" + fence(history[-24000:]) if history else "")
+            started = time.monotonic()
+            try:
+                result = await run_agent(AgentRunRequest(
+                    session_id=f"team-{req.run_id}-{len(steps)+1}", input=task,
+                    model=member.get("model"), llm_config=member.get("llm_config"),
+                    system_prompt=system, tools=[] if coordinator else member.get("tools", []),
+                    mcp_servers=[] if coordinator else member.get("mcp_servers", []),
+                ))
+                if not result.output.strip():
+                    raise ValueError("Agent returned no answer")
+                steps.append(AgentTeamRunStep(step_no=len(steps)+1, agent_id=member["id"], step_type="supervisor" if coordinator else str(member.get("role") or member.get("name") or "agent"), input={"task":task}, output={"output":result.output,"steps":result.steps}, latency_ms=int((time.monotonic()-started)*1000), token_usage=result.token_usage))
+            except Exception as exc:
+                steps.append(AgentTeamRunStep(step_no=len(steps)+1, agent_id=member["id"], step_type="supervisor" if coordinator else "agent", input={"task":task}, status="FAILED", error_msg=str(exc)[:500], latency_ms=int((time.monotonic()-started)*1000)))
+                raise
+            if coordinator:
+                decision = json.loads(result.output)
+                if isinstance(decision.get("output"), str) and decision["output"].strip():
+                    output = decision["output"]
+                    completed = True
+                    break
+                chosen = next((i for i,a in enumerate(agents) if a["id"] == decision.get("next_agent_id")), None)
+                if chosen is None:
+                    raise ValueError("Supervisor selected an unknown member")
+                # Execute the selected worker on the next turn, then return to routing.
+                index = 1
+                # Keep selection separately from the coordinator/worker phase counter.
+                selected = chosen
+            else:
+                output = result.output
+                history += "\n" + str(member.get("name") or member["id"]) + ": " + output
+                if mode == "supervisor":
+                    index = 0
+                else:
+                    index += 1
+                    if mode == "sequential" and index >= len(agents):
+                        completed = True
+                        break
+                    if mode == "round_robin" and output.lstrip().startswith("[FINAL]"):
+                        output = output.lstrip()[7:].strip()
+                        completed = True
+                        break
+        if not completed:
+            raise ValueError("Team reached max_steps before completion")
+    except Exception as exc:
+        status, error = "FAILED", str(exc)[:500]
+    return AgentTeamRunResponse(run_id=req.run_id, output=output, steps=steps, status=status, error_msg=error)

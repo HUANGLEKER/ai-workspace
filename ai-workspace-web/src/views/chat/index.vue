@@ -13,13 +13,14 @@
           <div class="mb-4 flex items-center px-1">
             <h2 class="text-base font-semibold text-ink">AI 对话</h2>
           </div>
+          <label class="mb-2 block text-xs text-ink-muted">新会话模型<AppSelect v-model="selectedModel" :options="modelOptions" /></label>
           <AppButton variant="primary" :icon="Plus" block @click="handleCreateSession">新建对话</AppButton>
         </template>
       </ConversationSidebar>
     </template>
     <template #workspace>
       <div class="flex h-full flex-col"><WelcomeWorkspace v-if="!currentSession" @prompt="handleWelcomePrompt" />
-      <template v-else><ConversationHeader :title="currentSession.title" :model="selectedModel" :web-search="webSearch" :use-memory="useMemory" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
+      <template v-else><ConversationHeader :title="currentSession.title" :model="currentSession.modelName" :web-search="webSearch" :use-memory="useMemory" :show-artifact="!!artifact.active.value" :show-memory="memoryRefs.length > 0" @open-artifact="inspector.open('artifact')" @open-memory="inspector.open('memory')" @share="shareConversation" @export="exportConversation" />
       <ConversationMessages
         ref="messagesRef"
         :messages="messages"
@@ -40,8 +41,10 @@
       >
         <template #composer>
           <UnifiedComposer
+            :busy="messagesLoading"
             v-model="inputText"
-            v-model:selected-model="selectedModel"
+            :selected-model="currentSession.modelName"
+            :model-locked="true"
             v-model:web-search="webSearch"
             v-model:use-memory="useMemory"
             :streaming="streaming"
@@ -64,6 +67,8 @@
 </template>
 
 <script setup lang="ts">
+import { createConversationRun } from '@/composables/conversationRun'
+import { deleteChatMessage as deletePersistedMessage } from '@/api/chat'
 /**
  * AI 对话页
  *
@@ -101,7 +106,7 @@ import { useArtifactPanel } from '@/composables/useArtifactPanel'
 
 // 数据状态收敛在 chat store；本组件只保留流式管线与交互状态
 const chatStore = useChatStore()
-const { sessions, sessionsLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
+const { sessions, sessionsLoading, messagesLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
 const inputText = ref('')
 const streaming = ref(false)
 const webSearch = ref(false)
@@ -124,7 +129,9 @@ const usage = ref<TokenUsage | null>(null)
 // 流式 Markdown：display 每帧至多刷新一次；onUpdate 同步驱动 Artifact 实时预览
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
   useStreamingMarkdown((t) => artifact.sync(t))
-let streamController: AbortController | null = null
+const conversationRun = createConversationRun(() => currentSession.value?.id)
+let assistantMessageId: number | undefined
+let streamActive = () => false
 let fadeTimer: ReturnType<typeof setTimeout> | null = null
 const CARET_FADE_MS = 300
 
@@ -136,6 +143,7 @@ function scheduleScroll() {
 }
 
 function finalizeStream(finalText: string) {
+  const active = streamActive, messageId = assistantMessageId
   if (!finalText) {
     caretFading.value = false
     resetStream()
@@ -145,8 +153,9 @@ function finalizeStream(finalText: string) {
   caretFading.value = true
   fadeTimer = setTimeout(() => {
     fadeTimer = null
+    if (!active()) return
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ role: 'assistant', content: finalText })
+    messages.value.push({ id: messageId, role: 'assistant', content: finalText })
     caretFading.value = false
     resetStream()
     thinkingState.reset()
@@ -185,6 +194,8 @@ onMounted(async () => {
 })
 
 async function selectSession(session: ChatSession) {
+  conversationRun.invalidate()
+  streaming.value = false
   cancelFade()
   resetContext()
   await chatStore.selectSession(session)
@@ -227,6 +238,7 @@ async function handleDeleteSession(id: number) {
   if (!ok) return
   const resetCurrent = shouldResetDeletedSession(currentSession.value?.id, id)
   try {
+    if (resetCurrent) { conversationRun.invalidate(); streaming.value = false; cancelFade() }
     await chatStore.removeSession(id)
     if (resetCurrent) resetContext()
     toast.success('删除成功')
@@ -245,6 +257,7 @@ async function clearMessages() {
 }
 
 onBeforeUnmount(() => {
+  conversationRun.dispose()
   if (fadeTimer) clearTimeout(fadeTimer)
 })
 
@@ -281,25 +294,25 @@ async function clearSystemPrompt() {
 
 async function handleSend() {
   const content = inputText.value.trim()
-  if (!content || streaming.value || !currentSession.value) return
+  if (!content || messagesLoading.value || streaming.value || !currentSession.value) return
 
   noAnimateIdx.value = -1
   if (caretFading.value && streamText.value) {
     if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null }
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ role: 'assistant', content: streamText.value })
+    messages.value.push({ id: assistantMessageId, role: 'assistant', content: streamText.value })
     caretFading.value = false
     resetStream()
   }
 
   inputText.value = ''
   messages.value.push({ role: 'user', content })
-  await scrollToBottom()
+  void scrollToBottom()
   streamReply(content)
 }
 
 /** 启动一轮流式回复（发送新消息与「重新生成」共用） */
-function streamReply(content: string) {
+function streamReply(content: string, regenerateMessageId?: number) {
   if (!currentSession.value) return
   streaming.value = true
   usage.value = null
@@ -308,7 +321,9 @@ function streamReply(content: string) {
   thinkingState.start() // Feature 1：先展示思考阶段
   artifact.newTurn()
   let firstToken = true
-  streamController = new AbortController()
+  const run = conversationRun.start(currentSession.value.id)
+  streamActive = run.active
+  assistantMessageId = undefined
 
   sendMessageStream(
     currentSession.value.id,
@@ -325,18 +340,18 @@ function streamReply(content: string) {
       flushStream()
       const finalText = streamText.value
       streaming.value = false
-      streamController = null
       thinkingState.finish()
       artifact.sync(finalText)
       finalizeStream(finalText)
     },
     (err) => {
       streaming.value = false
-      streamController = null
-      cancelFade()
+      flushStream()
+      thinkingState.finish()
+      finalizeStream(streamText.value)
       toast.error('发送失败：' + err)
     },
-    streamController.signal,
+    run.signal,
     (u) => {
       usage.value = u
     },
@@ -345,6 +360,13 @@ function streamReply(content: string) {
       if (currentSession.value) chatStore.setSessionTitle(currentSession.value.id, title)
     },
     {
+      regenerateMessageId,
+      isActive: run.active,
+      onMessageIds: (ids: { userId: number; assistantId: number }) => {
+        assistantMessageId = ids.assistantId
+        const lastUser = [...messages.value].reverse().find(m => m.role === 'user')
+        if (lastUser) lastUser.id = ids.userId
+      },
       webSearch: webSearch.value,
       useMemory: useMemory.value,
       // 联网搜索状态帧：点亮 thinking 指示器的「联网搜索中」阶段（不进入答案正文）
@@ -384,7 +406,7 @@ void clearSystemPrompt
 void handleExtractMemory
 
 function handleStop() {
-  streamController?.abort()
+  conversationRun.stop()
 }
 
 async function copyMessage(msg: ChatMessage) {
@@ -397,9 +419,10 @@ async function copyMessage(msg: ChatMessage) {
 }
 
 function regenerateMessage(idx: number) {
-  if (streaming.value || caretFading.value) return
+  if (messagesLoading.value || streaming.value || caretFading.value) return
   const target = messages.value[idx]
   if (!target || target.role !== 'assistant') return
+  if (!target.id) { toast.warning('请重新加载会话后重试'); return }
   let userIdx = idx - 1
   while (userIdx >= 0 && messages.value[userIdx].role !== 'user') userIdx--
   if (userIdx < 0) return
@@ -407,11 +430,17 @@ function regenerateMessage(idx: number) {
   messages.value = messages.value.slice(0, userIdx + 1)
   noAnimateIdx.value = -1
   scrollToBottom()
-  streamReply(prompt)
+  streamReply(prompt, target.id)
 }
 
-function deleteMessage(idx: number) {
-  messages.value.splice(idx, 1)
-  toast.success('已删除')
+async function deleteMessage(idx: number) {
+  if (streaming.value || caretFading.value) return
+  const message = messages.value[idx], session = currentSession.value
+  if (!session || !message?.id) { toast.warning('请重新加载会话后重试'); return }
+  try {
+    await deletePersistedMessage(session.id, message.id)
+    if (currentSession.value?.id === session.id) messages.value = messages.value.filter(m => m.id !== message.id)
+    toast.success('已删除')
+  } catch { toast.error('删除失败') }
 }
 </script>

@@ -1,0 +1,35 @@
+import { onUserReset, userEpoch } from '@/stores/userScope'
+
+let refreshing: Promise<boolean> | null = null
+onUserReset(() => { refreshing = null })
+// Refresh only before a request has been accepted; never replay a partial stream.
+export function refreshSession(): Promise<boolean> {
+  if (refreshing) return refreshing
+  const epoch = userEpoch(), token = localStorage.getItem('token')
+  const task = (async () => {
+    if (!token) return false
+    try {
+      const response = await fetch('/api/auth/refresh', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+      const result = await response.json()
+      if (epoch !== userEpoch() || localStorage.getItem('token') !== token) return false
+      if (result.code !== 200 || typeof result.data?.token !== 'string') return false
+      const { useAuthStore } = await import('@/stores/auth')
+      if (epoch !== userEpoch()) return false
+      useAuthStore().setToken(result.data.token)
+      return true
+    } catch { return false }
+  })()
+  refreshing = task
+  void task.finally(() => { if (refreshing === task) refreshing = null })
+  return task
+}
+
+export async function expireSession() {
+  const epoch = userEpoch()
+  const { useAuthStore } = await import('@/stores/auth')
+  const { default: router } = await import('@/router')
+  if (epoch !== userEpoch()) return
+  useAuthStore().logout()
+  const route = router.currentRoute.value
+  if (route.path !== '/login') void router.push({ path: '/login', query: { redirect: route.fullPath } })
+}

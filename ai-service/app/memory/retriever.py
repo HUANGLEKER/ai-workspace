@@ -51,10 +51,15 @@ async def delete_memory(req: MemoryDeleteRequest) -> dict:
 
 def _where(req: MemorySearchRequest) -> dict:
     clauses: list[dict] = [{"user_id": req.user_id}, {"status": req.status}]
+    scope = []
     if req.scope_type:
-        clauses.append({"scope_type": req.scope_type})
+        scope.append({"scope_type": req.scope_type})
     if req.scope_id:
-        clauses.append({"scope_id": req.scope_id})
+        scope.append({"scope_id": req.scope_id})
+    if scope and req.include_global:
+        clauses.append({"$or": [{"scope_type": "global"}, scope[0] if len(scope) == 1 else {"$and": scope}]})
+    else:
+        clauses.extend(scope)
     if req.memory_type:
         clauses.append({"memory_type": req.memory_type})
     return {"$and": clauses}

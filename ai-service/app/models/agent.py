@@ -2,6 +2,7 @@
 from pydantic import BaseModel
 from typing import Any, Optional
 from app.models.memory import MemoryReference
+from app.models.memory import LlmConfig
 
 
 class HttpToolSpec(BaseModel):
@@ -34,6 +35,7 @@ class AgentRunRequest(BaseModel):
     mcp_servers: list[McpServerSpec] = []   # 可用的 MCP 服务器
     system_prompt: Optional[str] = None     # 系统提示
     model: Optional[str] = None
+    llm_config: Optional[LlmConfig] = None
     memory_context: list[MemoryReference] = []
 
 
@@ -42,6 +44,7 @@ class AgentRunResponse(BaseModel):
     session_id: str
     output: str                             # 最终答案
     steps: list[dict[str, Any]] = []        # 执行轨迹（思考/工具调用/结果）
+    token_usage: Optional[dict[str, int]] = None
 
 
 class AgentTeamRunRequest(BaseModel):
@@ -71,3 +74,5 @@ class AgentTeamRunResponse(BaseModel):
     run_id: int
     output: str
     steps: list[AgentTeamRunStep] = []
+    status: str = "SUCCESS"
+    error_msg: str = ""

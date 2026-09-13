@@ -6,6 +6,142 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/eval/experiment/{id}/compare:
+    post:
+      summary: Compare owned experiments with nullable token usage delta
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [baselineExperimentId]
+              properties:
+                baselineExperimentId: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Standard result with comparison metrics
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ConversationResult' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/EvaluationTokenComparison' }
+  /api/chat/session/{id}/messages/{messageId}:
+    delete:
+      summary: Delete an owned persisted message and invalidate the chat summary
+      tags: [Conversation]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: messageId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: Standard code/message/data result; nonexistent or foreign resources are rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
+  /api/chat/send:
+    post:
+      summary: Stream a reply or regenerate from an owned assistant message
+      description: Regeneration removes the target answer and subsequent history, reuses its user question exactly once, and invalidates the summary. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
+      tags: [Conversation]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId: { type: integer, format: int64 }
+                content: { type: string, description: Required for a new message; ignored during regeneration }
+                regenerateMessageId: { type: integer, format: int64, minimum: 1 }
+                webSearch: { type: boolean, default: false }
+                useMemory: { type: boolean, default: false }
+                topK: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: SSE stream or standard JSON error before stream acceptance
+          content:
+            text/event-stream:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
+  /api/rag/session/{id}/messages/{messageId}:
+    delete:
+      summary: Delete an owned persisted message and invalidate the chat summary
+      tags: [Conversation]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: messageId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: Standard code/message/data result; nonexistent or foreign resources are rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
+  /api/rag/chat:
+    post:
+      summary: Stream a reply or regenerate from an owned assistant message
+      description: Regeneration removes the target answer and subsequent history, reuses its user question exactly once, and invalidates the summary. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
+      tags: [Conversation]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId: { type: integer, format: int64 }
+                question: { type: string, description: Required for a new message; ignored during regeneration }
+                regenerateMessageId: { type: integer, format: int64, minimum: 1 }
+                webSearch: { type: boolean, default: false }
+                useMemory: { type: boolean, default: false }
+                topK: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: SSE stream or standard JSON error before stream acceptance
+          content:
+            text/event-stream:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
+  /api/agent/team/{id}/run:
+    post:
+      summary: Execute owned team members and return durable steps and runtime status
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [input]
+              properties:
+                input: { type: string }
+      responses:
+        '200':
+          description: Standard result; data.status distinguishes SUCCESS from FAILED
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ConversationResult' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/AgentTeamExecution' }
   /api/workflow/{workflowId}/run:
     post:
       summary: Accept an idempotent asynchronous workflow run
@@ -406,6 +542,46 @@ components:
       required: true
       schema: { type: integer, format: int64 }
   schemas:
+    ConversationResult:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: integer }
+        message: { type: string }
+        data: { nullable: true }
+    ConversationMessageIds:
+      type: object
+      required: [type, userId, assistantId]
+      properties:
+        type: { type: string, enum: [message_ids] }
+        userId: { type: integer, format: int64 }
+        assistantId: { type: integer, format: int64 }
+    AgentTeamExecution:
+      type: object
+      required: [runId, output, steps, status]
+      properties:
+        runId: { type: integer, format: int64 }
+        output: { type: string }
+        status: { type: string, enum: [SUCCESS, FAILED] }
+        errorMsg: { type: string }
+        steps: { type: array, items: { type: object, additionalProperties: true } }
+    EvaluationUsageSummary:
+      type: object
+      properties:
+        total_tokens: { type: integer, nullable: true, description: Null when target usage was not collected }
+        judge_total_tokens: { type: integer, nullable: true }
+        usage_complete: { type: boolean }
+    EvaluationTokenComparison:
+      type: object
+      properties:
+        experimentId: { type: integer, format: int64 }
+        baselineExperimentId: { type: integer, format: int64 }
+        experimentSummary: { $ref: '#/components/schemas/EvaluationUsageSummary' }
+        baselineSummary: { $ref: '#/components/schemas/EvaluationUsageSummary' }
+        scoreDelta: { type: number }
+        latencyDeltaMs: { type: number }
+        betterExperimentId: { type: integer, format: int64 }
+        tokenDelta: { type: number, nullable: true, description: Null if either experiment has unknown usage }
     WorkflowRunStatus:
       type: string
       enum: [PENDING, DISPATCHING, RUNNING, WAITING, APPROVAL_REQUIRED, SUCCEEDED, FAILED, UNKNOWN, CANCELLED]

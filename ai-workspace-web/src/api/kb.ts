@@ -84,15 +84,16 @@ function safeParseSources(s: string): RagSource[] | undefined {
  * 其余结构化帧（sources/usage/title）经 onMeta 旁路分发，与正文渲染解耦。
  */
 export const ragChatStream = (
-  params: { sessionId: number; question: string; topK?: number; model?: string; webSearch?: boolean; useMemory?: boolean },
+  params: { sessionId: number; question: string; regenerateMessageId?: number; topK?: number; model?: string; webSearch?: boolean; useMemory?: boolean },
   onChunk: (text: string) => void,
   onSources: (sources: RagSource[]) => void,
   onDone: () => void,
   onError: (err: string) => void,
   signal?: AbortSignal,
-  opts?: { onUsage?: (usage: TokenUsage) => void; onTitle?: (title: string) => void; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
+  opts?: { isActive?: () => boolean; onMessageIds?: (ids: { userId: number; assistantId: number }) => void; onUsage?: (usage: TokenUsage) => void; onTitle?: (title: string) => void; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
 ) =>
   streamSSE('/api/rag/chat', params, {
+    isActive: opts?.isActive,
     onChunk,
     onDone,
     onError,
@@ -110,6 +111,7 @@ export const ragChatStream = (
     onMeta: (data) => {
       try {
         const j = JSON.parse(data)
+        if (j.type === 'message_ids') { opts?.onMessageIds?.(j); return }
         if (j.type === 'sources') onSources(j.sources ?? [])
         else if (j.type === 'usage' && opts?.onUsage) {
           opts.onUsage({
@@ -125,3 +127,5 @@ export const ragChatStream = (
       }
     }
   })
+
+export const deleteRagMessage = (sessionId: number, messageId: number) => request.delete<unknown, void>(`/rag/session/${sessionId}/messages/${messageId}`)

@@ -47,6 +47,7 @@ func registerChatRoutes(rg *gin.RouterGroup) {
 	g.PUT("/session/:id/preferences", handler.UpdateSessionPreferences)
 	g.DELETE("/session/:id", handler.DeleteSession)
 	g.GET("/session/:id/messages", handler.ListMessages)
+	g.DELETE("/session/:id/messages/:messageId", handler.DeleteChatMessage)
 
 	// LLM 模型配置：读取所有人可用，增删改仅管理员
 	g.GET("/model/list", handler.ListChatModels)
@@ -81,6 +82,7 @@ func registerKBRoutes(rg *gin.RouterGroup) {
 	rag.PUT("/session/:id/preferences", handler.UpdateRagSessionPreferences)
 	rag.DELETE("/session/:id", handler.DeleteRagSession)
 	rag.GET("/session/:id/messages", handler.ListRagMessages)
+	rag.DELETE("/session/:id/messages/:messageId", handler.DeleteRagMessage)
 	rag.DELETE("/session/:id/messages", handler.ClearRagMessages)
 }
 

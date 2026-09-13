@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -138,14 +139,18 @@ func RunAgentTeam(c *gin.Context) {
 	if result != nil {
 		usage = service.TokenUsageFromAgentSteps(result.Steps)
 	}
+	callErr := err
+	if result != nil && result.Status == model.AgentRunStatusFailed {
+		callErr = errors.New(result.ErrorMsg)
+	}
 	recordLLMCall(c.Request.Context(), service.LLMCallInput{
 		UserID:           userID,
 		Module:           "agent_team",
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		LatencyMS:        time.Since(start).Milliseconds(),
-		Status:           observabilityStatus(err, c.Request.Context()),
-		ErrorMsg:         observabilityError(err, c.Request.Context()),
+		Status:           observabilityStatus(callErr, c.Request.Context()),
+		ErrorMsg:         observabilityError(callErr, c.Request.Context()),
 	})
 	if err != nil {
 		handleBizError(c, err)

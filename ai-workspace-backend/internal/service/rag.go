@@ -19,12 +19,13 @@ const ragContextMessages = 10
 // RagService 知识库问答的会话/消息持久化逻辑。
 // 与 ChatService 同构但独立成表，归属按 user_id 隔离（防 IDOR）。
 type RagService struct {
-	repo repository.RagRepository
+	conversation *repository.ConversationRepository
+	repo         repository.RagRepository
 }
 
 // NewRagService 构造知识库问答服务
 func NewRagService(db *gorm.DB) *RagService {
-	return &RagService{repo: repository.NewRagRepository(db)}
+	return &RagService{conversation: repository.NewConversationRepository(db, true), repo: repository.NewRagRepository(db)}
 }
 
 // ListSessions 查询当前用户的问答会话；kbID>0 时仅返回该知识库下的会话，按创建时间倒序
@@ -142,4 +143,14 @@ func (s *RagService) SaveAssistantMessage(sessionID int64, content, sources stri
 		Sources:    sources,
 		TokenCount: tokenCount,
 	})
+}
+
+func (s *RagService) BeginTurn(sid, uid, target int64, content string) (*model.ChatMessage, error) {
+	return s.conversation.Begin(sid, uid, target, content)
+}
+func (s *RagService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
+	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)
+}
+func (s *RagService) DeleteMessage(sid, uid, id int64) error {
+	return s.conversation.Delete(sid, uid, id)
 }

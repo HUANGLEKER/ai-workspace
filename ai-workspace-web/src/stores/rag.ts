@@ -9,7 +9,8 @@
  * Store 只负责数据与乐观更新/回滚。
  */
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
+import { onUserReset, userEpoch } from './userScope'
 import type { RagSession, ChatMessage, ChatModel, KnowledgeBase } from '@/types'
 import { listModels } from '@/api/chat'
 import {
@@ -31,48 +32,70 @@ export const useRagStore = defineStore('rag', () => {
 
   const sessions = ref<RagSession[]>([])
   const sessionsLoading = ref(false)
+  const messagesLoading = ref(false)
   const currentSession = ref<RagSession | null>(null)
   const messages = ref<ChatMessage[]>([])
 
   const kbOptions = computed(() => knowledgeBases.value.map((kb) => ({ label: kb.kbName, value: kb.id })))
   const selectedKbName = computed(() => knowledgeBases.value.find((kb) => kb.id === selectedKbId.value)?.kbName ?? '')
+  let historyVersion = 0, sessionsVersion = 0
+  const unregister = onUserReset(() => {
+    historyVersion++; sessionsVersion++
+    sessions.value = []; messages.value = []; currentSession.value = null
+    models.value = []; selectedModel.value = ''; sessionsLoading.value = false; messagesLoading.value = false
+    knowledgeBases.value = []; selectedKbId.value = undefined
+  })
+  onScopeDispose(unregister)
+
   const modelOptions = computed(() => models.value.map((m) => ({ label: m.modelName, value: m.modelName })))
 
   async function loadKbs() {
+    const epoch = userEpoch()
     try {
-      knowledgeBases.value = await listKnowledgeBases()
+      const result = await listKnowledgeBases()
+      if (epoch !== userEpoch()) return
+      knowledgeBases.value = result
     } catch {
-      knowledgeBases.value = []
+      if (epoch === userEpoch()) knowledgeBases.value = []
     }
   }
 
   async function loadModels() {
+    const epoch = userEpoch()
     try {
-      models.value = await listModels()
+      const result = await listModels()
+      if (epoch !== userEpoch()) return
+      models.value = result
       if (models.value.length && !selectedModel.value) selectedModel.value = models.value[0].modelName
     } catch {
-      models.value = []
+      if (epoch === userEpoch()) models.value = []
     }
   }
 
   /** 加载当前知识库下的问答会话列表 */
   async function loadSessions() {
+    const version = ++sessionsVersion, epoch = userEpoch()
+    const active = () => version === sessionsVersion && epoch === userEpoch()
     if (!selectedKbId.value) {
+      sessionsLoading.value = false
       sessions.value = []
       return
     }
     sessionsLoading.value = true
     try {
-      sessions.value = await listRagSessions(selectedKbId.value)
+      const result = await listRagSessions(selectedKbId.value)
+      if (active()) sessions.value = result
     } catch {
-      sessions.value = []
+      if (active()) sessions.value = []
     } finally {
-      sessionsLoading.value = false
+      if (active()) sessionsLoading.value = false
     }
   }
 
   /** 切换知识库：重载会话并清空当前会话/消息 */
   async function selectKb(kbId: number | undefined) {
+    historyVersion++
+    messagesLoading.value = false
     selectedKbId.value = kbId
     currentSession.value = null
     messages.value = []
@@ -81,23 +104,32 @@ export const useRagStore = defineStore('rag', () => {
 
   /** 切换当前会话并加载其消息历史 */
   async function selectSession(session: RagSession) {
+    const version = ++historyVersion, epoch = userEpoch()
+    const active = () => version === historyVersion && epoch === userEpoch() && currentSession.value?.id === session.id
     currentSession.value = session
+    messagesLoading.value = true
     messages.value = []
     try {
-      messages.value = await listRagMessages(session.id)
+      const result = await listRagMessages(session.id)
+      if (active()) messages.value = result
     } catch {
-      messages.value = []
+      if (active()) messages.value = []
+    } finally {
+      if (active()) messagesLoading.value = false
     }
   }
 
   /** 新建会话（绑定当前知识库与选中模型）并置为当前会话 */
   async function createSession(): Promise<RagSession> {
+    const epoch = userEpoch()
+    const kbId = selectedKbId.value
     if (!selectedKbId.value) throw new Error('未选择知识库')
     const session = await apiCreateSession({
       kbId: selectedKbId.value,
       title: '新问答',
       modelName: selectedModel.value
     })
+    if (epoch !== userEpoch() || kbId !== selectedKbId.value) throw new Error('会话上下文已变更')
     sessions.value.unshift(session)
     return session
   }
@@ -116,9 +148,12 @@ export const useRagStore = defineStore('rag', () => {
 
   /** 删除会话；若删除的是当前会话则同时清空消息区 */
   async function removeSession(id: number) {
+    const epoch = userEpoch()
     await apiDeleteSession(id)
+    if (epoch !== userEpoch()) return
     sessions.value = sessions.value.filter((s) => s.id !== id)
     if (currentSession.value?.id === id) {
+      historyVersion++
       currentSession.value = null
       messages.value = []
     }
@@ -138,6 +173,7 @@ export const useRagStore = defineStore('rag', () => {
   }
 
   function clearMessages() {
+    historyVersion++
     messages.value = []
   }
 
@@ -148,6 +184,7 @@ export const useRagStore = defineStore('rag', () => {
     selectedModel,
     sessions,
     sessionsLoading,
+    messagesLoading,
     currentSession,
     messages,
     kbOptions,

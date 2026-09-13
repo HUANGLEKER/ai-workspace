@@ -32,6 +32,7 @@ import httpx
 from langchain_core.messages import HumanMessage
 
 from app.llm.provider import get_chat_llm
+from app.llm.run_context import record_usage, record_external_usage
 from app.config.settings import settings
 from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
@@ -329,6 +330,7 @@ async def _run_node(
             prompt = memory_prompt + "\n\n" + prompt
         llm = get_chat_llm(model=model)
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
+        record_usage(resp)
         return resp.content if isinstance(resp.content, str) else str(resp.content)
 
     if ntype == "http":
@@ -493,7 +495,7 @@ async def _run_node(
 
     if ntype == "rag":
         query = _render(str(data.get("query") or "{{input}}"), vars)
-        return await _post_runtime_endpoint(
+        result = await _post_runtime_endpoint(
             str(data.get("url") or "/rag/chat"),
             {
                 "query": query,
@@ -504,10 +506,12 @@ async def _run_node(
                 "memory_context": vars.get("memory", ""),
             },
         )
+        record_external_usage(result)
+        return result
 
     if ntype == "agent":
         agent_input = _render(str(data.get("input") or "{{input}}"), vars)
-        return await _post_runtime_endpoint(
+        result = await _post_runtime_endpoint(
             str(data.get("url") or "/agent/run"),
             {
                 "agent_id": data.get("agentId") or data.get("agent_id"),
@@ -516,6 +520,8 @@ async def _run_node(
                 "memory_context": vars.get("memory", ""),
             },
         )
+        record_external_usage(result)
+        return result
 
     if ntype == "code":
         expr = str(data.get("expression") or "")
@@ -863,6 +869,7 @@ async def run_definition(
         if memory_prompt:
             prompt = memory_prompt + "\n\n" + prompt
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
+        record_usage(resp)
         return {"result": resp.content if isinstance(resp.content, str) else str(resp.content)}
 
     if len(nodes) > MAX_NODES:

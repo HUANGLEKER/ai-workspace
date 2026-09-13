@@ -10,7 +10,8 @@
  * toast 等用户反馈也由调用方处理，Store 只负责数据与乐观更新/回滚。
  */
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
+import { onUserReset, userEpoch } from './userScope'
 import type { ChatSession, ChatMessage, ChatModel } from '@/types'
 import {
   listModels,
@@ -25,49 +26,73 @@ import {
 export const useChatStore = defineStore('chat', () => {
   const sessions = ref<ChatSession[]>([])
   const sessionsLoading = ref(false)
+  const messagesLoading = ref(false)
   const currentSession = ref<ChatSession | null>(null)
   const messages = ref<ChatMessage[]>([])
   const models = ref<ChatModel[]>([])
   const selectedModel = ref('')
 
+  let historyVersion = 0, sessionsVersion = 0
+  const unregister = onUserReset(() => {
+    historyVersion++; sessionsVersion++
+    sessions.value = []; messages.value = []; currentSession.value = null
+    models.value = []; selectedModel.value = ''; sessionsLoading.value = false; messagesLoading.value = false
+
+  })
+  onScopeDispose(unregister)
+
   const modelOptions = computed(() => models.value.map((m) => ({ label: m.modelName, value: m.modelName })))
 
   async function loadModels() {
+    const epoch = userEpoch()
     try {
-      models.value = await listModels()
+      const result = await listModels()
+      if (epoch !== userEpoch()) return
+      models.value = result
       if (models.value.length && !selectedModel.value) {
         selectedModel.value = models.value[0].modelName
       }
     } catch {
-      models.value = []
+      if (epoch === userEpoch()) models.value = []
     }
   }
 
   async function loadSessions() {
+    const version = ++sessionsVersion, epoch = userEpoch()
+    const active = () => version === sessionsVersion && epoch === userEpoch()
     sessionsLoading.value = true
     try {
-      sessions.value = await listSessions()
+      const result = await listSessions()
+      if (active()) sessions.value = result
     } catch {
-      sessions.value = []
+      if (active()) sessions.value = []
     } finally {
-      sessionsLoading.value = false
+      if (active()) sessionsLoading.value = false
     }
   }
 
   /** 切换当前会话并加载其消息历史 */
   async function selectSession(session: ChatSession) {
+    const version = ++historyVersion, epoch = userEpoch()
+    const active = () => version === historyVersion && epoch === userEpoch() && currentSession.value?.id === session.id
     currentSession.value = session
+    messagesLoading.value = true
     messages.value = []
     try {
-      messages.value = await listMessages(session.id)
+      const result = await listMessages(session.id)
+      if (active()) messages.value = result
     } catch {
-      messages.value = []
+      if (active()) messages.value = []
+    } finally {
+      if (active()) messagesLoading.value = false
     }
   }
 
   /** 新建会话（绑定当前选中模型）并置为当前会话；失败时抛出由调用方提示 */
   async function createSession(): Promise<ChatSession> {
+    const epoch = userEpoch()
     const session = await apiCreateSession({ title: '新对话', modelName: selectedModel.value })
+    if (epoch !== userEpoch()) throw new Error('会话上下文已变更')
     sessions.value.unshift(session)
     return session
   }
@@ -86,9 +111,12 @@ export const useChatStore = defineStore('chat', () => {
 
   /** 删除会话；若删除的是当前会话则同时清空消息区 */
   async function removeSession(id: number) {
+    const epoch = userEpoch()
     await apiDeleteSession(id)
+    if (epoch !== userEpoch()) return
     sessions.value = sessions.value.filter((s) => s.id !== id)
     if (currentSession.value?.id === id) {
+      historyVersion++
       currentSession.value = null
       messages.value = []
     }
@@ -112,12 +140,14 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function clearMessages() {
+    historyVersion++
     messages.value = []
   }
 
   return {
     sessions,
     sessionsLoading,
+    messagesLoading,
     currentSession,
     messages,
     models,

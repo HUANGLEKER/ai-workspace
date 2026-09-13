@@ -61,6 +61,7 @@ class MemoryDeleteRequest(BaseModel):
 
 
 class MemorySearchRequest(BaseModel):
+    include_global: bool = False
     user_id: int
     query: str
     scope_type: Optional[str] = None

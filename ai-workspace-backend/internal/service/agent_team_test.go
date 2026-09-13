@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"testing"
 
 	"github.com/aiworkspace/backend/internal/common"
@@ -91,7 +93,14 @@ func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {
 		]
 	}`)
 	ai := &fakeAI{postData: payload}
-	svc := NewAgentTeamService(newTestDB(t), ai)
+	db := newTestDB(t)
+	svc := NewAgentTeamService(db, ai)
+	for _, id := range []int64{11, 12} {
+		agent := model.Agent{UserOwnedModel: model.UserOwnedModel{BaseModel: model.BaseModel{ID: id}, CreateBy: 5}, Name: fmt.Sprint(id), Enabled: 1}
+		if err := db.Create(&agent).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	team := &model.AgentTeam{Name: "Code Team", RoutingMode: "supervisor", Config: `{"agents":[11,12],"max_steps":5}`}
 	if err := svc.CreateTeam(team, 5); err != nil {
 		t.Fatalf("create team: %v", err)
@@ -113,5 +122,51 @@ func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {
 	}
 	if len(steps) != 2 || steps[0].StepType != "planner" || steps[1].StepType != "reviewer" {
 		t.Fatalf("steps mismatch: %+v", steps)
+	}
+}
+
+func TestTeamFinalizationIsAtomicAndJSONSafe(t *testing.T) {
+	db := newTestDB(t)
+	ai := &fakeAI{postData: json.RawMessage("{\"output\":\"done\",\"steps\":[{\"status\":\"SUCCESS\"}]}")}
+	svc := NewAgentTeamService(db, ai)
+	agent := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 5}, Name: "member", Enabled: 1}
+	if err := db.Create(&agent).Error; err != nil {
+		t.Fatal(err)
+	}
+	team := model.AgentTeam{Name: "team", Config: fmt.Sprintf("{\"agents\":[%d]}", agent.ID)}
+	if err := svc.CreateTeam(&team, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Create().Before("gorm:create").Register("fail_step", func(tx *gorm.DB) {
+		if tx.Statement.Table == "agent_run_step" {
+			tx.AddError(errors.New("step storage unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunTeam(context.Background(), team.ID, 5, "task"); err == nil {
+		t.Fatal("expected storage error")
+	}
+	var run model.AgentRun
+	if err := db.First(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	if run.Status == model.AgentRunStatusSuccess {
+		t.Fatal("success committed without steps")
+	}
+	if !json.Valid([]byte(run.Output)) {
+		t.Fatalf("invalid JSON output %q", run.Output)
+	}
+	db.Callback().Create().Remove("fail_step")
+	result, err := svc.RunTeam(context.Background(), team.ID, 5, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range result.Steps {
+		for _, value := range []string{step.Input, step.Output, step.TokenUsage} {
+			if !json.Valid([]byte(value)) {
+				t.Fatalf("invalid JSON field %q", value)
+			}
+		}
 	}
 }

@@ -33,13 +33,14 @@ type ExtractMemoryInput struct {
 }
 
 type MemorySearchInput struct {
-	UserID     int64  `json:"user_id"`
-	Query      string `json:"query"`
-	ScopeType  string `json:"scope_type,omitempty"`
-	ScopeID    int64  `json:"scope_id,omitempty"`
-	TopK       int    `json:"top_k"`
-	Status     int8   `json:"status"`
-	MemoryType string `json:"memory_type,omitempty"`
+	IncludeGlobal bool   `json:"include_global,omitempty"`
+	UserID        int64  `json:"user_id"`
+	Query         string `json:"query"`
+	ScopeType     string `json:"scope_type,omitempty"`
+	ScopeID       int64  `json:"scope_id,omitempty"`
+	TopK          int    `json:"top_k"`
+	Status        int8   `json:"status"`
+	MemoryType    string `json:"memory_type,omitempty"`
 }
 
 type MemoryReference struct {
@@ -197,7 +198,36 @@ func (s *MemoryService) Search(ctx context.Context, input MemorySearchInput) ([]
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return nil, err
 	}
-	return result.Memories, nil
+	ids := make([]int64, 0, len(result.Memories))
+	for _, ref := range result.Memories {
+		ids = append(ids, ref.MemoryID)
+	}
+	items, err := s.repo.ListCandidatesOwned(input.UserID, ids)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[int64]model.MemoryItem)
+	for _, item := range items {
+		if item.Status != input.Status {
+			continue
+		}
+		if input.MemoryType != "" && item.MemoryType != input.MemoryType {
+			continue
+		}
+		global := input.IncludeGlobal && item.ScopeType == "global"
+		if !global && ((input.ScopeType != "" && item.ScopeType != input.ScopeType) || (input.ScopeID != 0 && item.ScopeID != input.ScopeID)) {
+			continue
+		}
+		allowed[item.ID] = item
+	}
+	refs := make([]MemoryReference, 0, len(allowed))
+	for _, ref := range result.Memories {
+		if item, ok := allowed[ref.MemoryID]; ok {
+			refs = append(refs, MemoryReference{MemoryID: item.ID, MemoryType: item.MemoryType, ScopeType: item.ScopeType, ScopeID: item.ScopeID, Title: item.Title, Content: item.Content, Score: ref.Score})
+			delete(allowed, ref.MemoryID)
+		}
+	}
+	return refs, nil
 }
 
 func (s *MemoryService) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbeddingTask, error) {
@@ -226,7 +256,21 @@ func (s *MemoryService) buildEmbedding(ctx context.Context, item *model.MemoryIt
 }
 
 func (s *MemoryService) deleteEmbedding(ctx context.Context, memoryID int64) error {
-	return s.ai.SendMethod(ctx, http.MethodDelete, "/memory/delete", map[string]any{"memory_id": memoryID}, 30*time.Second)
+	task := &model.MemoryEmbeddingTask{MemoryID: memoryID, TaskStatus: model.MemoryTaskRunning}
+	if err := s.repo.CreateEmbeddingTask(task); err != nil {
+		return err
+	}
+	err := s.ai.SendMethod(ctx, http.MethodDelete, "/memory/delete", map[string]any{"memory_id": memoryID}, 30*time.Second)
+	task.TaskStatus = model.MemoryTaskSuccess
+	if err != nil {
+		task.TaskStatus = model.MemoryTaskFailed
+		task.ErrorMsg = "delete: " + err.Error()
+	}
+	saveErr := s.repo.UpdateEmbeddingTask(task)
+	if err != nil {
+		return err
+	}
+	return saveErr
 }
 
 func defaultString(value, fallback string) string {

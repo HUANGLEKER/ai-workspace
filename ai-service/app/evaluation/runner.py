@@ -10,6 +10,7 @@ from app.agent.service import run_agent
 from app.evaluation.judge import judge_answer
 from app.evaluation.metrics import calculate_contains_match, calculate_exact_match
 from app.llm.provider import get_chat_llm
+from app.llm.run_context import normalize_usage, sum_usage
 from app.models.agent import AgentRunRequest
 from app.models.rag import RagChatRequest
 from app.models.workflow import LegacyWorkflowRunRequest
@@ -72,7 +73,7 @@ def _question(case_input: Any) -> str:
     return _text(case_input)
 
 
-async def _invoke_prompt(case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+async def _invoke_prompt(case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int] | None]:
     prompt = _render_template(str(config.get("prompt_template") or "{{question}}"), case_input)
     messages = []
     if config.get("system_prompt"):
@@ -87,13 +88,13 @@ async def _invoke_prompt(case_input: Any, config: Dict[str, Any]) -> tuple[Any, 
     )
     resp = await llm.ainvoke(messages)
     content = resp.content if isinstance(resp.content, str) else str(resp.content)
-    return _loads(content, {"text": content}), {"prompt": prompt}
+    return _loads(content, {"text": content}), {"prompt": prompt}, normalize_usage(resp)
 
 
-async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int]]:
+async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int] | None]:
     answer_parts: list[str] = []
     sources: list[dict[str, Any]] = []
-    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    usage = None
     req = RagChatRequest(
         session_id=str(config.get("session_id") or "eval"),
         kb_id=str(target_id),
@@ -105,6 +106,7 @@ async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -
         enable_web_search=bool(config.get("enable_web_search", False)),
         system_prompt=config.get("system_prompt"),
         active_versions=config.get("active_versions") or {},
+        llm_config=config.get("llm_config"),
     )
     async for frame in stream_rag_chat(req):
         if not frame.startswith("data: "):
@@ -135,7 +137,7 @@ async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -
     return {"answer": answer, "sources": sources}, meta, usage
 
 
-async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int] | None]:
     req = AgentRunRequest(
         session_id=str(config.get("session_id") or "eval"),
         input=_question(case_input),
@@ -143,6 +145,7 @@ async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any])
         mcp_servers=config.get("mcp_servers") or [],
         system_prompt=config.get("system_prompt"),
         model=config.get("model"),
+        llm_config=config.get("llm_config"),
     )
     res = await run_agent(req)
     tool_steps = [s for s in res.steps if s.get("type") == "tool_call"]
@@ -150,36 +153,42 @@ async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any])
         "success_rate": 1.0 if res.output else 0.0,
         "step_count": len(res.steps),
         "tool_call_accuracy": 1.0 if tool_steps or not config.get("expected_tool") else 0.0,
-    }
+    }, res.token_usage
 
 
-async def _invoke_workflow(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+async def _invoke_workflow(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int] | None]:
     req = LegacyWorkflowRunRequest(
         workflow_id=str(target_id),
         session_id=str(config.get("session_id") or "eval"),
         inputs=case_input if isinstance(case_input, dict) else {"input": case_input},
         model=config.get("model"),
         definition=config.get("definition"),
+        llm_config=config.get("llm_config"),
     )
     res = await run_workflow(req)
+    if res.status != "completed":
+        raise TargetFailure(str(res.outputs.get("error") or "Workflow failed"), res.token_usage, res.model_dump())
     return res.model_dump(), {
         "run_success_rate": 1.0 if res.status == "completed" else 0.0,
         "node_failure_rate": 0.0 if res.status == "completed" else 1.0,
-    }
+    }, res.token_usage
+
+
+class TargetFailure(RuntimeError):
+    def __init__(self, message, usage, output):
+        super().__init__(message)
+        self.usage, self.output = usage, output
 
 
 async def _invoke_target(target_type: str, target_id: int, case_input: Any, config: Dict[str, Any]):
     if target_type == "prompt":
-        output, meta = await _invoke_prompt(case_input, config)
-        return output, meta, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        return await _invoke_prompt(case_input, config)
     if target_type == "rag":
         return await _invoke_rag(target_id, case_input, config)
     if target_type == "agent":
-        output, meta = await _invoke_agent(target_id, case_input, config)
-        return output, meta, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        return await _invoke_agent(target_id, case_input, config)
     if target_type == "workflow":
-        output, meta = await _invoke_workflow(target_id, case_input, config)
-        return output, meta, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        return await _invoke_workflow(target_id, case_input, config)
     raise ValueError(f"unsupported target_type: {target_type}")
 
 async def run_evaluation_experiment(
@@ -195,7 +204,8 @@ async def run_evaluation_experiment(
     """
     results = []
     total_latency = 0
-    total_tokens = 0
+    all_usage = []
+    all_judge_usage = []
     total_score = 0.0
     successful_cases = 0
 
@@ -205,7 +215,8 @@ async def run_evaluation_experiment(
         metrics_data = {}
         error_msg = ""
         score = 0.0
-        token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        token_usage = None
+        judge_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         try:
             case_input = _loads(case.input, {})
@@ -214,11 +225,14 @@ async def run_evaluation_experiment(
 
             expected = _loads(case.expectedOutput, None)
             if case.referenceAnswer:
-                eval_score, reason = await judge_answer(
+                judge_usage = None
+                judge_cfg = config.get("judge_llm_config") or {}
+                eval_score, reason, judge_usage = await judge_answer(
                     question=_text(case_input),
                     reference=case.referenceAnswer,
                     answer=_text(output_data),
                     model=config.get("judge_model"),
+                    api_key=judge_cfg.get("api_key"), api_base=judge_cfg.get("api_base"), with_usage=True,
                 )
                 score = eval_score
                 metrics_data["judge_reason"] = reason
@@ -237,11 +251,15 @@ async def run_evaluation_experiment(
             
         except Exception as e:
             error_msg = str(e)
+            if isinstance(e, TargetFailure):
+                token_usage, output_data = e.usage, e.output
             latency_ms = int((time.time() - start_time) * 1000)
 
         total_latency += latency_ms
-        total_tokens += token_usage.get("total_tokens", 0)
+        all_usage.append(token_usage)
+        all_judge_usage.append(judge_usage)
 
+        metrics_data["judge_token_usage"] = judge_usage
         results.append({
             "caseId": case.id,
             "output": output_data,
@@ -249,16 +267,19 @@ async def run_evaluation_experiment(
             "score": score,
             "errorMsg": error_msg,
             "latencyMs": latency_ms,
-            "tokenUsage": token_usage
+            "tokenUsage": token_usage,
+            "judgeTokenUsage": judge_usage
         })
 
     # Calculate summary
     summary = {
         "total_cases": len(cases),
         "successful_cases": successful_cases,
-        "average_score": total_score / successful_cases if successful_cases > 0 else 0,
+        "average_score": total_score / len(cases) if cases else 0,
         "average_latency_ms": total_latency / len(cases) if len(cases) > 0 else 0,
-        "total_tokens": total_tokens,
+        "total_tokens": sum_usage(all_usage)["total_tokens"] if sum_usage(all_usage) is not None else None,
+        "judge_total_tokens": sum_usage(all_judge_usage)["total_tokens"] if sum_usage(all_judge_usage) is not None else None,
+        "usage_complete": sum_usage(all_usage) is not None,
         "target_type": target_type,
         "target_id": target_id,
     }

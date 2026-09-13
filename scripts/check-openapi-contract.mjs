@@ -11,6 +11,12 @@ const psScript = readFileSync(psScriptPath, 'utf-8')
 const shScript = readFileSync(shScriptPath, 'utf-8')
 
 const requiredPaths = [
+  '/api/eval/experiment/{id}/compare',
+  '/api/chat/send',
+  '/api/rag/chat',
+  '/api/chat/session/{id}/messages/{messageId}',
+  '/api/rag/session/{id}/messages/{messageId}',
+  '/api/agent/team/{id}/run',
   '/api/plugin/list',
   '/api/plugin/{id}',
   '/api/plugin/import',
@@ -34,6 +40,7 @@ const requiredPaths = [
 ]
 
 const requiredSchemas = [
+  'ConversationMessageIds', 'ConversationResult', 'AgentTeamExecution', 'EvaluationUsageSummary', 'EvaluationTokenComparison',
   'PluginManifest',
   'WebhookEndpoint',
   'DashboardStats',

@@ -1,4 +1,16 @@
 import unittest
+
+
+class GlobalMemoryFilterTest(unittest.TestCase):
+    def test_runtime_global_scope_is_union_but_management_is_exact(self):
+        from app.memory.retriever import _where
+        from app.models.memory import MemorySearchRequest
+        req = MemorySearchRequest(user_id=7, query="x", scope_type="chat", scope_id=10, include_global=True)
+        where = _where(req)
+        self.assertIn({"user_id": 7}, where["$and"])
+        self.assertIn({"$or": [{"scope_type": "global"}, {"$and": [{"scope_type": "chat"}, {"scope_id": 10}]}]}, where["$and"])
+        req.include_global = False
+        self.assertIn({"scope_type": "chat"}, _where(req)["$and"])
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.messages import HumanMessage, SystemMessage

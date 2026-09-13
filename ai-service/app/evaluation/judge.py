@@ -4,6 +4,7 @@ from typing import Tuple
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.llm.provider import get_chat_llm
+from app.llm.run_context import normalize_usage
 
 _JUDGE_SYSTEM = """You are an evaluation judge. Score whether the answer satisfies the reference for the question.
 Return only JSON: {"score": <number from 0 to 1>, "reason": "<short reason>"}."""
@@ -16,6 +17,7 @@ async def judge_answer(
     model: str | None = None,
     api_key: str | None = None,
     api_base: str | None = None,
+    with_usage: bool = False,
 ) -> Tuple[float, str]:
     """
     LLM-as-a-judge to evaluate if the answer matches the reference for the question.
@@ -27,11 +29,13 @@ async def judge_answer(
         ensure_ascii=False,
     )
     resp = await llm.ainvoke([SystemMessage(content=_JUDGE_SYSTEM), HumanMessage(content=prompt)])
+    def result(score, reason):
+        return (score, reason, normalize_usage(resp)) if with_usage else (score, reason)
     content = resp.content if isinstance(resp.content, str) else str(resp.content)
     try:
         data = json.loads(content)
         score = float(data.get("score", 0))
-        return max(0.0, min(1.0, score)), str(data.get("reason") or "")
+        return result(max(0.0, min(1.0, score)), str(data.get("reason") or ""))
     except Exception:
         fallback = 1.0 if reference.lower() in answer.lower() else 0.0
-        return fallback, "Judge response was not valid JSON; used reference containment fallback."
+        return result(fallback, "Judge response was not valid JSON; used reference containment fallback.")

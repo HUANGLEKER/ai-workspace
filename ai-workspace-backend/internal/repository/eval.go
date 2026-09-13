@@ -2,6 +2,8 @@ package repository
 
 import (
 	"errors"
+	"gorm.io/gorm/clause"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -21,6 +23,8 @@ type EvalExperimentQuery struct {
 }
 
 type EvalRepository interface {
+	ExpireRunning(before time.Time) error
+	CompleteExperiment(id int64, summary string, results []model.EvalResult) error
 	// Dataset
 	PageDataset(userID int64, query EvalDatasetQuery) (*common.PageResult[model.EvalDataset], error)
 	FindDatasetOwned(id, userID int64) (*model.EvalDataset, error)
@@ -41,6 +45,24 @@ type EvalRepository interface {
 	// Result
 	ListResultsByExperiment(experimentID int64) ([]model.EvalResult, error)
 	BatchCreateResults(results []model.EvalResult) error
+}
+
+func (r *evalRepo) ExpireRunning(before time.Time) error {
+	return r.db.Model(&model.EvalExperiment{}).Where("status = ? AND create_time < ?", "RUNNING", before).Updates(map[string]any{"status": "FAILED", "summary": `{"error":"evaluation timed out or worker interrupted; start a new experiment"}`}).Error
+}
+func (r *evalRepo) CompleteExperiment(id int64, summary string, results []model.EvalResult) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var exp model.EvalExperiment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", id, "RUNNING").First(&exp).Error; err != nil {
+			return err
+		}
+		if len(results) > 0 {
+			if err := tx.CreateInBatches(results, 100).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&exp).Updates(map[string]any{"status": "SUCCESS", "summary": summary}).Error
+	})
 }
 
 type evalRepo struct {

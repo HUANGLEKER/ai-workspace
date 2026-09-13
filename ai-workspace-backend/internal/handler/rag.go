@@ -15,7 +15,6 @@ import (
 	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/service"
-	"github.com/aiworkspace/backend/pkg/fastapi"
 )
 
 // ─── 知识库问答会话 ───────────────────────────────────────────────────
@@ -167,12 +166,13 @@ func ListRagMessages(c *gin.Context) {
 // ─── SSE 知识库问答 ──────────────────────────────────────────────────
 
 type ragChatRequest struct {
-	SessionID int64  `json:"sessionId" binding:"required"`
-	Question  string `json:"question" binding:"required"`
-	TopK      int    `json:"topK"`
-	Model     string `json:"model"`
-	WebSearch bool   `json:"webSearch"`
-	UseMemory bool   `json:"useMemory"`
+	SessionID           int64  `json:"sessionId" binding:"required"`
+	Question            string `json:"question"`
+	RegenerateMessageID int64  `json:"regenerateMessageId"`
+	TopK                int    `json:"topK"`
+	Model               string `json:"model"`
+	WebSearch           bool   `json:"webSearch"`
+	UseMemory           bool   `json:"useMemory"`
 }
 
 func buildRAGFastAPIBody(
@@ -234,9 +234,19 @@ func RAGChat(c *gin.Context) {
 	}
 	// 配额与实际调用均使用持久化会话绑定模型，禁止客户端伪造模型切换限流桶。
 	req.Model = sess.ModelName
+	if err := service.ChatSvc.RequireEnabledModel(req.Model); err != nil {
+		handleBizError(c, err)
+		return
+	}
 	if !middleware.EnforceModelRateLimit(c, req.Model) {
 		return
 	}
+	turn, err := service.RagSvc.BeginTurn(req.SessionID, userID, req.RegenerateMessageID, req.Question)
+	if err != nil {
+		handleBizError(c, err)
+		return
+	}
+	req.Question = turn.Content
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Question, "rag", req.SessionID, req.UseMemory)
 
 	// 多轮上下文：取本轮之前的历史消息，再持久化当前问题（避免把当前问题混入 history）
@@ -247,13 +257,10 @@ func RAGChat(c *gin.Context) {
 	}
 	historyMsgs := make([]map[string]string, 0, len(history))
 	for _, m := range history {
+		if m.ID >= turn.ID {
+			continue
+		}
 		historyMsgs = append(historyMsgs, map[string]string{"role": m.Role, "content": m.Content})
-	}
-
-	// 持久化用户问题，确保即使后续流失败也有记录
-	if err := service.RagSvc.SaveMessage(req.SessionID, "user", req.Question); err != nil {
-		common.ServerError(c, "保存消息失败: "+err.Error())
-		return
 	}
 
 	// 默认标题会话用首条问题自动起名，置于发送 SSE 头之前以便普通 JSON 错误兜底
@@ -310,15 +317,21 @@ func RAGChat(c *gin.Context) {
 	ctx := c.Request.Context()
 	start := time.Now()
 
-	streamErr := fastapi.Client.Stream(ctx, "/rag/chat", body, func(line string) error {
+	streamErr := streamConversation(ctx, "/rag/chat", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
 		if strings.HasPrefix(line, "data: ") {
 			data := strings.TrimPrefix(line, "data: ")
+			if strings.TrimSpace(data) == "[DONE]" {
+				return nil
+			}
 			if strings.TrimSpace(data) != "[DONE]" {
 				var payload map[string]any
 				if err := json.Unmarshal([]byte(data), &payload); err == nil {
+					if message, ok := payload["error"].(string); ok && message != "" {
+						return fmt.Errorf("%s", message)
+					}
 					if token, ok := payload["token"].(string); ok {
 						answer.WriteString(token)
 					}
@@ -343,14 +356,6 @@ func RAGChat(c *gin.Context) {
 		}
 		return nil
 	})
-	if streamErr != nil && ctx.Err() == nil {
-		zap.L().Error("RAG 流式调用失败", zap.Int64("sessionId", req.SessionID), zap.Error(streamErr))
-		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
-		fmt.Fprintf(w, "data: %s\n\n", errFrame)
-		if canFlush {
-			flusher.Flush()
-		}
-	}
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "rag",
@@ -364,8 +369,28 @@ func RAGChat(c *gin.Context) {
 
 	// 断连保存：只要有已生成内容就持久化（含来源 JSON）
 	if answer.Len() > 0 {
-		if err := service.RagSvc.SaveAssistantMessage(req.SessionID, answer.String(), sourcesJSON, completionTokens); err != nil {
+		assistantID, saveErr := service.RagSvc.FinishTurn(req.SessionID, userID, turn.ID, answer.String(), sourcesJSON, completionTokens)
+		if saveErr != nil {
+			err := saveErr
 			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
 		}
+		if saveErr == nil {
+			emitMessageIDs(c, turn.ID, assistantID)
+		} else {
+			emitConversationError(c, "保存回复失败，请重新加载会话")
+		}
 	}
+	if streamErr != nil && ctx.Err() == nil {
+		zap.L().Error("RAG 流式调用失败", zap.Int64("sessionId", req.SessionID), zap.Error(streamErr))
+		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+		fmt.Fprintf(w, "data: %s\n\n", errFrame)
+		if canFlush {
+			flusher.Flush()
+		}
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+	if canFlush {
+		flusher.Flush()
+	}
+
 }

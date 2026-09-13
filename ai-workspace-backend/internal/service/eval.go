@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.uber.org/zap"
 	"math"
 
 	"github.com/aiworkspace/backend/internal/common"
@@ -28,12 +29,18 @@ type EvalService interface {
 }
 
 type evalService struct {
-	repo   repository.EvalRepository
-	caller RunCaller
+	prompts   repository.OwnedRepository[model.Prompt]
+	workflows repository.OwnedRepository[model.Workflow]
+	kbs       repository.KBRepository
+	agents    *AgentService
+	models    repository.ChatRepository
+	repo      repository.EvalRepository
+	caller    RunCaller
 }
 
 func NewEvalService(db *gorm.DB, caller RunCaller) EvalService {
 	return &evalService{
+		prompts: repository.NewOwnedRepository[model.Prompt](db), workflows: repository.NewOwnedRepository[model.Workflow](db), kbs: repository.NewKBRepository(db), agents: NewAgentService(db, caller), models: repository.NewChatRepository(db),
 		repo:   repository.NewEvalRepository(db),
 		caller: caller,
 	}
@@ -101,6 +108,23 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 	if err := s.repo.ValidateTargetOwned(exp.TargetType, exp.TargetID, userID); err != nil {
 		return nil, err
 	}
+	cfg, err := s.targetConfig(ctx, exp, userID)
+	if err != nil {
+		return nil, err
+	}
+	configBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	publicConfig := map[string]any{}
+	for _, key := range []string{"top_k", "temperature", "model", "judge_model", "enable_web_search"} {
+		if value, ok := cfg[key]; ok {
+			publicConfig[key] = value
+		}
+	}
+	publicBytes, _ := json.Marshal(publicConfig)
+	exp.Config = string(publicBytes)
+	exp.ID = 0
 	exp.CreateBy = userID
 	exp.Status = "RUNNING"
 	if err := s.repo.CreateExperiment(exp); err != nil {
@@ -117,14 +141,21 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 		ExperimentID: exp.ID,
 		TargetType:   exp.TargetType,
 		TargetID:     exp.TargetID,
-		Config:       json.RawMessage(exp.Config),
+		Config:       configBytes,
 		Cases:        cases,
 	}
 
 	// Trigger async evaluation in FastAPI, wait for result or FastAPI could just do it synchronously for MVP
 	// If cases are too many, we should spawn a goroutine and update DB from Go when done.
 	go func() {
-		resBytes, callErr := s.caller.PostForData(context.Background(), "/eval/run", req)
+		defer func() {
+			if recover() != nil {
+				s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"evaluation worker interrupted"}`)
+			}
+		}()
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evaluationTimeout)
+		defer cancel()
+		resBytes, callErr := s.caller.PostForData(runCtx, "/eval/run", req)
 		if callErr != nil {
 			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"fastapi error"}`)
 			return
@@ -138,19 +169,28 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"invalid result payload"}`)
 			return
 		}
+		allowed := map[int64]bool{}
+		for _, c := range cases {
+			allowed[c.ID] = true
+		}
+		if len(payload.Results) != len(cases) {
+			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"result count mismatch"}`)
+			return
+		}
 		results := make([]model.EvalResult, 0, len(payload.Results))
 		for _, item := range payload.Results {
-			if item.CaseID == 0 {
+			if !allowed[item.CaseID] {
 				s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"missing caseId in result payload"}`)
 				return
 			}
+			delete(allowed, item.CaseID)
 			results = append(results, item.toModel(exp.ID))
 		}
-		if err := s.repo.BatchCreateResults(results); err != nil {
+		if err := s.repo.CompleteExperiment(exp.ID, string(payload.Summary), results); err != nil {
+			zap.L().Warn("保存评测结果失败", zap.Int64("experimentId", exp.ID), zap.Error(err))
 			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"failed to save results"}`)
 			return
 		}
-		s.repo.UpdateExperimentStatus(exp.ID, "SUCCESS", string(payload.Summary))
 	}()
 
 	return exp, nil
@@ -170,12 +210,12 @@ func (d evalResultDTO) toModel(experimentID int64) model.EvalResult {
 	return model.EvalResult{
 		ExperimentID: experimentID,
 		CaseID:       d.CaseID,
-		Output:       rawJSONToString(d.Output),
-		Metrics:      rawJSONToString(d.Metrics),
+		Output:       persistedJSON(d.Output),
+		Metrics:      persistedJSON(d.Metrics),
 		Score:        d.Score,
 		ErrorMsg:     d.ErrorMsg,
 		LatencyMs:    d.LatencyMs,
-		TokenUsage:   rawJSONToString(d.TokenUsage),
+		TokenUsage:   persistedJSON(d.TokenUsage),
 	}
 }
 
@@ -197,7 +237,7 @@ type EvalCompareResult struct {
 	BaselineSummary      map[string]interface{} `json:"baselineSummary"`
 	ScoreDelta           float64                `json:"scoreDelta"`
 	LatencyDeltaMs       float64                `json:"latencyDeltaMs"`
-	TokenDelta           float64                `json:"tokenDelta"`
+	TokenDelta           *float64               `json:"tokenDelta"`
 	BetterExperimentID   int64                  `json:"betterExperimentId"`
 }
 
@@ -230,7 +270,7 @@ func (s *evalService) CompareExperiments(experimentID, baselineExperimentID, use
 		BaselineSummary:      baseSummary,
 		ScoreDelta:           scoreDelta,
 		LatencyDeltaMs:       round4(summaryFloat(expSummary, "average_latency_ms") - summaryFloat(baseSummary, "average_latency_ms")),
-		TokenDelta:           round4(summaryFloat(expSummary, "total_tokens") - summaryFloat(baseSummary, "total_tokens")),
+		TokenDelta:           tokenDifference(expSummary, baseSummary),
 		BetterExperimentID:   betterID,
 	}, nil
 }
@@ -262,4 +302,19 @@ func summaryFloat(summary map[string]interface{}, key string) float64 {
 
 func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
+}
+
+func tokenDifference(a, b map[string]interface{}) *float64 {
+	if a["total_tokens"] == nil || b["total_tokens"] == nil {
+		return nil
+	}
+	delta := round4(summaryFloat(a, "total_tokens") - summaryFloat(b, "total_tokens"))
+	return &delta
+}
+
+func persistedJSON(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "null"
+	}
+	return string(raw)
 }

@@ -9,6 +9,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { UserInfo } from '@/types'
 import { getUserInfo } from '@/api/auth'
+import { resetUserScope, userEpoch } from './userScope'
 
 export const useAuthStore = defineStore('auth', () => {
   // 初始化时从 localStorage 恢复 token，支持刷新后保持登录
@@ -32,16 +33,20 @@ export const useAuthStore = defineStore('auth', () => {
   // 已有 userInfo 时直接跳过；token 失效时由 request 拦截器统一处理 401 跳转
   async function fetchUserInfo() {
     if (userInfo.value) return
+    const epoch = userEpoch()
     const info = await getUserInfo()
-    userInfo.value = info
+    if (epoch === userEpoch()) userInfo.value = info
   }
 
   // 强制重拉 /auth/info 覆盖 userInfo（资料/头像保存后调用，让 Header 即时同步）
   async function refreshUserInfo() {
-    userInfo.value = await getUserInfo()
+    const epoch = userEpoch()
+    const info = await getUserInfo()
+    if (epoch === userEpoch()) userInfo.value = info
   }
 
   function logout() {
+    resetUserScope()
     token.value = ''
     userInfo.value = null
     localStorage.removeItem('token')

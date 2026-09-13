@@ -16,6 +16,7 @@ type MemoryQuery struct {
 }
 
 type MemoryRepository interface {
+	ListCandidatesOwned(userID int64, ids []int64) ([]model.MemoryItem, error)
 	Page(userID int64, query MemoryQuery) (*common.PageResult[model.MemoryItem], error)
 	FindOwned(id, userID int64) (*model.MemoryItem, error)
 	Create(item *model.MemoryItem) error
@@ -24,6 +25,15 @@ type MemoryRepository interface {
 	CreateEmbeddingTask(task *model.MemoryEmbeddingTask) error
 	UpdateEmbeddingTask(task *model.MemoryEmbeddingTask) error
 	LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbeddingTask, error)
+}
+
+func (r *memoryRepo) ListCandidatesOwned(userID int64, ids []int64) ([]model.MemoryItem, error) {
+	items := make([]model.MemoryItem, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	err := r.db.Where("user_id = ? AND id IN ?", userID, ids).Find(&items).Error
+	return items, err
 }
 
 type memoryRepo struct {

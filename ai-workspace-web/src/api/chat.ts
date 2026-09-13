@@ -61,22 +61,24 @@ export const sendMessageStream = (
   signal?: AbortSignal,
   onUsage?: (usage: TokenUsage) => void,
   onTitle?: (title: string) => void,
-  opts?: { webSearch?: boolean; useMemory?: boolean; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
+  opts?: { regenerateMessageId?: number; isActive?: () => boolean; onMessageIds?: (ids: { userId: number; assistantId: number }) => void; webSearch?: boolean; useMemory?: boolean; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
 ) =>
   streamSSE(
     '/api/chat/send',
-    { sessionId, content, webSearch: opts?.webSearch ?? false, useMemory: opts?.useMemory ?? false },
+    { sessionId, content, regenerateMessageId: opts?.regenerateMessageId, webSearch: opts?.webSearch ?? false, useMemory: opts?.useMemory ?? false },
     {
+      isActive: opts?.isActive,
       onChunk,
       onDone,
       onError,
       signal,
       // token 统计帧 / 自动标题帧 / 联网搜索状态帧不进入正文渲染，经 onMeta 旁路解析后分发
       onMeta:
-        onUsage || onTitle || opts?.onStatus || opts?.onMemory
+        onUsage || onTitle || opts?.onStatus || opts?.onMemory || opts?.onMessageIds
           ? (data) => {
               try {
                 const j = JSON.parse(data)
+                if (j.type === 'message_ids') { opts?.onMessageIds?.(j); return }
                 if (j.type === 'usage' && onUsage) {
                   onUsage({
                     promptTokens: j.prompt_tokens ?? 0,
@@ -97,3 +99,5 @@ export const sendMessageStream = (
           : undefined
     }
   )
+
+export const deleteChatMessage = (sessionId: number, messageId: number) => request.delete<unknown, void>(`/chat/session/${sessionId}/messages/${messageId}`)

@@ -15,13 +15,16 @@ var AgentSvc *AgentService
 
 // AgentService 业务逻辑层；持久化经 repository 完成（P0 分层重构），ai 经构造函数注入
 type AgentService struct {
-	repo repository.AgentRepository
-	ai   RunCaller
+	tools  *ToolService
+	mcp    *MCPService
+	models repository.ChatRepository
+	repo   repository.AgentRepository
+	ai     RunCaller
 }
 
 // NewAgentService 构造服务
 func NewAgentService(db *gorm.DB, ai RunCaller) *AgentService {
-	return &AgentService{repo: repository.NewAgentRepository(db), ai: ai}
+	return &AgentService{tools: NewToolService(db), mcp: NewMCPService(db), models: repository.NewChatRepository(db), repo: repository.NewAgentRepository(db), ai: ai}
 }
 
 // ListByUser 查询当前用户拥有的所有 Agent
@@ -80,12 +83,15 @@ func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID stri
 		return nil, err
 	}
 
-	tools, err := ToolSvc.ResolveForAgent(userID, agent.Tools)
+	if agent.Enabled != 1 {
+		return nil, common.NewBizError(common.CodeBadRequest, "Agent 已禁用")
+	}
+	tools, err := s.tools.ResolveForAgent(userID, agent.Tools)
 	if err != nil {
 		return nil, err
 	}
 
-	mcpServers, err := MCPSvc.ResolveForAgent(userID, agent.McpServers, isAdmin)
+	mcpServers, err := s.mcp.ResolveForAgent(userID, agent.McpServers, isAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +101,16 @@ func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID stri
 		sessionID = "default"
 	}
 
+	var llmConfig map[string]string
+	if agent.Model != "" {
+		m, err := s.models.FindEnabledModelByName(agent.Model)
+		if err != nil {
+			return nil, err
+		}
+		llmConfig = LlmConfigBody(m)
+	}
 	return map[string]any{
+		"llm_config":     llmConfig,
 		"agent_id":       agentID,
 		"input":          input,
 		"session_id":     sessionID,

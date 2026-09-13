@@ -46,6 +46,7 @@ class LegacyWorkflowRunRequest(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
     model: str | None = None
     definition: str | None = None
+    llm_config: dict[str, str] | None = None
     memory_context: list[MemoryReference] = Field(default_factory=list)
 
 
@@ -102,3 +103,4 @@ class LegacyWorkflowRunResponse(BaseModel):
     workflow_id: str
     outputs: dict[str, Any] = Field(default_factory=dict)
     status: str
+    token_usage: dict[str, int] | None = None

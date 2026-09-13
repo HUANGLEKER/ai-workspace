@@ -59,7 +59,7 @@ export interface EvalCompareResult {
   baselineSummary: Record<string, unknown>
   scoreDelta: number
   latencyDeltaMs: number
-  tokenDelta: number
+  tokenDelta: number | null
   betterExperimentId: number
 }
 
