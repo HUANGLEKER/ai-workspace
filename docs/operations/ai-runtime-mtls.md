@@ -1,12 +1,14 @@
 # AI Runtime mTLS 运维指南
 
+[运维目录](README.md) · [代理层 README](../../ai-runtime-proxy/README.md) · [部署流程](deployment.md)
+
 ## 网络边界
 
 Go Gateway 仅通过 `https://ai-runtime-proxy:8443` 访问 AI Runtime。Nginx proxy 验证 Gateway 客户端证书后，经共享网络命名空间的 `127.0.0.1:8001` 转发给 FastAPI。
 
 - 不发布 FastAPI 的 `8001` 端口。
 - 不发布 proxy 的 `8443` 端口。
-- `runtime-mtls` 为 Compose internal network，仅连接 Gateway 与 Runtime proxy。
+- `runtime-mtls` 为 Compose internal network，连接 Gateway 与 AI 服务的网络命名空间；proxy 通过 network_mode: service:ai-service 共享该命名空间，DNS alias 配置在 AI 服务上。
 - `/health/live` 仅供 AI Service 容器本地 Docker health check 使用；Gateway 仅访问 `/health/ready`。
 
 ## Secret 路径
@@ -44,3 +46,11 @@ Compose 从根目录 `.env` 读取下列文件路径，并以只读 Docker secre
 ## 故障回滚
 
 TLS 握手或证书校验失败时，仅恢复上一版可用的 CA bundle 或证书文件后重新部署相关容器。不得将 Gateway 回退到 HTTP、不得启用 `InsecureSkipVerify`，也不得重新发布 `8001` 或 `8443` 端口。
+
+## 准备与验收
+
+证书由受控 CA 签发：CA bundle、带 ai-runtime-proxy DNS SAN 和 server-auth 用途的服务端证书/私钥、带 client-auth 用途的 Gateway 证书/私钥。已有证书先检查有效期、用途、SAN、证书/私钥配对和文件权限，不覆盖原文件重新签发。开发 CA 与生产 CA 分开；CA 私钥不需要挂载进应用容器。
+
+根 .env 只记录文件路径。证书和私钥通过 Compose secrets 挂载，应用不从镜像层获取。修改文件后需重新部署相关进程，证书轮换涉及 Gateway 的内存信任配置与 nginx 加载，不假定只换文件就已生效。
+
+按代理 README 执行 nginx -t 和 Gateway 带客户端证书的 /health/ready；还应验证无客户端证书被拒绝、代理 /health/live 不可用、真实 JSON/SSE 正常。Runtime ready 仅检查必需配置，不实时调用外部 provider 或存储。

@@ -77,9 +77,13 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 
 ## Schema、配置与验证
 
-- schema 改动同步 model、repository、migration up/down、`../ai-workspace/sql/init.sql`、测试、OpenAPI 与 Web 类型。已发布 migration 不改写。
+- schema 改动同步 model、repository、migration up/down、`../database/sql/init.sql`、测试、OpenAPI 与 Web 类型。已发布 migration 不改写。
 - deleted 使用 milli soft delete；可重建唯一约束包含既有 deleted 维度；DSN 保留 utf8mb4。
 - 新配置同步 `config.yaml`、`config.docker.yaml` 和 `internal/config/`。生产凭据由私密环境注入，不能新增硬编码默认密钥。
 - repository 测试覆盖越权/软删/事务；service 用 fake Runtime 覆盖失败、空响应、未知 usage；handler 测试检查 SSE 顺序、实际 Runtime 请求和持久化结果。
 - 关键回归：`internal/repository/conversation_test.go`、`internal/handler/conversation_test.go`、`internal/service/agent_team_test.go`、`internal/service/eval_snapshot_test.go`、`internal/service/memory_test.go`；Workflow 另核对 operation consumer/recovery 测试。
 - 完成前 gofmt 无输出、vet/test/build 通过，外部契约同步 `../openapi/ai-workspace.v1.yaml`。检查 `git diff --check`，报告真实输出及外部依赖未验证范围。
+
+## 使用与维护文档
+
+开发启动、配置前提和排查方法见 [本层 README](README.md)；跨层入口见 [文档总目录](../docs/README.md)。代码变更后同步这些文档并按根指南完成 Docker 部署与验证。

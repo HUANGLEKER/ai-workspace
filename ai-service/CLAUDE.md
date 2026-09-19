@@ -101,3 +101,7 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 行为变更先写回归。使用 fake/mock 替代真实 LLM、Redis、MinIO、ChromaDB、MeiliSearch、Neo4j、MCP；避免测试产生账单或修改用户数据。覆盖并发配置隔离、缺失 usage、失败状态、可选降级及取消。
 
 完成前执行 frozen 同步、unittest 与 main 导入，检查 Gateway 和 Web 消费者、配置示例与 `git diff --check`。真实依赖联调和浏览器验收单独报告，不能用单元测试或健康探针代替。
+
+## 使用与维护文档
+
+开发启动、配置前提和排查方法见 [本层 README](README.md)；跨层入口见 [文档总目录](../docs/README.md)。代码变更后同步这些文档并按根指南完成 Docker 部署与验证。

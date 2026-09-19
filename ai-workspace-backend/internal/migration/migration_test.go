@@ -44,7 +44,7 @@ func TestSeedSQLResetsClientEncodingToUTF8MB4(t *testing.T) {
 	}
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
 	paths := []string{
-		filepath.Join(repoRoot, "ai-workspace", "sql", "init.sql"),
+		filepath.Join(repoRoot, "database", "sql", "init.sql"),
 		filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql"),
 	}
 
@@ -115,7 +115,7 @@ func TestKBLifecycleLeaseColumnsBelongToLifecycleTable(t *testing.T) {
 	repoRoot := migrationRepoRoot(t)
 	paths := []string{
 		filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql"),
-		filepath.Join(repoRoot, "ai-workspace", "sql", "init.sql"),
+		filepath.Join(repoRoot, "database", "sql", "init.sql"),
 	}
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
@@ -138,7 +138,7 @@ func TestKBActiveVersionMigrationAndInitSQLStayAligned(t *testing.T) {
 	root := migrationRepoRoot(t)
 	upPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.up.sql")
 	downPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.down.sql")
-	initPath := filepath.Join(root, "ai-workspace", "sql", "init.sql")
+	initPath := filepath.Join(root, "database", "sql", "init.sql")
 
 	up, err := os.ReadFile(upPath)
 	if err != nil {
@@ -180,7 +180,7 @@ func TestWorkflowReliableRunMigrationAndInitSQLStayAligned(t *testing.T) {
 	root := migrationRepoRoot(t)
 	upPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000014_workflow_reliable_run.up.sql")
 	downPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000014_workflow_reliable_run.down.sql")
-	initPath := filepath.Join(root, "ai-workspace", "sql", "init.sql")
+	initPath := filepath.Join(root, "database", "sql", "init.sql")
 
 	up, err := os.ReadFile(upPath)
 	if err != nil {

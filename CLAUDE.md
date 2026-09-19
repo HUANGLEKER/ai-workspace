@@ -25,7 +25,7 @@
 | `ai-service/` | Python Runtime：LLM、Embedding、RAG、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
 | `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口；配置 `nginx.conf` |
 | `openapi/`、`sdk/`、`scripts/` | 外部契约、客户端生成说明和契约检查 |
-| `ai-workspace/sql/init.sql` | 新数据库初始化快照 |
+| `database/sql/init.sql` | 新数据库初始化快照 |
 
 Go 不直接调用 LLM；FastAPI 不直接读取 MySQL。Gateway 的 Runtime 调用统一经过 `ai-workspace-backend/pkg/fastapi/`。业务请求从浏览器进入 `/api/*`，不可绕过 Gateway。
 
@@ -114,3 +114,7 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 ```
 
 涉及页面行为还需真实浏览器验证；涉及依赖故障、权限、取消和竞态需相应回归。外部服务或浏览器不可用时说明范围，不把 mock 测试声明为端到端通过。完成前确认 diff 仅含预期变更、文档配置同步、无私密文件，并附真实验证证据。
+
+## 文档导航
+
+项目各层维护文档见 [文档总目录](docs/README.md)，运行路径见 [架构说明](docs/architecture.md)，部署步骤见 [部署指南](docs/operations/deployment.md)。修改 Runtime 代理前阅读 [代理指南](ai-runtime-proxy/AGENTS.md)。

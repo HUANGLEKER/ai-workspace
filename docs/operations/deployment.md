@@ -1,0 +1,80 @@
+# Docker 部署与更新
+
+[运维目录](README.md) · [证书准备](ai-runtime-mtls.md) · [迁移](../../ai-workspace-backend/migrations/README.md)
+
+以下 PowerShell 命令在仓库根目录运行。示例项目名 aiworkspace 仅用于已采用该名称的环境或新建环境；已有部署先执行 docker compose ls，沿用其项目名和配置文件组合，避免误建另一组卷。本文提供操作流程，不代表本轮已执行部署。
+
+## 1. 环境与配置
+
+```powershell
+docker context show
+docker compose ls
+docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+$deployProject = 'aiworkspace'
+```
+
+需要 Docker daemon/Compose v2、可用镜像仓库网络、端口和磁盘。默认发布 Web 3000、Gateway 8080；基础设施端口见 [infra Compose](../../docker-compose.infra.yml)。这些默认映射不应直接作为公网安全配置。
+
+仅在文件缺失时从 [根示例](../../.env.example) 和 [AI 示例](../../ai-service/.env.example) 创建相应 `.env`。填写实际 JWT/加密密钥、MySQL、MinIO、模型和索引设置，准备五项证书文件路径；不覆盖已有文件。AI MinIO 凭据需与根 Compose MinIO 凭据一致。MeiliSearch key、可选 Neo4j 配置也要核对 Compose 的覆盖关系。
+
+Gateway 使用 config.docker.yaml，通过 Compose 的 APP_* 注入数据库和安全配置。已有 MySQL 卷必须使用其当前密码；修改环境变量不会轮换存量数据库密码。模型 key 加密密钥改变后，旧密文需要受控迁移，不能随意重新生成。
+
+```powershell
+docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml config --quiet
+```
+
+使用 quiet 避免将展开的敏感配置输出到日志。证书尚未准备完毕时先按 mTLS 指南完成准备，不使用关闭 TLS 的临时替代。
+
+## 2. 首次基础设施与数据库
+
+```powershell
+docker compose -p $deployProject -f docker-compose.infra.yml up -d
+```
+
+新 MySQL 卷挂载 init.sql 初始化。已有卷不重新导入，更新 schema 前核对 migration version/dirty 和实际结构。快照建库与 migration 版本基线不同，详见迁移指南；不要在未经核对的快照库直接从版本 1 重跑全部 DDL。
+
+Neo4j 仅在使用 Graph RAG 时，通过同一项目的 infra Compose 加 `--profile graph` 启动并配置 Runtime 功能开关。
+
+## 3. 构建与启动应用
+
+```powershell
+docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml build backend ai-service ai-runtime-proxy web
+# 构建成功后再执行启动；PowerShell 中检查上一命令的 $LASTEXITCODE。
+docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml up -d --no-build --no-deps --wait --wait-timeout 120 backend ai-service ai-runtime-proxy web
+```
+
+基础设施已就绪才使用 --no-deps。配置顺序保持 app 再 infra，与现有合并项目一致；独立部署两个项目的环境应沿用原布局，不随意切换。AI 与代理共享网络命名空间，AI 更新时一并更新代理。
+
+代码变更按受影响服务构建，不能只 restart 旧镜像。记录提交号和旧镜像 ID，构建失败时保留当前运行服务，先解决镜像仓库、依赖或编译问题。不要把旧镜像仍健康误报成新代码已部署。
+
+## 4. 发布验证
+
+```powershell
+docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml ps
+(Invoke-WebRequest http://localhost:3000/ -TimeoutSec 15).StatusCode
+Invoke-RestMethod http://localhost:8080/health -TimeoutSec 15
+docker exec ai-workspace-ai-runtime-proxy nginx -t
+docker exec ai-workspace-ai uv run python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8001/health/live').status)"
+docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_runtime_ca --certificate=/run/secrets/gateway_client_cert --private-key=/run/secrets/gateway_client_key https://ai-runtime-proxy:8443/health/ready
+```
+
+期望 Web HTTP 200、Gateway UP、Runtime live 200、mTLS ready code=200。代理无独立 healthcheck；Compose running 只能表示进程启动。ready 是配置检查，不保证外部 LLM/存储连通，还需 [业务验收](../verification/README.md)。
+
+核对容器实际 Image ID 与刚构建镜像一致，浏览器刷新使用新资源。查看日志时限定服务、时间和条数，禁止把密钥或用户内容复制到公开报告。
+
+## 5. 回滚与数据保护
+
+应用回滚采用记录的上一版镜像和兼容配置，重建相应容器并重新验证。若涉及 schema，先确认旧代码兼容性和备份恢复方案，不能盲目 down migration。证书回滚见 mTLS 指南。
+
+应用更新不执行 down -v，不删除 MySQL/MinIO/索引卷。备份需覆盖业务数据库、对象文件、关键配置和恢复所需加密密钥；存放在仓库外的受控位置。索引可重建不等于可以忽略文档活动版本与存储的一致性。
+
+## 常见问题
+
+| 表现 | 排查 |
+|---|---|
+| Compose 缺变量或文件 | 检查根 .env 必填值与 secret 路径，不打印内容 |
+| 数据库认证失败 | 比对存量卷真实密码与 Gateway DSN，不靠改 MYSQL_ROOT_PASSWORD 重置 |
+| Runtime 502 | AI 监听、共享网络和代理上游；AI 重建后代理需重新关联 |
+| TLS 失败 | CA/SAN/有效期/client-auth，禁止 insecure 跳过 |
+| 页面正常但生成失败 | 查模型、实际运行 status 与 Runtime 错误；ready 不是模型测试 |
+| 修改后仍旧行为 | 确认重新构建、容器 Image ID 和浏览器资源刷新 |

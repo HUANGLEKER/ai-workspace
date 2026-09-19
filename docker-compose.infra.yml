@@ -15,7 +15,7 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
       # 首次初始化数据卷时执行 init.sql，后续重启不会重复导入。
-      - ./ai-workspace/sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./database/sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     # 强制 utf8mb4，保证中文和 Emoji 可存储。
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     restart: unless-stopped
