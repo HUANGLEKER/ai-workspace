@@ -1,165 +1,116 @@
-# AI Workspace 编码代理指南
+# AI Workspace 仓库代理指南
 
-本文件适用于整个仓库。修改某个服务前，必须继续阅读该服务目录下的 `CLAUDE.md` 或 `AGENTS.md`；同一目录内两份文件内容完全一致。
+适用范围：整个仓库。修改服务前继续阅读该目录的 `AGENTS.md` 或 `CLAUDE.md`。同目录两份文件必须逐字一致，修改任一份时同步另一份。本文按 2026-09-19 仓库实现整理；行为以实际源码、测试和契约为准，不能仅凭历史报告推断。
 
-## 项目边界
+## 工作方式
 
-AI Workspace 是三服务单体仓库：
+1. 先运行 `git status --short`，保护用户已有修改；禁止破坏性 Git 操作和范围外清理。
+2. 查找实际实现、消费者、测试和配置。涉及行为变更先写能复现问题的测试；跨服务变更先列出所有消费者。
+3. 保持分层与权限边界。测试覆盖正常路径、失败、取消、竞态和越权，不以占位成功代替执行。
+4. 完成后检查 diff，报告实际运行的命令、结果和未验证事项。历史测试数、健康检查或页面可打开都不能替代本轮验收。
+5. 纯文档变更至少检查文档对一致性、引用路径、过时描述和 `git diff --check`。
 
-| 服务 | 目录 | 职责 |
-|---|---|---|
-| Web | `ai-workspace-web/` | Vue 页面、状态、客户端 API、SSE 消费和 UI 组件 |
-| Gateway | `ai-workspace-backend/` | JWT/RBAC、资源归属、业务事务、MySQL、MinIO、限流、审计、FastAPI 代理 |
-| AI Runtime | `ai-service/` | 所有 LLM、Embedding、RAG、Memory、Agent、Workflow、Evaluation 运行时 |
+## 代码修改后的交付要求
 
-不可突破的边界：Go 不直接调用 LLM；FastAPI 不直接读取 MySQL。跨服务调用统一经过 `ai-workspace-backend/pkg/fastapi/`。
+- 每次修改代码后，及时同步受影响的项目文档，包括 README、接口契约、配置示例、部署说明和代理指南，确保文档与实际实现一致。
+- 代码修改完成并通过相关验证后，必须重新构建受影响的应用镜像，部署到项目现有 Docker Compose 环境，并检查容器状态、健康接口及受影响功能。
+- 部署沿用现有项目名、私密配置和数据卷，不得为更新代码清空业务数据。完成报告须说明文档更新、部署结果和验证证据；部署受阻时明确原因，不得宣称已完成。
 
-## 开始任务前
+## 服务边界与入口
 
-1. 查看 `git status --short`，保护用户已有修改。
-2. 确定影响的服务并阅读其代理文档。
-3. 查找相关实现、测试、配置和契约，不能只根据文档推断。
-4. 涉及行为变更时先写测试；涉及跨服务变更时先列出所有消费者。
-5. 不修改或清理任务范围外文件，不使用破坏性 Git 命令。
-
-## Web 工作台边界
-
-- `ai-workspace-web/src/layout/index.vue` 当前组合 `ProductRail`、`GlobalHeader` 和 `DomainNav`，分别负责产品域主导航、全局页头与域内导航。
-- `ContextPanel` 是可复用的上下文详情基础组件，当前已接入 Chat/RAG、Agent/Team 与 Workflow 等核心页面；后续页面继续按需复用，不在业务页复制面板壳层。
-- 产品域导航只在 `ai-workspace-web/src/layout/navigation.ts` 定义，页面和壳层不得维护第二份入口配置。
-- 布局偏好由 `useWorkspacePreferences.ts` 统一读取、校验和持久化；新增偏好必须提供安全默认值并覆盖无效存储数据。
-- 页面迁移优先复用 `ContentSection`、`StatStrip`、`SplitWorkspace` 和 `MobileActionBar`，并保持响应式、键盘操作、焦点管理与语义化标签。
-- 现代工作台页面迁移已覆盖 Dashboard、Chat/RAG、Knowledge、Memory、Agent/Team、Workflow、Evaluation、Extensions、Observability、System、File 与 Profile；页面代码迁移完成后仍须执行真实浏览器视觉、响应式和可访问性全站验收，不得将未执行的验收宣称为完成。
-
-## 跨服务契约
-
-### REST 与响应
-
-- 浏览器只访问 `/api/*`；Go 的公开健康检查为 `GET /health`。
-- Go 标准 JSON 响应由 `internal/common/result.go` 统一包装为 `code`、`message`、`data`。
-- FastAPI 接口是内部契约，不对浏览器直接开放。
-- Webhook 列表、详情及其他常规响应 DTO 和 OpenAPI schema 不得回传 Secret。
-- 外部 API 变更必须同步 Go 路由/handler、前端 `src/api/`、相关类型和 `openapi/ai-workspace.v1.yaml`。
-
-### SSE
-
-- Chat、RAG 和 Agent 流式接口在前端使用原生 `fetch`，不要改用 Axios。
-- 前端通过 `src/api/sse.ts` 统一解析流。
-- FastAPI 可发送 token，以及 `sources`、`usage`、`title`、`status`、`memory` 等旁路帧。
-- RAG 必须先发送 `sources` 再发送 token；Go 负责透传并在断连场景保存已生成内容。
-- 修改帧结构必须同步 FastAPI model/router、Go 透传与持久化、前端类型/store/组件及 nginx SSE 配置。
-
-### 请求上下文与可观测性
-
-- Go 调用 FastAPI 时传播 `X-Request-ID` 和 W3C `traceparent`。
-- 非流式 FastAPI JSON 调用仅对传输错误和 502/503/504 重试一次；使用分级 timeout 和结构化 `fastapi.Error`。
-- LLM 调用日志由 Chat/RAG 流收尾和 Agent/Team/Workflow 运行收尾记录；记录失败不能覆盖原业务结果。
-- 认证写请求由 Audit 中间件记录通用审计；不要用中间件重复写 LLM usage/cost。
-
-### 模型、限流与配额
-
-- Go 根据请求/会话模型读取 `chat_model`，以 `llm_config {api_base, api_key}` 传给 FastAPI；该配置只允许内网流转。
-- 模型标识使用 `X-AI-Workspace-Model`，缺失时为 `default`。
-- 高成本路由顺序应用用户分钟限流、每日额度和每模型分钟限流。
-- Redis 限流故障 fail-open；不要将缓存可用性变成 LLM 入口单点故障。
-
-### RAG 与索引
-
-- Go 异步调用 `POST /embedding/build`；FastAPI 负责解析、切片、Embedding、ChromaDB 与 MeiliSearch 写入。
-- 删除文档/知识库时必须同时清理向量和关键词索引。
-- 文档状态：`kb_document.status` 为 `PENDING → PROCESSING → DONE/FAILED`；切片任务为 `PENDING/RUNNING/SUCCESS/FAILED`。
-- 支持类型必须在 Go `upload.doc_exts`、FastAPI loader 和前端上传 `accept` 三处一致。
-- 精确引用字段可能包含页码、Sheet、offset、quote、source kind、OCR 和实体关系；禁止在任一层无损失地丢弃。
-- Neo4j 是可选检索索引，失败时降级；MySQL 仍保存实体关系元数据。
-
-### Memory
-
-- Go 管理 `/api/memory/*`、`user_id` 归属、MySQL 元数据和 embedding task。
-- FastAPI 管理 `/memory/extract|search|build|delete` 与 ChromaDB `memory_center` collection。
-- Chat/RAG/Agent/Workflow 的 `useMemory` 必须保持当前用户隔离和 scope/status 过滤。
-
-## 数据与安全约束
-
-### 资源归属
-
-用户私有资源必须通过 `internal/repository/` 校验：
-
-| 归属列 | 资源 |
+| 目录 | 职责与入口 |
 |---|---|
-| `create_by` | KB、文档、Agent、Team、Workflow、Prompt、Tool、Plugin、MCP、Evaluation |
-| `user_id` | Chat/RAG 会话与消息、Memory、Run、调用日志 |
+| `ai-workspace-web/` | Vue 页面、Pinia 状态、REST/SSE 客户端；入口 `ai-workspace-web/src/main.ts` |
+| `ai-workspace-backend/` | Go Gateway：JWT/RBAC、归属、业务编排、MySQL、MinIO、限流、审计；入口 `ai-workspace-backend/cmd/server/main.go` |
+| `ai-service/` | Python Runtime：LLM、Embedding、RAG、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
+| `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口；配置 `nginx.conf` |
+| `openapi/`、`sdk/`、`scripts/` | 外部契约、客户端生成说明和契约检查 |
+| `ai-workspace/sql/init.sql` | 新数据库初始化快照 |
+
+Go 不直接调用 LLM；FastAPI 不直接读取 MySQL。Gateway 的 Runtime 调用统一经过 `ai-workspace-backend/pkg/fastapi/`。业务请求从浏览器进入 `/api/*`，不可绕过 Gateway。
+
+## 对外 API 与流
+
+- 标准 JSON 由 `ai-workspace-backend/internal/common/result.go` 包装为 `code/message/data`；Gateway 公开健康接口为 `GET /health`。
+- 外部字段、路径或状态改变，同步 Go router/handler/model、Web API/types/tests、`openapi/ai-workspace.v1.yaml` 和 SDK 契约检查；HTTP 成功不等于任务执行成功。
+- Chat/RAG/Agent 使用原生 fetch，流解析集中在 `ai-workspace-web/src/api/sse.ts`；Workflow 持久化事件流使用同文件的事件解析接口。
+- token 与 sources、usage、title、status、memory 等旁路帧分开处理；RAG sources 在 token 前到达。不得丢失页码、Sheet、offset、quote、source kind、OCR 和实体关系字段。
+- Chat/RAG 使用 `regenerateMessageId` 回退指定 assistant 回合及后续历史，并重新保存一次原问题；不能只截断前端数组。单条删除必须调用服务端接口。
+- Gateway 保存回答后发送 `message_ids {userId, assistantId}`，再结束流；部分回答保存后也应在错误前发送 ID。`userId` 在该帧中表示用户消息 ID，并非账号 ID。
+- 断连和错误保留已生成内容；切换会话、卸载、注销先使旧回调失效再 abort。手动停止与切换失效语义不同。
+- 修改 SSE 时检查 Runtime、Gateway、Web 与两个 nginx 配置，保持禁缓冲、超时和取消传播。
+
+## 用户状态、模型与观测
+
+- Web 通过 `ai-workspace-web/src/stores/userScope.ts` 清理用户私有状态，并用用户版本和请求版本隔离迟到结果。不能仅清除 token。
+- Axios 和 fetch 共用 `ai-workspace-web/src/api/authSession.ts` 的刷新逻辑；只允许在流被接受前刷新重试，禁止重放部分流或让旧 401 退出新用户。
+- Chat/RAG 显示实际会话绑定模型；显式模型不存在或禁用时拒绝调用，不悄悄回退。模型凭据仅以内部 `llm_config` 传递。
+- 高成本接口先用户分钟限流、再每日额度，handler 解析实际资源模型后执行模型限流；保留 `X-AI-Workspace-Model` 与 default 语义。Redis 限流故障 fail-open。
+- Runtime 调用传播 `X-Request-ID` 和 `traceparent`。普通 JSON 客户端仅对传输错误及 502/503/504 重试一次；可靠 Workflow operation 使用不自动重试的 `PostForDataOnce`，避免重复副作用。
+- 通用认证写审计与 LLM usage/cost 分开记录；日志失败不能覆盖业务结果，不记录密钥或完整 provider 配置。
+
+## 持久化与归属
+
+Repository 是 MySQL 数据访问和强制归属校验入口；service 只编排，不手写 GORM 查询或归属条件。
+
+| 归属依据 | 资源 |
+|---|---|
+| `create_by` | KB/文档、Agent/Team、Workflow、Prompt、Tool、Plugin、MCP、Evaluation；子资源经所属父资源校验 |
+| `user_id` | Chat/RAG 会话、Memory、运行记录和调用日志；消息经 session 校验 |
 | `upload_by` | 文件 |
 
-- repository 是归属校验的唯一强制入口。
-- service 层只做业务编排，不得手写 GORM 查询或 `Where("create_by = ?")`。
-- 不存在与无权限应保持既有 404/403 语义，禁止通过错误差异泄露资源存在性。
+管理员身份不自动授予他人私有资源访问权。保持既有 404/403 语义，避免新增可探测资源存在性的错误差异。
 
-### 数据库变更
+- 服务启动不自动迁移。schema 变更同步 model、repository、migration up/down、init.sql、测试和 API 消费者。
+- GORM 软删除为 milli 模式：`deleted=0` 有效，非零为删除毫秒时间戳；不要改成布尔或默认日期类型。
+- 可软删重建的唯一键遵循已有 deleted 组合约束；不可改写已发布迁移。
+- 重新生成/删除使摘要失效；异步摘要落库需核对历史快照。被删除分支的迟到回复不能恢复历史。
+- MySQL JSON 列写合法 JSON，未知值与空字符串不同；缺失 usage 不得伪造为零。
 
-HTTP 服务启动不自动迁移。任何 schema 变更必须同步：
+## AI 业务约束
 
-1. `ai-workspace-backend/internal/model/`
-2. `ai-workspace-backend/internal/repository/`
-3. `ai-workspace-backend/migrations/` 的 up/down 文件
-4. `ai-workspace/sql/init.sql`
-5. 相关 service/handler、测试、OpenAPI 和前端类型
+- 文档 build：Go 管元数据与任务，Runtime 管解析、切片、Embedding 和索引。文档状态 PENDING/PROCESSING/DONE/FAILED，任务状态 PENDING/RUNNING/SUCCESS/FAILED。
+- 检索使用 Go 提供的 active_versions；删除同步清理 ChromaDB、MeiliSearch。Neo4j 仅可选索引，失败降级，不能替代 MySQL 事实源。
+- 上传类型必须同时匹配 Go upload.doc_exts、Python loader/OCR、Web accept；不要只改一层。
+- Memory 向量结果必须经 Go 按当前 MySQL 归属、启用状态、scope/type 再过滤。内部上下文可包含当前 scope 与 global，并保持用户隔离；索引删除失败记录任务状态，不得召回禁用内容。
+- Team 由 Go 解析已授权成员配置，Runtime 实际执行 sequential/round_robin/supervisor；步骤预算和失败必须传回，终态与步骤原子持久化。
+- Workflow 区分可靠 operation 与旧同步评测调用；保持幂等键、检查点、generation/fencing、副作用不确定性、审批和事件重放，不能直接重跑失败 operation。
+- Evaluation 从所属目标构建配置快照，不信任浏览器传入定义或凭据；失败 Workflow 不计成功。目标 usage 和 judge usage 分开，未知为 null。过期 RUNNING 收敛为 FAILED，不自动重放副作用。
 
-GORM 软删除使用 milli 模式：`deleted=0` 表示有效，非 0 为删除毫秒时间戳。不要改成默认时间类型或布尔语义。
+## Web 工作台
 
-### 私密信息
+导航唯一配置为 `ai-workspace-web/src/layout/navigation.ts`；壳层组合 ProductRail、GlobalHeader、DomainNav。ContextPanel 与 ContentSection、StatStrip、SplitWorkspace、MobileActionBar 按需复用。布局偏好统一经 useWorkspacePreferences 校验持久化。保持响应式、焦点管理、键盘、图标按钮可访问名称和安全 Markdown 渲染。页面迁移不等于全站视觉/可访问性验收通过。
 
-- 不提交 `ai-service/.env`、真实 API key、数据库导出、本地日志或凭据。
-- `chat_model.api_key` 必须通过现有 AES-256-GCM 逻辑加密落库。
-- 新配置提供安全默认值并同步 `.env.example` 或两个 Go 配置文件。
+## 配置与 Docker
 
-## 跨服务变更检查
-
-| 变更 | 必查位置 |
-|---|---|
-| API 路径/字段 | Go router/handler/model、前端 api/types/tests、OpenAPI、SDK 检查 |
-| SSE 帧 | FastAPI router/model、Go handler/sse、前端 sse/store/component、nginx |
-| 数据表 | model、repository、migration up/down、init.sql、测试数据 |
-| 上传类型 | Go `doc_exts`、FastAPI loader/OCR、前端 `accept` |
-| LLM 配置 | Go model/client、FastAPI request/provider、前端模型选择、日志/限流标识 |
-| RAG source | FastAPI source model、Go 持久化、前端 CitationPanel、相关测试 |
-| Workflow 节点 | 前端画布、Go definition/run/step、FastAPI engine、运行时测试 |
+- 不提交 `.env`、证书私钥、真实 API key、JWT、数据库导出或本地日志；模型 key 用现有 AES-256-GCM 加密落库。Webhook 常规响应不得包含 Secret。
+- 新配置同步 Go 两份配置或 AI `.env.example` 与 settings；不覆盖既有用户私密文件。
+- 部署前检查 `docker compose ls` 和现有项目配置，沿用正确项目名及卷；应用与基础设施分别见 `docker-compose.app.yml`、`docker-compose.infra.yml`。不要为更新应用清空数据卷。
+- 容器代码不挂载宿主源码，更新需重建镜像。Compose secrets 提供 mTLS 证书，Runtime 监听本容器 127.0.0.1:8001，代理共享其网络命名空间并提供 8443 TLS。
+- Runtime `/health/live` 用于本地存活；`/health/ready` 用于就绪；mTLS 代理不公开 live。禁止关闭证书校验作为连接修复。
+- Compose 校验优先 `config --quiet`，不要输出展开后的凭据；构建、迁移、启动和健康检查分别确认。已有环境只在需要时显式执行迁移，不能重跑初始化 SQL。
 
 ## 验证命令
 
-按影响范围运行，最终报告必须给出真实输出：
+分别在服务目录执行，按改动范围选择；跨服务变更覆盖所有受影响服务。
 
 ```bash
-# Go
-cd ai-workspace-backend
+# ai-workspace-backend/
 gofmt -l .
 go vet ./...
 go test ./...
 go build ./...
 
-# Web
-cd ai-workspace-web
+# ai-workspace-web/
 pnpm run openapi:check
 pnpm exec vue-tsc --noEmit
 pnpm test
 pnpm build
 
-# AI service
-cd ai-service
+# ai-service/
 uv sync --frozen
 uv run python -m unittest discover -s tests
 uv run python -c "import main; print('routes:', len(main.app.routes))"
 ```
 
-纯文档变更至少执行：目标文件一致性检查、引用路径检查、过时术语扫描和 `git diff --check`。
-
-## 完成标准
-
-- 需求与跨服务消费者均已覆盖。
-
-- 新行为有测试，相关原有测试通过。
-
-- 文档与配置示例同步。
-
-- 没有覆盖用户的无关修改，没有新增私密文件。
-
-- `git diff` 只包含预期变更，且完成声明附带本轮验证证据。
+涉及页面行为还需真实浏览器验证；涉及依赖故障、权限、取消和竞态需相应回归。外部服务或浏览器不可用时说明范围，不把 mock 测试声明为端到端通过。完成前确认 diff 仅含预期变更、文档配置同步、无私密文件，并附真实验证证据。

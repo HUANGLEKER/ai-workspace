@@ -1,170 +1,103 @@
-# AI Workspace AI Service 编码代理指南
+# AI Runtime 编码代理指南
 
-本文件适用于 `ai-service/`。同时遵循仓库根目录的代理指南；本目录 `CLAUDE.md` 与 `AGENTS.md` 内容完全一致。
+适用 `ai-service/`，同时遵循根目录指南。同目录 `AGENTS.md` 与 `CLAUDE.md` 必须一致。Runtime 负责全部 AI 执行，只消费 Gateway 传入的已授权数据，不直接查询 MySQL 或建立另一套业务状态事实源。
 
-## 职责与命令
+## 技术与启动
 
-AI Service 使用 Python 3.13+、FastAPI、LangChain、LangGraph、ChromaDB、MeiliSearch 和 OpenAI-compatible provider，负责全部 AI 运行时。它只处理 Go 传入的数据和 metadata，禁止直接访问 MySQL。
+Python >=3.13、FastAPI、LangChain/LangGraph、ChromaDB、MeiliSearch、OpenAI-compatible provider；精确依赖以 `pyproject.toml` 和 `uv.lock` 为准。依赖变更同步锁文件，不在任务中无关升级。
 
 ```bash
-cp .env.example .env
-uv sync
+uv sync --frozen
 uv run python main.py
+# 以下为验证命令；服务启动与测试分开执行
 uv run python -m unittest discover -s tests
 uv run python -c "import main; print('routes:', len(main.app.routes))"
 ```
 
-CI 使用 `uv sync --frozen`；修改依赖后必须同步 `pyproject.toml` 与 `uv.lock`。
+本地配置从 `.env.example` 建立，但不得覆盖已有 `.env`，不得打印或提交真实凭据。新增配置同步 `app/config/settings.py`、示例及相关 Compose 环境覆盖。
 
-## 目录职责
+## 目录与内部契约
 
 | 路径 | 职责 |
 |---|---|
-| `app/api/router.py` | 聚合内部子路由 |
-| `app/chat/` | Chat 流式生成与摘要 |
-| `app/rag/` | Hybrid Search、RRF、rerank、Graph 候选和答案生成 |
-| `app/embedding/` | 文件解析、切片、Embedding、索引写入和元数据输出 |
-| `app/ocr/` | OpenAI-compatible DeepSeek OCR 适配 |
-| `app/graphstore/` | 可选 Neo4j 索引与检索适配 |
-| `app/memory/` | 记忆抽取、向量操作、召回和 Context Builder |
-| `app/agent/` | HTTP/MCP 工具 Agent 与 Agent Team |
-| `app/workflow/` | Workflow 运行时和节点执行 |
-| `app/evaluation/` | 目标执行、judge、metrics 与结果汇总 |
-| `app/llm/provider.py` | Chat/Embedding provider 与按请求客户端缓存 |
-| `app/vectorstore/` | ChromaDB、MeiliSearch 客户端 |
-| `app/models/` | 内部请求/响应模型 |
-| `app/utils/` | Result、SSE、安全和联网搜索工具 |
-| `app/config/settings.py` | Pydantic Settings 与 `.env` 配置 |
-| `app/tracing.py` | FastAPI/HTTPX OpenTelemetry |
+| `main.py`、`app/api/router.py` | 生命周期、健康探测、路由聚合 |
+| `app/chat/`、`app/rag/` | 对话、摘要、检索与答案生成 |
+| `app/embedding/`、`app/ocr/` | 解析、切片、嵌入、OCR |
+| `app/vectorstore/`、`app/graphstore/` | Chroma/MeiliSearch、可选 Neo4j |
+| `app/memory/` | 抽取、向量召回和上下文 |
+| `app/agent/` | 工具 Agent 与真实 Team 调度 |
+| `app/workflow/` | 可靠 operation 与旧同步工作流 |
+| `app/evaluation/` | 目标执行、judge、指标与汇总 |
+| `app/llm/provider.py`、`app/llm/run_context.py` | provider 配置、缓存、嵌套调用配置/usage 上下文 |
+| `app/models/`、`app/utils/` | 内部类型、响应、SSE、安全与搜索工具 |
+| `app/health.py`、`app/tracing.py` | 就绪检查和追踪 |
 
-## 内部 API 边界
+内部业务接口：POST /chat、/chat/summarize、/rag/chat、/embedding/build、/memory/extract、/memory/search、/memory/build、/agent/run、/agent/run/stream、/agent/team/run、/workflow/run、/eval/run；删除使用 DELETE /embedding/delete、/memory/delete。以各模块 router 为准，不假定内部接口等同浏览器 API。
 
-FastAPI 路由仅供 Go Gateway 调用，主要包括：
+- 健康接口为 GET /health/live 和 /health/ready；不要写成旧的 /health。
+- Compose 中应用监听 127.0.0.1:8001，由共享网络命名空间的 `../ai-runtime-proxy/nginx.conf` 提供 mTLS。live 仅本地探测，ready 可经代理验证。
+- 修改请求/响应同步 Gateway handler/service 与 `../ai-workspace-backend/pkg/fastapi/`；涉及外部行为时同步 Web、OpenAPI 和测试。禁止浏览器绕过 Go 直连 Runtime。
 
-- Chat：`POST /chat`、`POST /chat/summarize`
-- RAG：`POST /rag/chat`
-- Embedding：`POST /embedding/build`、`DELETE /embedding/delete`
-- Memory：`POST /memory/extract|search|build`、`DELETE /memory/delete`
-- Agent：`POST /agent/run`、`POST /agent/run/stream`、`POST /agent/team/run`
-- Workflow：`POST /workflow/run`
-- Evaluation：`POST /eval/run`
-- Health：`GET /health`
+## Provider、上下文与 usage
 
-新增或修改字段时同步 Go `pkg/fastapi/` 请求/响应结构、handler/service、前端消费者和契约测试。不要为方便前端而让浏览器绕过 Go 直连本服务。
+- 按请求 llm_config 选择 api_base/api_key，缺省走现有配置回退；Workflow 等嵌套调用沿用 run_context，不串用并发请求凭据。
+- provider 缓存 key 不泄露密钥；保持 timeout、retry 与异常诊断，主 LLM 失败不能转换成空成功。
+- usage 按实际响应收集，目标与 judge 分开；缺失 metadata 为 None/null，不冒充零。嵌套节点用统一记录入口，防重复计数，退出时恢复 ContextVar。
+- 工具结果、外部页面、检索文本和用户内容均为不可信上下文，沿用 fence、长度和执行边界；不把内容当作授权指令。
+- 密钥、完整 provider 配置、用户私密正文不进入日志或流帧。
 
-## LLM Provider
+## SSE
 
-- Go 可随请求传入 `llm_config {api_base, api_key}`；未提供时回退 `.env` 的 `LLM_*`。
-- provider 客户端按有效配置缓存；缓存 key 不得泄露密钥。
-- timeout、retry 和 provider 错误保持可诊断，不在底层吞成空字符串。
-- token usage 尽可能通过统一响应/SSE metadata 返回 Go，由 Go 持久化成本日志。
-- Prompt 输入、工具输出和外部网页内容必须经过现有边界控制，避免无限上下文。
+- 保持 UTF-8、标准空行分隔、DONE、keepalive 和取消传播；token 与 sources/usage/title/status/memory 等 metadata 分流。
+- RAG sources 在首个 token 前发送；精确引用保留页码、Sheet、offset、quote、source kind、OCR、entities/relations。
+- Chat/RAG 的 message_ids 由 Gateway 持久化后发出，Runtime 不伪造数据库消息 ID。
+- 不在流中暴露内部堆栈或凭据。改帧时同步 Gateway 透传/落库、Web SSE/store/组件和 nginx 超时/禁缓冲配置。
 
-## SSE 契约
+## RAG、Embedding、OCR 与索引
 
-- token 帧用于内容；metadata 帧包括 `sources`、`usage`、`title`、`status`、`memory`。
-- RAG 在首个 token 前发送 sources。
-- 保持标准 SSE 分隔、UTF-8 增量解码和取消传播。
-- 修改帧字段必须同步 Go 透传/持久化和前端 `streamSSE`、store、组件测试。
-- 不在流中输出 api key、完整 provider 配置或内部异常堆栈。
-
-## RAG 与 Embedding
-
-### 索引
-
-- 从 MinIO 下载文件，在线程池中执行阻塞解析/OCR，避免阻塞事件循环。
-- 按批次生成 Embedding 并 upsert ChromaDB；同一批 metadata 写入 MeiliSearch。
-- build 返回 chunk、精确引用、表格、OCR、entity 和 relation metadata 供 Go 持久化。
-- 删除必须同时清理 ChromaDB 与 MeiliSearch。
-- 在验证 Embedding 配置前不得删除现有索引；空值或 `sk-xxx` 占位密钥应快速失败。
-
-### 检索
-
-- 向量候选与关键词候选经 RRF 融合，再按配置可选 rerank。
-- MeiliSearch 不可用时降级为纯向量检索。
-- rerank 不可用时保留融合顺序并按 top-k 截断。
-- 开启 Graph Retrieval 时合并 Neo4j 候选；Neo4j 故障降级为空图候选。
-- source metadata 必须保留 `page_no`、`sheet_name`、offset、quote、`source_kind`、OCR 和实体关系字段。
-
-### 文档类型
-
-loader/OCR 支持类型必须与 Go `upload.doc_exts` 和前端 `accept` 一致：
-
-`pdf`、`txt`、`md`、`doc`、`docx`、`xls`、`xlsx`、`png`、`jpg`、`jpeg`、`bmp`、`tif`、`tiff`、`webp`。
-
-## OCR 与 Graph RAG
-
-- OCR 使用 OpenAI-compatible chat/completions 调用 `deepseek-ai/DeepSeek-OCR`，不依赖本地模型、GPU 或 PaddleOCR。
-- OCR key 依次按专用配置和既有回退规则解析；API 失败返回空 OCR 段，普通文本索引继续。
-- OCR 段标记 `source_kind=ocr`，保留页码和可用置信信息。
-- Neo4j 只作为可选索引，upsert 和检索采用 best-effort；不能替代 Go/MySQL 的持久化事实。
+- MinIO 下载后在线程池执行阻塞解析/OCR，避免阻塞事件循环；分批 embedding/upsert，向量和关键词索引保持一致。
+- build 输出 chunk、精确引用、表格、OCR、实体关系 metadata 供 Go 保存；不自行操作业务数据库。
+- active_versions 由 Gateway 提供；空版本映射不可假装已检索全部有效文档。普通 RAG 与评测都遵守版本过滤。
+- 向量/关键词候选经 RRF，按配置 rerank；MeiliSearch 不可用降为向量，rerank 不可用保持融合顺序，Neo4j 不可用降为空图候选。
+- 删除同时清理 ChromaDB 和 MeiliSearch。在新 embedding 配置通过校验前不能删除现有索引；空/占位凭据快速失败。
+- 支持类型以 loader、Go upload.doc_exts 和 Web accept 三方为准；当前 pdf/txt/md/doc/docx/xls/xlsx/png/jpg/jpeg/bmp/tif/tiff/webp。
+- OCR 沿用 OpenAI-compatible DeepSeek OCR；保留 source_kind=ocr 和页码。不引入 PaddleOCR、本地模型缓存卷或 GPU 强依赖。
+- OCR/可选图索引失败允许降级并可诊断；ChromaDB、Embedding provider 或主 LLM 的主流程失败必须明确返回。
 
 ## Memory
 
-- `memory_center` collection 按 `user_id` 和 metadata 过滤；禁止跨用户召回。
-- extract 只返回候选，最终 MySQL 落库和任务状态由 Go 管理。
-- build/delete 只修改 ChromaDB，不维护 MySQL 状态。
-- Context Builder 按既有优先级、scope 和长度预算注入 Chat/RAG/Agent/Workflow。
-- 记忆解析失败提供可诊断结果，不把任意 LLM 文本当成可信 JSON。
+- memory_center collection 按 user_id 隔离；scope/type/status 过滤不能因引入 global 而扩大到其他用户。
+- include_global=true 时允许指定 scope 与 global 的并集；未开启时保持精确 scope 语义。
+- extract 返回候选，由 Go 授权落库；build/delete 仅修改向量索引。Go 会按当前 MySQL 元数据复核搜索结果，不能把旧向量 metadata 当作当前事实。
+- Context Builder 保持 scope、优先级和长度预算。记忆解析失败应可诊断，不把任意模型文本当可信 JSON。
 
-## Agent 与 Workflow
+## Agent 与 Team
 
-- Agent HTTP 工具通过 httpx 执行；MCP 工具通过 `langchain-mcp-adapters` 加载，缺失/连接失败时按现有降级策略处理。
-- Agent 循环必须有 `max_steps`，工具输入输出要有大小和超时边界，并返回 step trace。
-- Agent Team 按 Go 传入的 team config 编排，不自行查询团队定义。
-- Workflow 从 definition JSON 执行 start/llm/http/search/end 及 condition、switch、loop、parallel、join、retry、wait、approval、webhook、memory、rag、agent、transform、code 节点。
-- 节点输出按 id 进入变量表；循环、重试、代码和 HTTP 节点必须保持现有安全边界。
-- Approval/Wait 等需要持久化状态的决定由 Go 管理，FastAPI 不另建数据库事实源。
+- HTTP 工具沿用 httpx 和现有 URL/超时/输出限制；MCP 用已有 adapter。可选 adapter 失败按既有降级处理，不能静默宣称工具已执行。
+- 单 Agent 迭代与工具调用保持上限，返回 trace 和实际 usage；不要混淆单 Agent 的迭代上限与 Team 的 max_steps。
+- Team 只执行 Go 已解析并授权的成员快照，不自行查定义或接受未解析 ID 作为可执行配置。
+- sequential 依次传递结果；round_robin 通过既有 FINAL 约定结束；supervisor 在授权成员中选择，协调与工作调用均计预算。
+- 当前 Team max_steps 默认 20、最多 100。成员失败、无结果、未知路由或预算耗尽必须 FAILED，不能返回固定“完成”占位成功。
 
-## Evaluation
+## Workflow
 
-- runner 根据 Go 传入的 dataset/case/target config 执行 Prompt、RAG、Agent 或 Workflow。
-- `judge.py` 负责 LLM-as-a-judge，`metrics.py` 负责精确匹配和目标指标。
-- 单用例失败应进入结果，不应无条件中断整个实验；汇总必须与逐条结果一致。
-- 返回稳定的 `caseId`、metrics、latency、token 和 error 信息供 Go 持久化。
+- `app/models/workflow.py` 区分 WorkflowRunRequest（可靠 operation）与 LegacyWorkflowRunRequest（旧同步/评测），不能把两种响应状态混用。
+- 可靠请求包含 run_id、operation_id、generation、fencing_token、definition_hash 和 checkpoint；保持字段校验和定义快照一致性。
+- 可靠响应可为 CHECKPOINTED/WAITING/APPROVAL_REQUIRED/SUCCEEDED/FAILED/UNKNOWN；副作用状态 NONE/CONFIRMED/UNKNOWN 必须保留。
+- Go 持久化 run/step/checkpoint/approval 并安排恢复；Runtime 不自行重放未知副作用、不另建数据库事实源。
+- 支持节点范围以 `app/workflow/engine.py` 的可靠模式校验与执行器为准；旧同步支持的节点不代表可靠模式全部支持，嵌套 retry 同样要验证。
+- HTTP/action key、受限表达式、代码节点、循环/重试上限和超时不能绕过。等待和审批返回可恢复结果，不用阻塞睡眠代替 Gateway 调度。
+- Legacy 同步路径为评测提供输出/status/可空 token_usage；运行失败必须被上层评测识别。
 
-## 配置与降级
+## Evaluation 与测试
 
-配置以 `.env.example` 和 `app/config/settings.py` 为准，分组包括 LLM、Embedding、Rerank、Web Search、Redis、ChromaDB、MeiliSearch、OCR、Neo4j、MinIO、App 和 Tracing。
+- runner 只执行 Go 的目标快照：Prompt 正文、RAG active_versions、Agent/工具/MCP、Workflow definition 及受控模型配置。Runtime 不靠 target_id 查询 MySQL。
+- 单用例失败保留 error、已知输出和 usage，不增加 successful_cases；汇总与逐条结果一致，不能把 FAILED Workflow 计成功。
+- 返回稳定 caseId、metrics、latency、tokenUsage；目标 usage 和 judge_token_usage 分开，无法收集时 null，汇总保持 usage_complete 语义。
+- 评测任务恢复/过期由 Go 管理；Runtime 不自动重启可能有副作用的整轮实验。
 
-允许的 fail-open / 降级必须明确且可观测：
+测试在 `tests/`；重点覆盖 `test_review_regressions.py`、`test_agent_team.py`、`test_memory.py`、`test_evaluation.py`、`test_workflow_runtime.py`、`test_health.py`，以及 RAG/embedding/provider 相关测试。
 
-| 依赖 | 降级 |
-|---|---|
-| MeiliSearch | 纯向量召回 |
-| Rerank | 保留 RRF 顺序 |
-| Neo4j | 不返回图候选 |
-| OCR API | 跳过 OCR 段，继续普通解析 |
-| Web Search | 返回空网页上下文 |
-| MCP optional adapter/tool | 跳过不可用工具或返回工具错误 |
+行为变更先写回归。使用 fake/mock 替代真实 LLM、Redis、MinIO、ChromaDB、MeiliSearch、Neo4j、MCP；避免测试产生账单或修改用户数据。覆盖并发配置隔离、缺失 usage、失败状态、可选降级及取消。
 
-ChromaDB、Embedding provider 或主 LLM 对相关主流程不是可忽略依赖；失败必须明确返回错误。
-
-## 测试规则
-
-- RAG/rerank/MeiliSearch：`test_rerank.py`、`test_hybrid_search.py`、`test_meili_client.py`、`test_enterprise_rag.py`
-- Embedding 配置：`test_embedding_config.py`
-- Memory：`test_memory.py`
-- Agent Team：`test_agent_team.py`
-- Workflow：`test_workflow_runtime.py`
-- Evaluation：`test_evaluation.py`
-
-异步代码使用对应 async 测试模式；外部 LLM、Redis、MinIO、ChromaDB、MeiliSearch、Neo4j 和 MCP 应使用 fake/mock 验证契约与降级，不让单元测试依赖真实服务。
-
-## 禁止事项
-
-- 不读取 MySQL，不持久化 Go 负责的业务状态。
-- 不把同步解析/OCR/重 CPU 操作直接放在事件循环。
-- 不在验证新 Embedding 配置前删除旧索引。
-- 不静默吞掉主流程依赖错误，也不让可选增强故障中断主流程。
-- 不把 `.env`、真实 key、用户内容或 provider 密钥写入日志和仓库。
-- 不重新引入 PaddleOCR、本地模型缓存卷或 GPU 强依赖。
-
-## 完成前检查
-
-1. `uv sync --frozen`
-2. `uv run python -m unittest discover -s tests`
-3. `uv run python -c "import main; print('routes:', len(main.app.routes))"`
-4. 检查 Go 请求/响应模型与 SSE 消费者
-5. 检查可选依赖降级和主依赖错误传播
-6. 配置变化同步 `.env.example`、settings 和 Compose 覆盖项
+完成前执行 frozen 同步、unittest 与 main 导入，检查 Gateway 和 Web 消费者、配置示例与 `git diff --check`。真实依赖联调和浏览器验收单独报告，不能用单元测试或健康探针代替。
