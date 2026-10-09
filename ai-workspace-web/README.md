@@ -38,3 +38,18 @@ pnpm build
 空白页先看浏览器控制台与资源响应，再查路由；401 看刷新/用户版本与 Gateway；流无增量检查 fetch parser 及两层 nginx 缓冲。重新构建后刷新浏览器，不能用开发服务结果替代 Docker 验证。
 
 页面行为变更还需按 [验证指南](../docs/verification/README.md) 检查桌面、手机、错误/取消和可访问性。不要把能打开首页当成全站验收。
+
+
+## 安全边界与用量（2026-10）
+
+用户配置的 HTTP 工具、工作流 HTTP/Webhook 与 SSE MCP 只允许公网目标，内网/loopback/保留 IP 被拒绝，DNS 固定连接且保留 HTTPS 校验。需要内部资源时使用 Gateway 授权的 RAG/Agent 节点；不要填写内部 Runtime URL。工作流不会委托 stdio MCP。
+
+代码节点使用受限 AST 表达式：常量、JSON 变量、索引、比较、条件、基础算术及 len/min/max/sum/str/int/float/bool/list/dict/sorted/fail；禁止属性访问、任意调用、幂、推导式，结果最多 16384 项/字符，数值最多 256 bit。retry 为 0—10 次。模型必须启用，API 地址和密钥必须同时配置；密钥仅随内部执行请求传递。
+
+Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 model 只引用注册模型；llm_config 从浏览器传入会被拒绝。该接口执行用户分钟、每日额度和模型限流。
+
+Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
+
+数据库更新需显式迁移 000015_nullable_llm_usage，详见迁移与部署文档。
+
+调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。

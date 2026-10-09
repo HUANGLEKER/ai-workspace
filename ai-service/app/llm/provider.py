@@ -52,11 +52,15 @@ def get_chat_llm(model: str | None = None, temperature: float = 0.7,
                  api_key: str | None = None, api_base: str | None = None) -> ChatOpenAI:
     """获取对话 LLM 客户端。
 
-    api_key/api_base 由请求级 llm_config 提供（多模型路由）；任一为空则该项
-    回退 .env 全局配置，完全向后兼容旧调用方。
+    api_key/api_base 由请求级 llm_config 提供（多模型路由），必须成对提供。
+    两者均未提供时使用 .env 全局配置，禁止混用外部地址与默认密钥。
     """
     from app.llm.run_context import config_context
     config = config_context.get() or {}
+    override_key = api_key or config.get("api_key")
+    override_base = api_base or config.get("api_base")
+    if bool(override_key) != bool(override_base):
+        raise ValueError("模型配置必须同时提供 API Key 和 API Base")
     return _build_chat_llm(
         model=model or settings.llm_model,
         api_key=api_key or config.get("api_key") or settings.llm_api_key,

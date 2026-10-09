@@ -7,7 +7,8 @@ export interface TimelineStep {
   latencyMs?: number
 }
 
-export function formatCost(cost = 0, totalTokens?: number, currency = 'USD') {
+export function formatCost(cost: number | null = 0, totalTokens?: number | null, currency = 'USD') {
+  if (cost === null) return '未采集'
   const tokenLabel = totalTokens == null ? '' : ` · ${totalTokens} Token`
   return `${currency} ${Number(cost || 0).toFixed(6)}${tokenLabel}`
 }

@@ -118,6 +118,9 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
         )
         yield f"data: {usage_frame}\n\n"
 
+    if not last_usage:
+        yield 'data: {"type":"usage","prompt_tokens":null,"completion_tokens":null,"total_tokens":null}\n\n'
+
     # 引用对齐：从完整答案提取 [来源N] 标记，回填 cited 后重发 sources 帧
     cited_idx = {int(m) - 1 for m in _CITE_RE.findall("".join(answer_parts))}
     if cited_idx:

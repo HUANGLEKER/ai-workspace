@@ -28,3 +28,11 @@ type UserOwnedModel struct {
 	BaseModel
 	CreateBy int64 `gorm:"column:create_by;index" json:"createBy"`
 }
+
+// NullableTokenCount preserves unknown usage; negative is the internal unknown sentinel.
+func NullableTokenCount(value int) *int {
+	if value < 0 {
+		return nil
+	}
+	return &value
+}

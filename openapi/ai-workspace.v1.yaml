@@ -6,6 +6,83 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/memory/extract:
+    post:
+      summary: Extract owned memories using a registered model and server-side provider configuration
+      description: User minute, daily quota and model limits apply. Browser llm_config is rejected. Legacy snake_case scope/source fields remain accepted.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemoryExtractInput' }
+      responses:
+        '200':
+          description: Standard result containing extracted owned memories or business error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
+  /api/observability/calls/page:
+    get:
+      summary: Page owned LLM call logs with nullable usage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObservabilityFrom' }
+        - { $ref: '#/components/parameters/ObservabilityTo' }
+      responses:
+        '200':
+          description: Standard result with records; unknown token and cost values are null
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ConversationResult' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          records:
+                            type: array
+                            items: { $ref: '#/components/schemas/LLMCallLog' }
+  /api/observability/cost/summary:
+    get:
+      summary: Known usage and cost totals with missing usage count
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObservabilityFrom' }
+        - { $ref: '#/components/parameters/ObservabilityTo' }
+      responses:
+        '200':
+          description: Totals include only known values; unknownCalls identifies missing usage
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ConversationResult' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/KnownCostSummary' }
+  /api/observability/models/ranking:
+    get:
+      summary: Rank owned model usage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObservabilityFrom' }
+        - { $ref: '#/components/parameters/ObservabilityTo' }
+      responses:
+        '200':
+          description: Standard result filtered by the same time range as calls and summary
+  /api/observability/audit/page:
+    get:
+      summary: Page owned audit logs
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObservabilityFrom' }
+        - { $ref: '#/components/parameters/ObservabilityTo' }
+      responses:
+        '200':
+          description: Standard result filtered by the same time range as calls and summary
   /api/eval/experiment/{id}/compare:
     post:
       summary: Compare owned experiments with nullable token usage delta
@@ -526,6 +603,16 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    ObservabilityFrom:
+      name: from
+      in: query
+      description: Inclusive RFC3339 instant. Legacy YYYY-MM-DD uses the server calendar.
+      schema: { type: string }
+    ObservabilityTo:
+      name: to
+      in: query
+      description: Exclusive RFC3339 instant. Legacy YYYY-MM-DD remains an inclusive server calendar date. Clients send the next local midnight for a complete local day.
+      schema: { type: string }
     WorkflowRunId:
       name: runId
       in: path
@@ -542,6 +629,55 @@ components:
       required: true
       schema: { type: integer, format: int64 }
   schemas:
+    MemoryExtractInput:
+      type: object
+      required: [messages]
+      properties:
+        model: { type: string, description: Enabled registered model; empty uses default }
+        scopeType: { type: string }
+        scopeId: { type: integer, format: int64 }
+        sourceType: { type: string }
+        sourceId: { type: integer, format: int64 }
+        messages:
+          type: array
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role: { type: string }
+              content: { type: string }
+    LLMCallLog:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        userId: { type: integer, format: int64 }
+        module: { type: string }
+        modelName: { type: string }
+        provider: { type: string }
+        promptTokens: { type: integer, format: int64, nullable: true }
+        completionTokens: { type: integer, format: int64, nullable: true }
+        totalTokens: { type: integer, format: int64, nullable: true }
+        cost: { type: number, nullable: true }
+        latencyMs: { type: integer, format: int64 }
+        status: { type: string }
+        currency: { type: string }
+        requestId: { type: string }
+        traceId: { type: string }
+        createTime: { type: string }
+        errorMsg: { type: string }
+    KnownCostSummary:
+      type: object
+      description: Known totals only; missing usage is counted separately, never inferred as zero usage.
+      properties:
+        unknownCalls: { type: integer, format: int64 }
+        totalCalls: { type: integer, format: int64 }
+        totalTokens: { type: integer, format: int64 }
+        totalCost: { type: number }
+    ConversationMessageUsage:
+      type: object
+      description: Chat and RAG message completion usage; null means not collected. SSE usage frames describe individual provider rounds and must be added, with null propagating unknown usage.
+      properties:
+        tokenCount: { type: integer, nullable: true }
     ConversationResult:
       type: object
       required: [code, message]

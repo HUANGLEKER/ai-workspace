@@ -86,12 +86,12 @@ func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources
 			return nil
 		}
 		if r.rag {
-			msg := model.RagMessage{SessionID: sid, Role: "assistant", Content: content, Sources: sources, TokenCount: tokens}
+			msg := model.RagMessage{SessionID: sid, Role: "assistant", Content: content, Sources: sources, TokenCount: model.NullableTokenCount(tokens)}
 			err := tx.Create(&msg).Error
 			id = msg.ID
 			return err
 		}
-		msg := model.ChatMessage{SessionID: sid, Role: "assistant", Content: content, TokenCount: tokens}
+		msg := model.ChatMessage{SessionID: sid, Role: "assistant", Content: content, TokenCount: model.NullableTokenCount(tokens)}
 		err := tx.Create(&msg).Error
 		id = msg.ID
 		return err

@@ -250,7 +250,7 @@ func (s *ChatService) SaveMessageWithTokens(sessionID int64, role, content strin
 		SessionID:  sessionID,
 		Role:       role,
 		Content:    content,
-		TokenCount: tokenCount,
+		TokenCount: model.NullableTokenCount(tokenCount),
 	}
 	return s.repo.CreateMessage(msg)
 }

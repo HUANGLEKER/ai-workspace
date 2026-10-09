@@ -24,3 +24,8 @@ node scripts/check-openapi-contract.mjs
 ```
 
 脚本检查指定路径/schema 子集、Workflow 关键字段、本地引用及生成脚本入口；它不是完整 OpenAPI 语法或行为验证。生成客户端前再用合适的 schema 验证器核对规范，并按 [SDK 指南](../sdk/README.md) 验证产物。
+
+
+2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
+
+调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。

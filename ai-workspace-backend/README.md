@@ -40,3 +40,26 @@ go build ./...
 存活接口 GET /health 返回 UP 不代表模型和所有依赖已完成业务验收。通过登录后的系统监控、mTLS ready 和测试业务检查依赖。排查从结构化 request ID 开始，区分授权失败、MySQL/schema 错误、TLS 错误和 Runtime 业务失败。不要以 force migration 或禁用 TLS 绕过问题。
 
 外部 API 改动同步 [OpenAPI](../openapi/README.md)、Web 与 SDK；schema 改动同步 migration/init.sql，具体矩阵见根代理指南。
+
+
+## 安全边界与用量（2026-10）
+
+用户配置的 HTTP 工具、工作流 HTTP/Webhook 与 SSE MCP 只允许公网目标，内网/loopback/保留 IP 被拒绝，DNS 固定连接且保留 HTTPS 校验。需要内部资源时使用 Gateway 授权的 RAG/Agent 节点；不要填写内部 Runtime URL。工作流不会委托 stdio MCP。
+
+代码节点使用受限 AST 表达式：常量、JSON 变量、索引、比较、条件、基础算术及 len/min/max/sum/str/int/float/bool/list/dict/sorted/fail；禁止属性访问、任意调用、幂、推导式，结果最多 16384 项/字符，数值最多 256 bit。retry 为 0—10 次。模型必须启用，API 地址和密钥必须同时配置；密钥仅随内部执行请求传递。
+
+Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 model 只引用注册模型；llm_config 从浏览器传入会被拒绝。该接口执行用户分钟、每日额度和模型限流。
+
+Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
+
+数据库更新需显式迁移 000015_nullable_llm_usage，详见迁移与部署文档。
+
+工作流持久化统一写入合法 JSON：未初始化的定义和检查点使用 `{}`，尚无输入或结果使用 JSON `null`（API 的 JSON 文本字段仍为字符串）。此规则覆盖可靠执行、旧同步执行与步骤更新，避免 MySQL 拒绝空字符串。
+
+Go 依赖下载受限时参见 [构建代理配置](../docs/operations/go-build-proxy.md)。
+
+MySQL JSON 会重排定义快照的格式；Gateway 在内部执行请求中恢复创建时的规范 JSON 格式并保留已存哈希，避免格式变化误报冲突，同时继续拒绝被更改的定义。
+
+Agent 内部请求的空 memory_context 统一为 `[]`，适用于普通/流式 Agent、Team、Evaluation 和 Workflow，保持 Runtime 列表契约。
+
+调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。

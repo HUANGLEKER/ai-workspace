@@ -1025,3 +1025,20 @@ func TestWorkflowConsumerMarksUnknownNonIdempotentResult(t *testing.T) {
 		t.Fatalf("side effect intent was not closed as UNKNOWN: %+v", step)
 	}
 }
+
+func TestWorkflowRuntimeSnapshotCanonicalAfterMySQLJSONRoundTrip(t *testing.T) {
+	canonical, _, err := canonicalWorkflowDefinition(`{"nodes": [{"type": "code", "id": "task", "data": {"expression": "1"}}], "edges": []}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &model.WorkflowRun{DefinitionHash: workflowDefinitionHash(canonical), DefinitionSnapshot: `{"edges": [], "nodes": [{"id": "task", "data": {"expression": "1"}, "type": "code"}]}`, Input: `{}`}
+	req := workflowRuntimeRequestFrom(run, &model.AsyncOperation{})
+	if req.DefinitionSnapshot != canonical || workflowDefinitionHash(req.DefinitionSnapshot) != req.DefinitionHash {
+		t.Fatal("MySQL JSON formatting changed the execution snapshot hash")
+	}
+	run.DefinitionSnapshot = `{"nodes": [], "edges": []}`
+	req = workflowRuntimeRequestFrom(run, &model.AsyncOperation{})
+	if req.DefinitionHash != run.DefinitionHash || workflowDefinitionHash(req.DefinitionSnapshot) == req.DefinitionHash {
+		t.Fatal("modified definition must retain its hash mismatch")
+	}
+}

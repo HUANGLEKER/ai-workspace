@@ -3,6 +3,7 @@
 [总目录](../README.md)
 
 - [Docker 部署与更新](deployment.md)：项目识别、配置、首次启动、应用更新、验证与回滚。
+- [Go 构建代理](go-build-proxy.md)：依赖下载代理的构建参数。
 - [Runtime mTLS](ai-runtime-mtls.md)：网络边界、证书要求、挂载与轮换。
 - [Runtime 代理维护](../../ai-runtime-proxy/README.md)：nginx 具体配置、故障定位和验证。
 - [数据与索引](../../database/README.md)：持久化、备份与一致性。

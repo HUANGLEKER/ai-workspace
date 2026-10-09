@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -33,14 +34,15 @@ type AuditLogQuery struct {
 }
 
 type CostSummaryBucket struct {
-	Date        string
-	ModelName   string
-	Module      string
-	TotalCalls  int64
-	ErrorCalls  int64
-	TotalTokens int64
-	TotalCost   float64
-	AvgLatency  float64
+	UnknownCalls int64
+	Date         string
+	ModelName    string
+	Module       string
+	TotalCalls   int64
+	ErrorCalls   int64
+	TotalTokens  int64
+	TotalCost    float64
+	AvgLatency   float64
 }
 
 type ObservabilityRepository interface {
@@ -124,6 +126,7 @@ func (r *gormObservabilityRepo) SummaryTotal(userID int64, q ObservabilitySummar
 	var total CostSummaryBucket
 	err := base.Select(`
 		COUNT(*) AS total_calls,
+ SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(total_tokens), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
@@ -144,6 +147,7 @@ func (r *gormObservabilityRepo) SummaryBuckets(userID int64, q ObservabilitySumm
 	}
 	selects := groupExpr + ` AS ` + groupColumn + `,
 		COUNT(*) AS total_calls,
+ SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(total_tokens), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
@@ -158,6 +162,7 @@ func (r *gormObservabilityRepo) ModelRanking(userID int64, q ObservabilitySummar
 	err := base.Select(`
 		model_name,
 		COUNT(*) AS total_calls,
+ SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(total_tokens), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
@@ -208,10 +213,19 @@ func (r *gormObservabilityRepo) applyCallFilters(db *gorm.DB, q ObservabilityCal
 
 func (r *gormObservabilityRepo) applySummaryDateFilters(db *gorm.DB, q ObservabilitySummaryQuery) *gorm.DB {
 	if q.From != "" {
-		db = db.Where("date(create_time) >= ?", q.From)
+		if bound, err := time.Parse(time.RFC3339Nano, q.From); err == nil {
+			db = db.Where("create_time >= ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+		} else {
+			db = db.Where("date(create_time) >= ?", q.From)
+		}
 	}
 	if q.To != "" {
-		db = db.Where("date(create_time) <= ?", q.To)
+		if bound, err := time.Parse(time.RFC3339Nano, q.To); err == nil {
+			// Timestamp upper bounds are exclusive; legacy calendar dates are inclusive.
+			db = db.Where("create_time < ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+		} else {
+			db = db.Where("date(create_time) <= ?", q.To)
+		}
 	}
 	return db
 }

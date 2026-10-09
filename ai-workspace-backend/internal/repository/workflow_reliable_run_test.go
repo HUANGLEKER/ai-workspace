@@ -567,7 +567,7 @@ func TestWorkflowRepositoryRejectsCheckpointAfterLeaseOwnershipChanges(t *testin
 	if err := db.First(&stored, run.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.Checkpoint != "" || stored.Generation != 1 || stored.Status != model.WorkflowRunStatusRunning {
+	if stored.Checkpoint != run.Checkpoint || stored.Generation != 1 || stored.Status != model.WorkflowRunStatusRunning {
 		t.Fatalf("stale commit changed run: %+v", stored)
 	}
 	assertWorkflowFactCounts(t, db, 1, 1, 3)

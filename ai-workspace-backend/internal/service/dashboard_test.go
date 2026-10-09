@@ -50,8 +50,8 @@ func TestDashboardSystemStatsCountsAllUsers(t *testing.T) {
 		&model.KbKnowledgeBase{UserOwnedModel: model.UserOwnedModel{CreateBy: userB}, KbName: "b"},
 		&model.KbDocument{KbID: 1, FileName: "a.pdf"}, &model.KbDocument{KbID: 2, FileName: "b.pdf"},
 		&model.FileInfo{FileName: "a.txt", UploadBy: userA}, &model.FileInfo{FileName: "b.txt", UploadBy: userB},
-		&model.LLMCallLog{UserID: userA, Module: "chat", ModelName: "m", PromptTokens: 4, CompletionTokens: 6, Status: "SUCCESS"},
-		&model.LLMCallLog{UserID: userB, Module: "agent", ModelName: "m", PromptTokens: 7, CompletionTokens: 3, Status: "SUCCESS"},
+		&model.LLMCallLog{UserID: userA, Module: "chat", ModelName: "m", PromptTokens: reviewTokenPtr(4), CompletionTokens: reviewTokenPtr(6), Status: "SUCCESS"},
+		&model.LLMCallLog{UserID: userB, Module: "agent", ModelName: "m", PromptTokens: reviewTokenPtr(7), CompletionTokens: reviewTokenPtr(3), Status: "SUCCESS"},
 	} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatalf("写入系统统计夹具失败: %v", err)

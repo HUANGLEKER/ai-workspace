@@ -78,3 +78,8 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 | TLS 失败 | CA/SAN/有效期/client-auth，禁止 insecure 跳过 |
 | 页面正常但生成失败 | 查模型、实际运行 status 与 Runtime 错误；ready 不是模型测试 |
 | 修改后仍旧行为 | 确认重新构建、容器 Image ID 和浏览器资源刷新 |
+
+
+2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
+
+工作流 JSON 持久化修复仅需重建并更新 backend，无额外数据库迁移。验收需实际执行工作流至终态；初始检查点为 `{}`、尚无结果为 JSON `null`，不能写空字符串。构建依赖下载受限时见 [Go 构建代理](go-build-proxy.md)。

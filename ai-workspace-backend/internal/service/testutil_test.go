@@ -265,3 +265,5 @@ func assertBizCode(t *testing.T, err error, wantCode int) {
 		t.Fatalf("期望错误码 %d，实际 %d（%s）", wantCode, bizErr.Code, bizErr.Message)
 	}
 }
+
+func reviewTokenPtr(value int64) *int64 { return &value }

@@ -136,6 +136,7 @@ func (r *gormWorkflowReliableRunRepository) CreateOrGetRun(ctx context.Context, 
 				Status:             model.WorkflowRunStatusPending,
 				Input:              req.Input,
 			}
+			initializeWorkflowRunJSON(candidate)
 			if err := tx.Create(candidate).Error; err != nil {
 				return err
 			}
@@ -311,7 +312,7 @@ func (r *gormWorkflowReliableRunRepository) CommitSideEffectUnknown(ctx context.
 		runUpdate := tx.Model(&model.WorkflowRun{}).
 			Where("id = ? AND generation = ? AND status = ?", run.ID, lease.Generation, model.WorkflowRunStatusRunning).
 			Updates(map[string]any{
-				"status": model.WorkflowRunStatusUnknown, "checkpoint": checkpoint,
+				"status": model.WorkflowRunStatusUnknown, "checkpoint": workflowJSONDefault(checkpoint, "{}"),
 				"current_node_id": nodeID, "error_code": errorCode, "error_msg": errorMsg, "finished_at": now,
 			})
 		if runUpdate.Error != nil {
@@ -457,9 +458,9 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 		}
 
 		values := map[string]any{
-			"checkpoint":      commit.Checkpoint,
+			"checkpoint":      workflowJSONDefault(commit.Checkpoint, "{}"),
 			"current_node_id": commit.CurrentNodeID,
-			"output":          commit.Output,
+			"output":          workflowJSONDefault(commit.Output, "null"),
 			"error_code":      commit.ErrorCode,
 			"error_msg":       commit.ErrorMsg,
 			"wake_at":         commit.WakeAt,
@@ -834,6 +835,8 @@ func lockWorkflowRunByOperation(tx *gorm.DB, operation *model.AsyncOperation, ge
 }
 
 func upsertWorkflowRunStep(tx *gorm.DB, runID int64, operation *model.AsyncOperation, step WorkflowStepCommit) error {
+	step.Input = workflowJSONDefault(step.Input, "null")
+	step.Output = workflowJSONDefault(step.Output, "null")
 	if step.Attempt <= 0 {
 		step.Attempt = 1
 	}

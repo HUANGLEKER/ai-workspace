@@ -7,10 +7,10 @@ from app.models.workflow import (
     WorkflowRunResponse,
     WorkflowRuntimeError,
 )
-from app.workflow.engine import WorkflowExecutionError, run_definition, run_reliable_definition
+from app.workflow.engine import WorkflowExecutionError, run_definition, run_reliable_definition, resources_context
 
 
-async def run_workflow(
+async def _run_workflow(
     req: WorkflowRunRequest | LegacyWorkflowRunRequest,
 ) -> WorkflowRunResponse | LegacyWorkflowRunResponse:
     """执行可靠 operation；迁移期间兼容旧同步运行请求。"""
@@ -59,3 +59,12 @@ async def run_workflow(
                 message=str(exc),
             ),
         )
+
+
+async def run_workflow(req):
+    token = resources_context.set(req.resources)
+    try:
+        with run_context(req.llm_config):
+            return await _run_workflow(req)
+    finally:
+        resources_context.reset(token)

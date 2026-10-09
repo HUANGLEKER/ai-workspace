@@ -14,3 +14,6 @@
 当前快照不建立 migration 的 schema_migrations 版本记录。初始化完成不等于已声明迁移基线；由维护者比对全部已应用结构后建立准确基线，不能盲目从 000001 再次建表，也不能仅按最大文件序号 force。
 
 重启容器不会更新已有库的表；需要升级时使用显式迁移。禁止为触发初始化而删除用户数据卷。
+
+
+2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。

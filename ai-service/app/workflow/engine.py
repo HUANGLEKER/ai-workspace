@@ -36,6 +36,9 @@ from app.llm.run_context import record_usage, record_external_usage
 from app.config.settings import settings
 from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
+from app.utils.public_http import public_client
+from contextvars import ContextVar
+resources_context = ContextVar("workflow_resources", default={})
 from app.models.workflow import (
     WorkflowApprovalResult,
     WorkflowCheckpoint,
@@ -237,25 +240,8 @@ def _safe_eval(expr: str) -> Any:
 
 
 def _eval_code(expr: str, vars: dict[str, Any]) -> Any:
-    """Evaluate a constrained expression for code/retry nodes."""
-    safe_builtins = {
-        "len": len,
-        "min": min,
-        "max": max,
-        "sum": sum,
-        "str": str,
-        "int": int,
-        "float": float,
-        "bool": bool,
-        "list": list,
-        "dict": dict,
-        "sorted": sorted,
-    }
-
-    def fail(message: str = "workflow code node failed") -> None:
-        raise ValueError(message)
-
-    return eval(expr, {"__builtins__": safe_builtins}, {**vars, "fail": fail})
+    from app.workflow.expressions import evaluate
+    return evaluate(expr, vars)
 
 
 def _json_or_text(value: str) -> Any:
@@ -263,20 +249,6 @@ def _json_or_text(value: str) -> Any:
         return json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return value
-
-
-async def _post_runtime_endpoint(path_or_url: str, payload: dict[str, Any]) -> Any:
-    url = path_or_url
-    if url.startswith("/"):
-        url = f"http://127.0.0.1:{settings.app_port}{url}"
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.request("POST", url, json=payload)
-        resp.raise_for_status()
-        try:
-            data = resp.json()
-            return data.get("data") if isinstance(data, dict) and "data" in data else data
-        except (ValueError, json.JSONDecodeError):
-            return resp.text
 
 
 def _topo_order(nodes: list[dict], edges: list[dict]) -> list[str]:
@@ -337,7 +309,7 @@ async def _run_node(
         method = str(data.get("method", "GET")).upper()
         url = _render(str(data.get("url", "")), vars)
         body_tpl = data.get("body")
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with public_client(timeout=30.0) as client:
             if method == "GET":
                 resp = await client.get(url, headers=request_headers)
             else:
@@ -411,7 +383,8 @@ async def _run_node(
             branch_vars = copy.deepcopy(vars)
             branch_vars["branch"] = branch.get("id") or idx
             if "node" in branch and isinstance(branch["node"], dict):
-                return await _run_node(branch["node"], branch_vars, model, memory_prompt)
+                child = {**branch["node"], "id": branch["node"].get("id") or f"{node.get('id')}:{idx}"}
+                return await _run_node(child, branch_vars, model, memory_prompt)
             return _json_or_text(_render(str(branch.get("template") or branch.get("value") or ""), branch_vars))
 
         return await asyncio.gather(*(run_branch(b, i) for i, b in enumerate(branches)))
@@ -429,6 +402,7 @@ async def _run_node(
         child = data.get("node")
         if not isinstance(child, dict):
             raise ValueError("retry 节点需要 data.node 子节点")
+        child = {**child, "id": child.get("id") or node.get("id")}
         child_capability = node_capability(child)
         if child_capability == "NON_IDEMPOTENT_WRITE":
             return await _run_node(
@@ -439,6 +413,7 @@ async def _run_node(
                 request_headers=request_headers,
             )
         max_retries = int(data.get("maxRetries") or data.get("max_retries") or 0)
+        if not 0 <= max_retries <= 10: raise ValueError("重试次数必须为 0—10")
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 2):
             retry_vars = {**vars, "attempt": attempt}
@@ -477,7 +452,7 @@ async def _run_node(
             raise ValueError("webhook 节点需要 url")
         payload_tpl = str(data.get("payload") or data.get("body") or "{}")
         payload = _json_or_text(_render(payload_tpl, vars))
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with public_client(timeout=30.0) as client:
             resp = await client.request(
                 str(data.get("method") or "POST").upper(),
                 url,
@@ -493,33 +468,30 @@ async def _run_node(
     if ntype == "memory":
         return memory_prompt
 
-    if ntype == "rag":
-        query = _render(str(data.get("query") or "{{input}}"), vars)
-        result = await _post_runtime_endpoint(
-            str(data.get("url") or "/rag/chat"),
-            {
-                "query": query,
-                "question": query,
-                "input": query,
-                "kb_id": data.get("kbId") or data.get("kb_id"),
-                "model": model,
-                "memory_context": vars.get("memory", ""),
-            },
-        )
-        record_external_usage(result)
-        return result
-
-    if ntype == "agent":
-        agent_input = _render(str(data.get("input") or "{{input}}"), vars)
-        result = await _post_runtime_endpoint(
-            str(data.get("url") or "/agent/run"),
-            {
-                "agent_id": data.get("agentId") or data.get("agent_id"),
-                "input": agent_input,
-                "model": model,
-                "memory_context": vars.get("memory", ""),
-            },
-        )
+    if ntype in {"rag", "agent"}:
+        snapshot = resources_context.get().get(str(node.get("id") or ""))
+        if not snapshot:
+            raise ValueError("嵌套节点缺少 Gateway 授权的资源快照")
+        if ntype == "agent":
+            from app.agent.service import run_agent
+            from app.models.agent import AgentRunRequest
+            payload = {**snapshot, "input": _render(str(data.get("input") or "{{input}}"), vars)}
+            result = await run_agent(AgentRunRequest(**payload))
+            record_external_usage(result.model_dump())
+            return result.output
+        from app.models.rag import RagChatRequest
+        from app.rag.service import stream_rag_chat
+        req = RagChatRequest(**{**snapshot, "question": _render(str(data.get("query") or "{{input}}"), vars)})
+        answer, sources, usage = [], [], None
+        async for frame in stream_rag_chat(req):
+            raw = frame.removeprefix("data: ").strip()
+            if raw == "[DONE]": continue
+            payload = json.loads(raw)
+            if payload.get("error"): raise ValueError(payload["error"])
+            if payload.get("type") == "sources": sources = payload.get("sources", [])
+            if payload.get("type") == "token": answer.append(payload.get("token", ""))
+            if payload.get("type") == "usage": usage = {k: payload[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
+        result = {"output": "".join(answer), "sources": sources, "token_usage": usage}
         record_external_usage(result)
         return result
 

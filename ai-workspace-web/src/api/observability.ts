@@ -8,11 +8,11 @@ export interface LLMCallLog {
   module: string
   modelName: string
   provider?: string
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
+  promptTokens: number | null
+  completionTokens: number | null
+  totalTokens: number | null
   latencyMs: number
-  cost: number
+  cost: number | null
   currency: string
   status: 'SUCCESS' | 'FAILED' | string
   errorMsg?: string
@@ -62,7 +62,9 @@ export interface LLMCallLogQuery {
   module?: string
   modelName?: string
   status?: string
+  /** RFC3339 inclusive start; legacy YYYY-MM-DD uses the server calendar. */
   from?: string
+  /** RFC3339 exclusive end; legacy YYYY-MM-DD remains inclusive. */
   to?: string
 }
 
@@ -71,16 +73,21 @@ export interface AuditLogQuery {
   size?: number
   action?: string
   resourceType?: string
+  /** RFC3339 inclusive start; legacy YYYY-MM-DD uses the server calendar. */
   from?: string
+  /** RFC3339 exclusive end; legacy YYYY-MM-DD remains inclusive. */
   to?: string
 }
 
 export interface CostSummaryQuery {
+  /** RFC3339 inclusive start; legacy YYYY-MM-DD uses the server calendar. */
   from?: string
+  /** RFC3339 exclusive end; legacy YYYY-MM-DD remains inclusive. */
   to?: string
 }
 
 export interface CostSummaryBucket {
+  unknownCalls?: number
   date?: string
   modelName?: string
   module?: string
@@ -94,6 +101,7 @@ export interface CostSummaryBucket {
 }
 
 export interface CostSummary {
+  unknownCalls?: number
   totalCalls: number
   errorCalls: number
   totalTokens: number

@@ -109,6 +109,9 @@ func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID stri
 		}
 		llmConfig = LlmConfigBody(m)
 	}
+	if memoryContext == nil {
+		memoryContext = []MemoryReference{}
+	}
 	return map[string]any{
 		"llm_config":     llmConfig,
 		"agent_id":       agentID,

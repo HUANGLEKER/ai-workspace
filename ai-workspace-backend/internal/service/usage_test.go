@@ -98,9 +98,9 @@ func TestSystemTotalsIncludesEveryLLMModule(t *testing.T) {
 		t.Fatalf("迁移 llm_call_log 失败: %v", err)
 	}
 	logs := []model.LLMCallLog{
-		{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: 10, CompletionTokens: 5, Status: "SUCCESS"},
-		{UserID: userB, Module: "rag", ModelName: "m1", PromptTokens: 20, CompletionTokens: 7, Status: "SUCCESS"},
-		{UserID: userB, Module: "workflow", ModelName: "m2", PromptTokens: 30, CompletionTokens: 8, Status: "SUCCESS"},
+		{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: reviewTokenPtr(10), CompletionTokens: reviewTokenPtr(5), Status: "SUCCESS"},
+		{UserID: userB, Module: "rag", ModelName: "m1", PromptTokens: reviewTokenPtr(20), CompletionTokens: reviewTokenPtr(7), Status: "SUCCESS"},
+		{UserID: userB, Module: "workflow", ModelName: "m2", PromptTokens: reviewTokenPtr(30), CompletionTokens: reviewTokenPtr(8), Status: "SUCCESS"},
 	}
 	if err := db.Create(&logs).Error; err != nil {
 		t.Fatalf("写入调用日志失败: %v", err)

@@ -26,6 +26,7 @@ func NewObservabilityService(db *gorm.DB) *ObservabilityService {
 }
 
 type LLMCallInput struct {
+	UsageUnknown     bool
 	UserID           int64
 	RequestID        string
 	TraceID          string
@@ -67,29 +68,31 @@ type AuditLogQuery struct {
 }
 
 type CostSummaryBucket struct {
-	Date        string  `json:"date,omitempty"`
-	ModelName   string  `json:"modelName,omitempty"`
-	Module      string  `json:"module,omitempty"`
-	TotalCalls  int64   `json:"totalCalls"`
-	ErrorCalls  int64   `json:"errorCalls"`
-	TotalTokens int64   `json:"totalTokens"`
-	TotalCost   float64 `json:"totalCost"`
-	AvgLatency  float64 `json:"avgLatency"`
-	ErrorRate   float64 `json:"errorRate"`
-	SuccessRate float64 `json:"successRate"`
+	UnknownCalls int64   `json:"unknownCalls"`
+	Date         string  `json:"date,omitempty"`
+	ModelName    string  `json:"modelName,omitempty"`
+	Module       string  `json:"module,omitempty"`
+	TotalCalls   int64   `json:"totalCalls"`
+	ErrorCalls   int64   `json:"errorCalls"`
+	TotalTokens  int64   `json:"totalTokens"`
+	TotalCost    float64 `json:"totalCost"`
+	AvgLatency   float64 `json:"avgLatency"`
+	ErrorRate    float64 `json:"errorRate"`
+	SuccessRate  float64 `json:"successRate"`
 }
 
 type CostSummary struct {
-	TotalCalls  int64               `json:"totalCalls"`
-	ErrorCalls  int64               `json:"errorCalls"`
-	TotalTokens int64               `json:"totalTokens"`
-	TotalCost   float64             `json:"totalCost"`
-	AvgLatency  float64             `json:"avgLatency"`
-	ErrorRate   float64             `json:"errorRate"`
-	SuccessRate float64             `json:"successRate"`
-	ByDate      []CostSummaryBucket `json:"byDate"`
-	ByModel     []CostSummaryBucket `json:"byModel"`
-	ByModule    []CostSummaryBucket `json:"byModule"`
+	UnknownCalls int64               `json:"unknownCalls"`
+	TotalCalls   int64               `json:"totalCalls"`
+	ErrorCalls   int64               `json:"errorCalls"`
+	TotalTokens  int64               `json:"totalTokens"`
+	TotalCost    float64             `json:"totalCost"`
+	AvgLatency   float64             `json:"avgLatency"`
+	ErrorRate    float64             `json:"errorRate"`
+	SuccessRate  float64             `json:"successRate"`
+	ByDate       []CostSummaryBucket `json:"byDate"`
+	ByModel      []CostSummaryBucket `json:"byModel"`
+	ByModule     []CostSummaryBucket `json:"byModule"`
 }
 
 type TokenUsage struct {
@@ -157,7 +160,7 @@ func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInpu
 	if currency == "" {
 		currency = "USD"
 	}
-	if cost == 0 {
+	if cost == 0 && !input.UsageUnknown {
 		if price, ok := s.findPrice(ctx, input.Provider, input.ModelName); ok {
 			cost = float64(input.PromptTokens)/1000*price.InputPricePer1K +
 				float64(input.CompletionTokens)/1000*price.OutputPricePer1K
@@ -174,14 +177,22 @@ func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInpu
 		Module:           input.Module,
 		ModelName:        input.ModelName,
 		Provider:         input.Provider,
-		PromptTokens:     input.PromptTokens,
-		CompletionTokens: input.CompletionTokens,
-		TotalTokens:      totalTokens,
+		PromptTokens:     &input.PromptTokens,
+		CompletionTokens: &input.CompletionTokens,
+		TotalTokens:      &totalTokens,
 		LatencyMS:        input.LatencyMS,
-		Cost:             round6(cost),
+		Cost:             nil,
 		Currency:         currency,
 		Status:           input.Status,
 		ErrorMsg:         input.ErrorMsg,
+	}
+	if !input.UsageUnknown {
+		v := round6(cost)
+		log.Cost = &v
+	} else {
+		log.PromptTokens = nil
+		log.CompletionTokens = nil
+		log.TotalTokens = nil
 	}
 	if !input.CreatedAt.IsZero() {
 		log.CreatedAt = input.CreatedAt
@@ -262,11 +273,12 @@ func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQ
 		return CostSummary{}, err
 	}
 	summary := CostSummary{
-		TotalCalls:  total.TotalCalls,
-		ErrorCalls:  total.ErrorCalls,
-		TotalTokens: total.TotalTokens,
-		TotalCost:   round6(total.TotalCost),
-		AvgLatency:  round6(total.AvgLatency),
+		UnknownCalls: total.UnknownCalls,
+		TotalCalls:   total.TotalCalls,
+		ErrorCalls:   total.ErrorCalls,
+		TotalTokens:  total.TotalTokens,
+		TotalCost:    round6(total.TotalCost),
+		AvgLatency:   round6(total.AvgLatency),
 	}
 	summary.ErrorRate, summary.SuccessRate = rates(summary.TotalCalls, summary.ErrorCalls)
 	if summary.ByDate, err = s.summaryBuckets(userID, q, "date(create_time)", "date"); err != nil {
@@ -322,14 +334,15 @@ func (s *ObservabilityService) summaryBuckets(userID int64, q ObservabilitySumma
 
 func costSummaryBucketFromRepo(row repository.CostSummaryBucket) CostSummaryBucket {
 	return CostSummaryBucket{
-		Date:        row.Date,
-		ModelName:   row.ModelName,
-		Module:      row.Module,
-		TotalCalls:  row.TotalCalls,
-		ErrorCalls:  row.ErrorCalls,
-		TotalTokens: row.TotalTokens,
-		TotalCost:   row.TotalCost,
-		AvgLatency:  row.AvgLatency,
+		Date:         row.Date,
+		ModelName:    row.ModelName,
+		Module:       row.Module,
+		UnknownCalls: row.UnknownCalls,
+		TotalCalls:   row.TotalCalls,
+		ErrorCalls:   row.ErrorCalls,
+		TotalTokens:  row.TotalTokens,
+		TotalCost:    row.TotalCost,
+		AvgLatency:   row.AvgLatency,
 	}
 }
 

@@ -259,7 +259,7 @@ func ChatSend(c *gin.Context) {
 	}
 
 	var assistantReply strings.Builder
-	var completionTokens int
+	var usage conversationUsage
 	ctx := c.Request.Context()
 	start := time.Now()
 
@@ -287,9 +287,7 @@ func ChatSend(c *gin.Context) {
 			}
 			// usage 帧：记录本次回复的 completion_tokens，随 assistant 消息落库
 			if t, ok := payload["type"].(string); ok && t == "usage" {
-				if v, ok := payload["completion_tokens"].(float64); ok {
-					completionTokens = int(v)
-				}
+				usage.add(payload)
 			}
 		}
 		// 原样透传 SSE 行到浏览器
@@ -305,7 +303,9 @@ func ChatSend(c *gin.Context) {
 		Module:           "chat",
 		ModelName:        req.Model,
 		Provider:         provider,
-		CompletionTokens: int64(completionTokens),
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
@@ -313,7 +313,7 @@ func ChatSend(c *gin.Context) {
 
 	// 断连保存：不论客户端是否中途断开，只要有已生成内容就持久化
 	if assistantReply.Len() > 0 {
-		assistantID, saveErr := service.ChatSvc.FinishTurn(req.SessionID, userID, turn.ID, assistantReply.String(), "", completionTokens)
+		assistantID, saveErr := service.ChatSvc.FinishTurn(req.SessionID, userID, turn.ID, assistantReply.String(), "", usage.messageTokens())
 		if saveErr != nil {
 			err := saveErr
 			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))

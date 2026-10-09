@@ -30,7 +30,7 @@ type ChatMessage struct {
 	Role    string `gorm:"column:role;size:20"        json:"role"`
 	Content string `gorm:"column:content;type:text"   json:"content"`
 	// LLM 本次回复消耗的 token 数，用于成本统计
-	TokenCount int `gorm:"column:token_count;default:0" json:"tokenCount"`
+	TokenCount *int `gorm:"column:token_count" json:"tokenCount"`
 }
 
 func (ChatMessage) TableName() string { return "chat_message" }

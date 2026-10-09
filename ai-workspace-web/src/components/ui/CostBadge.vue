@@ -7,7 +7,7 @@
 <script setup lang="ts">
 import { formatCost } from './display'
 
-withDefaults(defineProps<{ cost?: number; totalTokens?: number; currency?: string }>(), {
+withDefaults(defineProps<{ cost?: number | null; totalTokens?: number | null; currency?: string }>(), {
   cost: 0,
   currency: 'USD'
 })

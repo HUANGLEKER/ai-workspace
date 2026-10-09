@@ -12,6 +12,9 @@ import (
 func createWorkflowServiceFixture(t *testing.T, definition string) (*WorkflowService, *fakeAI, *model.Workflow) {
 	t.Helper()
 	db := newTestDB(t)
+	if err := db.Create(&model.ChatModel{ModelName: "workflow-model", Enabled: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
 	ai := &fakeAI{}
 	svc := NewWorkflowService(db, ai)
 	workflow := &model.Workflow{

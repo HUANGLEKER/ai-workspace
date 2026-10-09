@@ -89,3 +89,13 @@ export function toModelPricePayload(value: ModelPriceInput): ModelPriceInput {
     currency: value.currency?.trim().toUpperCase() || 'USD',
   }
 }
+
+// RFC3339 boundaries preserve the user's local day, including DST transitions.
+export function localDateRange(from: string, to: string) {
+  const boundary = (value: string, nextDay: boolean) => {
+    if (!value) return ''
+    const [year, month, day] = value.split('-').map(Number)
+    return new Date(year!, month! - 1, day! + (nextDay ? 1 : 0)).toISOString()
+  }
+  return { from: boundary(from, false), to: boundary(to, true) }
+}

@@ -32,7 +32,9 @@ class WorkflowRunRequest(BaseModel):
     definition: dict[str, Any]
     inputs: dict[str, Any] = Field(default_factory=dict)
     checkpoint: WorkflowCheckpoint = Field(default_factory=WorkflowCheckpoint)
+    resources: dict[str, dict[str, Any]] = Field(default_factory=dict)
     model: str | None = None
+    llm_config: dict[str, str] | None = None
     memory_context: list[MemoryReference] = Field(default_factory=list)
 
 
@@ -44,6 +46,7 @@ class LegacyWorkflowRunRequest(BaseModel):
     workflow_id: str
     session_id: str
     inputs: dict[str, Any] = Field(default_factory=dict)
+    resources: dict[str, dict[str, Any]] = Field(default_factory=dict)
     model: str | None = None
     definition: str | None = None
     llm_config: dict[str, str] | None = None

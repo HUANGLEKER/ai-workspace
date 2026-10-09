@@ -24,8 +24,9 @@ var WorkflowSvc *WorkflowService
 
 // WorkflowService 业务逻辑层；持久化经 repository 完成。
 type WorkflowService struct {
-	repo repository.WorkflowRepository
-	ai   RunCaller
+	repo      repository.WorkflowRepository
+	ai        RunCaller
+	resources *workflowResourceResolver
 }
 
 // StartWorkflowRunRequest 是可靠工作流的异步受理请求。
@@ -47,7 +48,7 @@ type persistedWorkflowRunInput struct {
 
 // NewWorkflowService 构造服务。
 func NewWorkflowService(db *gorm.DB, ai RunCaller) *WorkflowService {
-	return &WorkflowService{repo: repository.NewWorkflowRepository(db), ai: ai}
+	return &WorkflowService{repo: repository.NewWorkflowRepository(db), ai: ai, resources: newWorkflowResourceResolver(db)}
 }
 
 // ListByUser 查询当前用户拥有的所有工作流。
@@ -142,6 +143,9 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	if err := validateReliableWorkflowDefinition(definitionSnapshot); err != nil {
 		return nil, err
 	}
+	if _, _, err := s.resources.resolve(ctx, definitionSnapshot, workflow.Model, req.UserID, "workflow"); err != nil {
+		return nil, err
+	}
 	canonicalInput, err := canonicalWorkflowRunPayload(req.Input, workflow.Model, req.UseMemory, req.MemoryContext)
 	if err != nil {
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
@@ -185,6 +189,19 @@ func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, inp
 		"definition":     workflow.Definition,
 		"memory_context": memoryContext,
 	}
+	cfg, resources, err := s.resources.resolve(ctx, workflow.Definition, workflow.Model, userID, fmt.Sprint(run.ID))
+	if err != nil {
+		finished := time.Now()
+		run.Status = model.WorkflowRunStatusFailed
+		run.ErrorMsg = err.Error()
+		run.EndTime = &finished
+		if saveErr := s.repo.SaveRun(run); saveErr != nil {
+			return nil, saveErr
+		}
+		return nil, err
+	}
+	body["llm_config"] = cfg
+	body["resources"] = resources
 	data, err := s.ai.PostForData(ctx, "/workflow/run", body)
 	if err != nil {
 		finished := time.Now()
@@ -531,6 +548,9 @@ func workflowInt64FromAny(value any) int64 {
 		return int64(typed)
 	case json.Number:
 		number, _ := typed.Int64()
+		return number
+	case string:
+		number, _ := strconv.ParseInt(typed, 10, 64)
 		return number
 	default:
 		return 0

@@ -163,6 +163,7 @@ async def _invoke_workflow(target_id: int, case_input: Any, config: Dict[str, An
         inputs=case_input if isinstance(case_input, dict) else {"input": case_input},
         model=config.get("model"),
         definition=config.get("definition"),
+        resources=config.get("resources") or {},
         llm_config=config.get("llm_config"),
     )
     res = await run_workflow(req)

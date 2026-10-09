@@ -26,3 +26,6 @@ go run ./cmd/migrate -config config.yaml -path migrations -action up
 在现有最大编号后新增同名 up/down，不修改已发布脚本。同步 model、repository、初始化快照、消费者与测试。列类型、索引、软删唯一约束、JSON 和中文编码都需实际 MySQL 验证。
 
 数据库变更的回滚可能无法恢复已删除数据；应用镜像回滚和数据库回滚必须分别设计。先在隔离库测试升级与必要的回退，再部署到目标环境。
+
+
+2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。

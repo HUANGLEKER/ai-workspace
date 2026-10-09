@@ -83,6 +83,7 @@ export const disableMemory = (id: number) =>
   request.post(`/memory/${id}/disable`, undefined, { silent: true } as never)
 
 export const extractMemory = (data: {
+  model?: string
   scopeType: string
   scopeId?: number
   sourceType?: string

@@ -39,6 +39,7 @@ type WorkflowAsyncOperationConsumer struct {
 	operations    repository.AsyncOperationRepository
 	runs          repository.ReliableWorkflowRepository
 	runtime       WorkflowRuntimeCaller
+	resources     *workflowResourceResolver
 	owner         string
 	workers       chan struct{}
 	renewInterval time.Duration
@@ -53,6 +54,7 @@ func NewWorkflowAsyncOperationConsumer(db *gorm.DB, runtime WorkflowRuntimeCalle
 		operations:    repository.NewAsyncOperationRepository(db),
 		runs:          repository.NewReliableWorkflowRepository(db),
 		runtime:       runtime,
+		resources:     newWorkflowResourceResolver(db),
 		owner:         fmt.Sprintf("workflow-operation-%d", time.Now().UnixNano()),
 		workers:       make(chan struct{}, workflowOperationConcurrency),
 		renewInterval: workflowOperationRenewInterval,
@@ -150,6 +152,15 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 		return
 	}
 
+	request := workflowRuntimeRequestFrom(run, op)
+	request.LlmConfig, request.Resources, err = c.resources.resolve(workCtx, run.DefinitionSnapshot, request.Model, run.UserID, fmt.Sprint(run.ID))
+	if err != nil {
+		close(stopHeartbeat)
+		<-heartbeatDone
+		c.commitRuntimeFailure(ctx, lease, "RESOURCE_UNAVAILABLE", "工作流资源不可用或未授权")
+		return
+	}
+
 	proceed, err := c.prepareRuntimeSideEffect(workCtx, run, lease)
 	if err != nil {
 		close(stopHeartbeat)
@@ -165,7 +176,7 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 		return
 	}
 
-	raw, runtimeErr := c.runtime.PostForDataOnce(workCtx, "/workflow/run", workflowRuntimeRequestFrom(run, op))
+	raw, runtimeErr := c.runtime.PostForDataOnce(workCtx, "/workflow/run", request)
 	close(stopHeartbeat)
 	<-heartbeatDone
 	if ownershipLost(lostOwnership) || errors.Is(workCtx.Err(), context.Canceled) {
@@ -272,11 +283,20 @@ type workflowRuntimeRequest struct {
 	Definition         json.RawMessage   `json:"definition"`
 	Inputs             json.RawMessage   `json:"inputs"`
 	Checkpoint         json.RawMessage   `json:"checkpoint"`
+	LlmConfig          map[string]string `json:"llm_config,omitempty"`
+	Resources          map[string]any    `json:"resources"`
 	Model              string            `json:"model,omitempty"`
 	MemoryContext      []MemoryReference `json:"memory_context,omitempty"`
 }
 
 func workflowRuntimeRequestFrom(run *model.WorkflowRun, op *model.AsyncOperation) workflowRuntimeRequest {
+	// MySQL JSON normalizes whitespace and object key ordering on storage.
+	// Restore the same canonical bytes used at creation without replacing the
+	// persisted hash, so a changed definition still fails Runtime validation.
+	snapshot := run.DefinitionSnapshot
+	if canonical, _, err := canonicalWorkflowDefinition(snapshot); err == nil {
+		snapshot = canonical
+	}
 	checkpoint := json.RawMessage(run.Checkpoint)
 	if len(checkpoint) == 0 {
 		checkpoint = json.RawMessage(`{}`)
@@ -295,8 +315,8 @@ func workflowRuntimeRequestFrom(run *model.WorkflowRun, op *model.AsyncOperation
 		Generation:         run.Generation,
 		FencingToken:       op.FenceToken,
 		DefinitionHash:     run.DefinitionHash,
-		DefinitionSnapshot: run.DefinitionSnapshot,
-		Definition:         json.RawMessage(run.DefinitionSnapshot),
+		DefinitionSnapshot: snapshot,
+		Definition:         json.RawMessage(snapshot),
 		Inputs:             inputs,
 		Checkpoint:         checkpoint,
 		Model:              persisted.Model,

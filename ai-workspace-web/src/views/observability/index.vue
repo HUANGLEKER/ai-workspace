@@ -33,6 +33,7 @@
       <ResourceState :request="summaryRequest" retry-label="重试概览" @retry="loadSummary" />
       <div v-if="!summaryRequest.error.value" class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         <MetricCard label="调用次数" :value="summary.totalCalls" :icon="Activity" />
+        <p v-if="summary.unknownCalls" class="text-sm text-ink-muted">{{ summary.unknownCalls }} 次调用未采集用量；Token 和成本仅包含已知部分。</p>
         <MetricCard label="Token" :value="formatNumber(summary.totalTokens)" :icon="Hash" />
         <MetricCard label="估算成本" :value="formatCost(summary.totalCost)" :icon="DollarSign" />
         <MetricCard label="平均延迟" :value="`${summary.avgLatency.toFixed(0)} ms`" :icon="Clock" />
@@ -40,7 +41,7 @@
       </div>
       <ContentSection title="按模块" class="mt-4"><div class="grid gap-3 md:grid-cols-2"><div v-for="row in summary.byModule" :key="row.module" class="rounded-control border border-line p-3 text-sm">{{ row.module }} · {{ row.totalCalls }} 次 · {{ formatCost(row.totalCost) }}</div><AppEmpty v-if="!summary.byModule.length && !summaryRequest.loading.value" description="暂无模块数据"/></div></ContentSection>
     </template>
-    <ContentSection v-else-if="activeTab === 'calls'" title="调用日志" description="点击详情查看 request / trace 与错误信息。"><ResourceState :request="callsRequest" retry-label="重试调用日志" @retry="loadCalls"/><div class="overflow-x-auto"><AppTable class="min-w-[70rem]" :columns="callColumns" :data="calls" :loading="callsRequest.loading.value"><template #cell-status="{row}"><AppTag :variant="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ localizeStatus(row.status) }}</AppTag></template><template #cell-cost="{row}"><CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens"/></template><template #cell-createTime="{row}">{{ formatTime(row.createTime) }}</template><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedCall = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="page" v-model:size="size" :total="total" @change="loadCalls"/></ContentSection>
+    <ContentSection v-else-if="activeTab === 'calls'" title="调用日志" description="点击详情查看 request / trace 与错误信息。"><ResourceState :request="callsRequest" retry-label="重试调用日志" @retry="loadCalls"/><div class="overflow-x-auto"><AppTable class="min-w-[70rem]" :columns="callColumns" :data="calls" :loading="callsRequest.loading.value"><template #cell-totalTokens="{row}">{{ row.totalTokens ?? '未采集' }}</template><template #cell-status="{row}"><AppTag :variant="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ localizeStatus(row.status) }}</AppTag></template><template #cell-cost="{row}"><CostBadge :cost="row.cost" :currency="row.currency" :total-tokens="row.totalTokens"/></template><template #cell-createTime="{row}">{{ formatTime(row.createTime) }}</template><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedCall = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="page" v-model:size="size" :total="total" @change="loadCalls"/></ContentSection>
     <template v-else-if="activeTab === 'cost'"><ContentSection title="模型排名"><ResourceState :request="rankingRequest" retry-label="重试排名" @retry="loadRanking"/><div v-for="row in ranking" :key="row.modelName" class="border-b border-line py-3 text-sm">{{ row.modelName }} · {{ formatCost(row.totalCost) }} · {{ formatPercent(row.errorRate) }}</div></ContentSection><ContentSection title="模型价格" class="mt-4"><ResourceState :request="pricesRequest" retry-label="重试价格" @retry="loadPrices"/><div class="overflow-x-auto"><AppTable class="min-w-[48rem]" :columns="priceColumns" :data="prices" :loading="pricesRequest.loading.value"><template #cell-actions="{row}"><AppButton v-if="isAdmin" size="sm" variant="ghost" @click="openPriceDialog(row)">编辑</AppButton></template></AppTable></div></ContentSection></template>
     <ContentSection v-else title="审计日志"><ResourceState :request="auditRequest" retry-label="重试审计日志" @retry="loadAudit"/><div class="overflow-x-auto"><AppTable class="min-w-[64rem]" :columns="auditColumns" :data="audits" :loading="auditRequest.loading.value"><template #cell-actions="{row}"><AppButton size="sm" variant="ghost" @click="selectedAudit = row">详情</AppButton></template></AppTable></div><AppPagination v-model:page="auditPage" v-model:size="auditSize" :total="auditTotal" @change="loadAudit"/></ContentSection>
 
@@ -59,7 +60,7 @@ import { getCostSummary,getModelRanking,listModelPrices,pageAuditLogs,pageLLMCal
 import { useAuthStore } from '@/stores/auth'
 import { AppButton,AppDialog,AppEmpty,AppFormItem,AppInput,AppPagination,AppSelect,AppTable,AppTabs,AppTag,ContentSection,CostBadge,MetricCard,PageShell,toast,type TableColumn } from '@/components/ui'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
-import { createLatestResource,localDateKey,toModelPricePayload } from './workspace'
+import { createLatestResource,localDateKey,localDateRange,toModelPricePayload } from './workspace'
 import { createMutationGuard } from '@/views/extensions/workspace'
 
 const route=useRoute(), router=useRouter(), {isAdmin}=storeToRefs(useAuthStore())
@@ -73,10 +74,10 @@ const summary=ref(emptySummary),ranking=ref<CostSummaryBucket[]>([]),calls=ref<L
 const summaryRequest=createLatestResource<CostSummary>(),rankingRequest=createLatestResource<CostSummaryBucket[]>(),callsRequest=createLatestResource<Awaited<ReturnType<typeof pageLLMCallLogs>>>(),auditRequest=createLatestResource<Awaited<ReturnType<typeof pageAuditLogs>>>(),pricesRequest=createLatestResource<ModelPrice[]>()
 const priceMutations=createMutationGuard()
 const page=ref(1),size=ref(10),total=ref(0),auditPage=ref(1),auditSize=ref(10),auditTotal=ref(0)
-const loadSummary=()=>summaryRequest.run(()=>getCostSummary({from:filters.from,to:filters.to}),v=>summary.value=v)
-const loadRanking=()=>rankingRequest.run(()=>getModelRanking({from:filters.from,to:filters.to}),v=>ranking.value=v)
-const loadCalls=()=>callsRequest.run(()=>pageLLMCallLogs({page:page.value,size:size.value,from:filters.from,to:filters.to,module:filters.module==='all'?undefined:filters.module,status:filters.status==='all'?undefined:filters.status}),v=>{calls.value=v.records;total.value=v.total})
-const loadAudit=()=>auditRequest.run(()=>pageAuditLogs({page:auditPage.value,size:auditSize.value,from:filters.from,to:filters.to}),v=>{audits.value=v.records;auditTotal.value=v.total})
+const loadSummary=()=>summaryRequest.run(()=>getCostSummary({...localDateRange(filters.from,filters.to)}),v=>summary.value=v)
+const loadRanking=()=>rankingRequest.run(()=>getModelRanking({...localDateRange(filters.from,filters.to)}),v=>ranking.value=v)
+const loadCalls=()=>callsRequest.run(()=>pageLLMCallLogs({page:page.value,size:size.value,...localDateRange(filters.from,filters.to),module:filters.module==='all'?undefined:filters.module,status:filters.status==='all'?undefined:filters.status}),v=>{calls.value=v.records;total.value=v.total})
+const loadAudit=()=>auditRequest.run(()=>pageAuditLogs({page:auditPage.value,size:auditSize.value,...localDateRange(filters.from,filters.to)}),v=>{audits.value=v.records;auditTotal.value=v.total})
 const loadPrices=()=>pricesRequest.run(listModelPrices,v=>prices.value=v)
 const refreshAll=()=>{ if(activeTab.value==='overview')loadSummary(); else if(activeTab.value==='calls')loadCalls(); else if(activeTab.value==='cost'){loadRanking();loadPrices()} else loadAudit() }
 const selectedCall=ref<LLMCallLog|null>(null),selectedAudit=ref<AuditLog|null>(null),closeDetail=()=>{selectedCall.value=null;selectedAudit.value=null}

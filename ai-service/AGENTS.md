@@ -105,3 +105,13 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 ## 使用与维护文档
 
 开发启动、配置前提和排查方法见 [本层 README](README.md)；跨层入口见 [文档总目录](../docs/README.md)。代码变更后同步这些文档并按根指南完成 Docker 部署与验证。
+
+
+## 2026-10 安全与用量修复约束
+
+- 用户定义 HTTP/Webhook/HTTP 工具及 SSE MCP 仅能访问公网地址；连接前检查全部 DNS 结果，并固定实际连接 IP，保留 TLS 主机名验证，禁止环境代理和隐式重定向。不得以开放 loopback/内网绕过 Gateway。
+- Workflow code 使用有界 AST 解释器，不使用 Python eval；禁止属性、任意函数、幂运算、推导式，表达式/结果长度及数值有上限，retry 最多 10 次。
+- Workflow 的 RAG/Agent 节点由 Gateway 按运行用户归属解析执行快照。快照与 llm_config 仅在内部调用中传递，不写入 definition、input、checkpoint 或公共评测配置；运行及恢复时重新核对资源和模型。工作流不委托 stdio MCP。
+- Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
+- Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
+- 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。

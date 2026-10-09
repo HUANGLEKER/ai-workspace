@@ -141,7 +141,7 @@ func (s *RagService) SaveAssistantMessage(sessionID int64, content, sources stri
 		Role:       "assistant",
 		Content:    content,
 		Sources:    sources,
-		TokenCount: tokenCount,
+		TokenCount: model.NullableTokenCount(tokenCount),
 	})
 }
 

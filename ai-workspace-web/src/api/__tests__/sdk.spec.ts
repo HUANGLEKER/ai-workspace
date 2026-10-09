@@ -7,7 +7,7 @@ const root = resolve(__dirname, '../../..')
 
 describe('SDK/OpenAPI assets', () => {
   it('documents reliable Workflow routes, accepted responses and replay cursors', () => {
-    const spec = readFileSync(resolve(root, '../openapi/ai-workspace.v1.yaml'), 'utf-8')
+    const spec = readFileSync(resolve(root, '../openapi/ai-workspace.v1.yaml'), 'utf-8').replace(/\r\n/g, '\n')
     for (const path of ['/api/workflow/{workflowId}/run', '/api/workflow/run/{runId}', '/api/workflow/run/{runId}/steps', '/api/workflow/run/{runId}/cancel', '/api/workflow/run/{runId}/events', '/api/workflow/approval/{approvalId}/approve', '/api/workflow/approval/{approvalId}/reject']) expect(spec).toContain(`  ${path}:`)
     expect(spec).toContain('name: Idempotency-Key\n')
     expect(spec).toContain("'202':")

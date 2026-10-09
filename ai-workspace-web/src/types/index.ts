@@ -94,7 +94,7 @@ export interface ChatMessage {
   sessionId?: number
   role: 'user' | 'assistant' | 'system'
   content: string
-  tokenCount?: number
+  tokenCount?: number | null
   createTime?: string
   /** RAG 问答消息携带的引用来源（普通 chat 消息无此字段） */
   sources?: RagSource[]

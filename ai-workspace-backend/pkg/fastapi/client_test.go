@@ -291,6 +291,25 @@ func TestPostForDataRetriesTransientHTTPError(t *testing.T) {
 	}
 }
 
+type reviewTransport struct{ calls int }
+
+func (tr *reviewTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.calls++
+	return nil, errors.New("connection reset")
+}
+
+func TestPostForDataRetriesTransportFailureButNotCancellation(t *testing.T) {
+	tr := &reviewTransport{}
+	c := &fastapiClient{baseURL: "http://review.invalid", httpClient: &http.Client{Transport: tr}}
+	_, _ = c.PostForData(context.Background(), "/memory/search", map[string]string{})
+	if tr.calls != 2 {
+		t.Fatalf("calls=%d, want 2", tr.calls)
+	}
+	if shouldRetryFastAPI(nil, &Error{Err: context.Canceled}) {
+		t.Fatal("cancellation must not retry")
+	}
+}
+
 func TestPostForDataDoesNotRetryClientHTTPError(t *testing.T) {
 	attempts := 0
 	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {

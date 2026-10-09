@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/repository"
 	"github.com/aiworkspace/backend/pkg/reqid"
 	"gorm.io/gorm"
 )
@@ -48,11 +49,11 @@ func TestObservabilityRecordCallCalculatesCostFromModelPrice(t *testing.T) {
 		t.Fatalf("记录调用失败: %v", err)
 	}
 
-	if log.TotalTokens != 2000 {
+	if *log.TotalTokens != 2000 {
 		t.Fatalf("total_tokens 不符: %+v", log)
 	}
-	if log.Cost != 0.03 {
-		t.Fatalf("期望成本 0.03，实际 %.6f", log.Cost)
+	if *log.Cost != 0.03 {
+		t.Fatalf("期望成本 0.03，实际 %.6f", *log.Cost)
 	}
 	if log.Currency != "USD" {
 		t.Fatalf("期望 USD，实际 %s", log.Currency)
@@ -235,7 +236,7 @@ func TestObservabilityRecordCallFromContextFillsRequestID(t *testing.T) {
 	if log.RequestID != "req-observe" {
 		t.Fatalf("期望 request_id=req-observe，实际 %q", log.RequestID)
 	}
-	if log.TotalTokens != 12 {
+	if *log.TotalTokens != 12 {
 		t.Fatalf("total_tokens 不符: %+v", log)
 	}
 }
@@ -249,5 +250,50 @@ func TestObservabilityTokenUsageFromAgentSteps(t *testing.T) {
 
 	if usage.PromptTokens != 17 || usage.CompletionTokens != 8 || usage.TotalTokens != 27 {
 		t.Fatalf("token usage 汇总不符: %+v", usage)
+	}
+}
+
+func TestObservabilityUnknownUsageIsNullableAndCounted(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	log, err := svc.RecordCall(context.Background(), LLMCallInput{UserID: userA, Module: "chat", ModelName: "test", UsageUnknown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.PromptTokens != nil || log.CompletionTokens != nil || log.TotalTokens != nil || log.Cost != nil {
+		t.Fatalf("unknown usage fabricated: %+v", log)
+	}
+	summary, err := svc.CostSummary(userA, ObservabilitySummaryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.UnknownCalls != 1 {
+		t.Fatalf("unknown calls=%d", summary.UnknownCalls)
+	}
+}
+
+func TestObservabilityLocalDayUsesExplicitTimeBoundaries(t *testing.T) {
+	_, db := newObservabilityEnv(t)
+	for _, stamp := range []string{"2026-10-09T15:59:59Z", "2026-10-09T16:00:00Z", "2026-10-10T15:59:59Z", "2026-10-10T16:00:00Z"} {
+		at, _ := time.Parse(time.RFC3339, stamp)
+		row := model.LLMCallLog{BaseModel: model.BaseModel{CreatedAt: at.In(time.Local)}, UserID: userA, Module: "chat"}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := repository.NewObservabilityRepository(db)
+	query := repository.ObservabilityCallQuery{From: "2026-10-10T00:00:00+08:00", To: "2026-10-11T00:00:00+08:00"}
+	page, err := repo.PageCalls(userA, query)
+	if err != nil || page.Total != 2 {
+		t.Fatalf("local-day calls=%d err=%v", page.Total, err)
+	}
+	summary, err := repo.SummaryTotal(userA, repository.ObservabilitySummaryQuery{From: query.From, To: query.To})
+	if err != nil || summary.TotalCalls != 2 {
+		t.Fatalf("local-day summary=%d err=%v", summary.TotalCalls, err)
+	}
+	start, _ := time.Parse(time.RFC3339, "2026-10-09T16:00:00Z")
+	legacyDay := start.In(time.Local).Format("2006-01-02")
+	page, err = repo.PageCalls(userA, repository.ObservabilityCallQuery{From: legacyDay, To: legacyDay})
+	if err != nil || page.Total != 2 {
+		t.Fatalf("legacy date calls=%d err=%v", page.Total, err)
 	}
 }

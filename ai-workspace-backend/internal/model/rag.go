@@ -33,7 +33,7 @@ type RagMessage struct {
 	// 持久化后重开会话即可还原来源引用卡片；前端按 JSON 字符串反序列化展示。
 	Sources string `gorm:"column:sources;type:text" json:"sources"`
 	// LLM 本次回复消耗的 token 数，用于成本统计
-	TokenCount int `gorm:"column:token_count;default:0" json:"tokenCount"`
+	TokenCount *int `gorm:"column:token_count" json:"tokenCount"`
 }
 
 func (RagMessage) TableName() string { return "rag_message" }

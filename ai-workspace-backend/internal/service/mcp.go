@@ -3,7 +3,6 @@ package service
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"gorm.io/gorm"
@@ -11,6 +10,7 @@ import (
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/repository"
+	"github.com/aiworkspace/backend/pkg/safehttp"
 )
 
 // MCPSvc 是 MCP 服务器服务全局单例
@@ -105,7 +105,7 @@ func (s *MCPService) TestConnectivity(id, userID int64) (bool, int64, string) {
 	}
 
 	start := time.Now()
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := safehttp.NewClient(5 * time.Second)
 	resp, err := client.Get(srv.URL)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {

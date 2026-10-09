@@ -309,8 +309,14 @@ func (c *fastapiClient) doJSONOnce(ctx context.Context, client *http.Client, met
 
 func shouldRetryFastAPI(resp *http.Response, err error) bool {
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false
+		}
 		var apiErr *Error
 		if errors.As(err, &apiErr) {
+			if apiErr.StatusCode == 0 && apiErr.Err != nil {
+				return true
+			}
 			return apiErr.StatusCode == http.StatusBadGateway ||
 				apiErr.StatusCode == http.StatusServiceUnavailable ||
 				apiErr.StatusCode == http.StatusGatewayTimeout

@@ -53,6 +53,11 @@ func (s *evalService) targetConfig(ctx context.Context, exp *model.EvalExperimen
 		if err != nil {
 			return nil, err
 		}
+		_, resources, err := s.workflowResources.resolve(ctx, w.Definition, w.Model, uid, "eval")
+		if err != nil {
+			return nil, err
+		}
+		cfg["resources"] = resources
 		cfg["definition"] = w.Definition
 		cfg["model"] = w.Model
 	default:

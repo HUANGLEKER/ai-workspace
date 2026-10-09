@@ -3,6 +3,7 @@ import { formatCost, formatJson, normalizeTimelineStep } from '../display'
 
 describe('display helpers', () => {
   it('formats cost with optional token usage', () => {
+    expect(formatCost(null, null)).toBe('未采集')
     expect(formatCost(0.0123, 42)).toBe('USD 0.012300 · 42 Token')
   })
 

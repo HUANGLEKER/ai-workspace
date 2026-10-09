@@ -3,7 +3,8 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 # 先拷贝依赖清单以复用模块下载缓存层
 COPY go.mod go.sum ./
-RUN go mod download
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN GOPROXY="$GOPROXY" go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/server ./cmd/server
 

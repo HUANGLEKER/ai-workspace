@@ -16,6 +16,7 @@ from app.models.agent import AgentRunRequest, AgentRunResponse, AgentTeamRunRequ
 from app.utils.safety import INJECTION_GUARD, fence, sanitize_tool_output
 from app.memory.context_builder import format_memory_context
 from app.utils.sse import with_keepalive
+from app.utils.public_http import public_client
 
 # 思考→行动循环的最大轮数，用于限制工具调用循环防止无限循环
 MAX_ITERATIONS = 6
@@ -55,7 +56,7 @@ def _build_http_tool(spec: HttpToolSpec) -> StructuredTool:
         """实际执行 HTTP 调用的协程；返回响应文本（截断至 4000 字符）。"""
         # 丢弃未设置的选填参数，避免泄漏到请求中
         payload = {k: v for k, v in kwargs.items() if v is not None}
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with public_client(timeout=30.0) as client:
             if method == "GET":
                 resp = await client.get(spec.endpoint, params=payload, headers=headers)
             else:
@@ -89,6 +90,7 @@ async def _load_mcp_tools(servers: list[McpServerSpec], steps: list[dict]) -> li
     for s in servers:
         if s.transport == "sse" and s.url:
             conn: dict[str, Any] = {"url": s.url, "transport": "sse"}
+            conn["httpx_client_factory"] = public_client
             if s.headers:
                 conn["headers"] = s.headers
             connections[s.name] = conn

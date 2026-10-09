@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createLatestResource, createMonitorRefresh, localDateKey, toModelPricePayload } from '../workspace'
+import { createLatestResource, createMonitorRefresh, localDateKey, localDateRange, toModelPricePayload } from '../workspace'
 
 describe('observability workspace contracts', () => {
   it('keeps independent loading and errors and only commits the latest page', async () => {
@@ -73,5 +73,16 @@ describe('observability workspace contracts', () => {
   it('formats the local calendar day instead of the UTC day', () => {
     const localMidnight = new Date(2026, 6, 15, 0, 30)
     expect(localDateKey(localMidnight)).toBe('2026-07-15')
+  })
+})
+
+
+describe('local date range API boundaries', () => {
+  it('sends local midnight and the next midnight as UTC instants', () => {
+    expect(localDateRange('2026-10-10', '2026-10-10')).toEqual({
+      from: new Date(2026, 9, 10).toISOString(),
+      to: new Date(2026, 9, 11).toISOString(),
+    })
+    expect(localDateRange('', '')).toEqual({ from: '', to: '' })
   })
 })

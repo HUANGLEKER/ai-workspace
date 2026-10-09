@@ -29,18 +29,20 @@ type EvalService interface {
 }
 
 type evalService struct {
-	prompts   repository.OwnedRepository[model.Prompt]
-	workflows repository.OwnedRepository[model.Workflow]
-	kbs       repository.KBRepository
-	agents    *AgentService
-	models    repository.ChatRepository
-	repo      repository.EvalRepository
-	caller    RunCaller
+	prompts           repository.OwnedRepository[model.Prompt]
+	workflows         repository.OwnedRepository[model.Workflow]
+	kbs               repository.KBRepository
+	agents            *AgentService
+	models            repository.ChatRepository
+	repo              repository.EvalRepository
+	caller            RunCaller
+	workflowResources *workflowResourceResolver
 }
 
 func NewEvalService(db *gorm.DB, caller RunCaller) EvalService {
 	return &evalService{
-		prompts: repository.NewOwnedRepository[model.Prompt](db), workflows: repository.NewOwnedRepository[model.Workflow](db), kbs: repository.NewKBRepository(db), agents: NewAgentService(db, caller), models: repository.NewChatRepository(db),
+		workflowResources: newWorkflowResourceResolver(db),
+		prompts:           repository.NewOwnedRepository[model.Prompt](db), workflows: repository.NewOwnedRepository[model.Workflow](db), kbs: repository.NewKBRepository(db), agents: NewAgentService(db, caller), models: repository.NewChatRepository(db),
 		repo:   repository.NewEvalRepository(db),
 		caller: caller,
 	}

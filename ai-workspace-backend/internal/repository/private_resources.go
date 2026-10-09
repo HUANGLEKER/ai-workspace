@@ -309,9 +309,13 @@ func (r *workflowRepo) Create(w *model.Workflow) error { return r.repo.Create(w)
 func (r *workflowRepo) Save(w *model.Workflow) error   { return r.repo.Save(w) }
 func (r *workflowRepo) DeleteByID(id int64) error      { return r.repo.DeleteByID(id) }
 func (r *workflowRepo) CreateRun(run *model.WorkflowRun) error {
+	initializeWorkflowRunJSON(run)
 	return r.db.Create(run).Error
 }
-func (r *workflowRepo) SaveRun(run *model.WorkflowRun) error { return r.db.Save(run).Error }
+func (r *workflowRepo) SaveRun(run *model.WorkflowRun) error {
+	initializeWorkflowRunJSON(run)
+	return r.db.Save(run).Error
+}
 
 func (r *workflowRepo) PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error) {
 	page.Normalize()
@@ -358,6 +362,7 @@ func (r *workflowRepo) FindRunByIdempotency(ctx context.Context, workflowID, use
 }
 
 func (r *workflowRepo) CreateRunStep(step *model.WorkflowRunStep) error {
+	initializeWorkflowStepJSON(step)
 	return r.db.Create(step).Error
 }
 

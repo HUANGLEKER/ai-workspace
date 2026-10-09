@@ -56,6 +56,7 @@ func newWorkflowHandlerFixture(t *testing.T) (*gorm.DB, *workflowHandlerRunCalle
 		t.Fatalf("open sqlite: %v", err)
 	}
 	if err := db.AutoMigrate(
+		&model.ChatModel{},
 		&model.Workflow{},
 		&model.WorkflowRun{},
 		&model.WorkflowRunStep{},
@@ -64,6 +65,9 @@ func newWorkflowHandlerFixture(t *testing.T) (*gorm.DB, *workflowHandlerRunCalle
 		&model.AsyncOperation{},
 	); err != nil {
 		t.Fatalf("migrate workflow fixture: %v", err)
+	}
+	if err := db.Create(&model.ChatModel{ModelName: "workflow-model", Enabled: 1}).Error; err != nil {
+		t.Fatal(err)
 	}
 	caller := &workflowHandlerRunCaller{}
 	originalConfig := config.Global

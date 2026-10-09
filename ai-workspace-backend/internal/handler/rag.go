@@ -313,7 +313,7 @@ func RAGChat(c *gin.Context) {
 
 	var answer strings.Builder
 	var sourcesJSON string
-	var completionTokens int
+	var usage conversationUsage
 	ctx := c.Request.Context()
 	start := time.Now()
 
@@ -342,9 +342,7 @@ func RAGChat(c *gin.Context) {
 							sourcesJSON = string(raw)
 						}
 					case "usage":
-						if v, ok := payload["completion_tokens"].(float64); ok {
-							completionTokens = int(v)
-						}
+						usage.add(payload)
 					}
 				}
 			}
@@ -361,7 +359,9 @@ func RAGChat(c *gin.Context) {
 		Module:           "rag",
 		ModelName:        req.Model,
 		Provider:         provider,
-		CompletionTokens: int64(completionTokens),
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
@@ -369,7 +369,7 @@ func RAGChat(c *gin.Context) {
 
 	// 断连保存：只要有已生成内容就持久化（含来源 JSON）
 	if answer.Len() > 0 {
-		assistantID, saveErr := service.RagSvc.FinishTurn(req.SessionID, userID, turn.ID, answer.String(), sourcesJSON, completionTokens)
+		assistantID, saveErr := service.RagSvc.FinishTurn(req.SessionID, userID, turn.ID, answer.String(), sourcesJSON, usage.messageTokens())
 		if saveErr != nil {
 			err := saveErr
 			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))

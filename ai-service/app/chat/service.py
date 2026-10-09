@@ -100,6 +100,7 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
 
     for turn in range(max_turns):
         full_message = None
+        round_usage = None
         async for chunk in llm_runnable.astream(lc_messages, stream_usage=True):
             if full_message is None:
                 full_message = chunk
@@ -116,18 +117,12 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
             usage = getattr(chunk, "usage_metadata", None)
             if usage:
                 timer.set_usage(usage)
-                usage_frame = json.dumps(
-                    {
-                        "type": "usage",
-                        "session_id": req.session_id,
-                        "prompt_tokens": usage.get("input_tokens", 0),
-                        "completion_tokens": usage.get("output_tokens", 0),
-                        "total_tokens": usage.get("total_tokens", 0),
-                    },
-                    ensure_ascii=False,
-                )
-                yield f"data: {usage_frame}\n\n"
-                
+                round_usage = usage
+        usage_frame = {"type": "usage", "session_id": req.session_id}
+        for external, internal in [("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"), ("total_tokens", "total_tokens")]:
+            usage_frame[external] = round_usage.get(internal) if round_usage else None
+        yield f"data: {json.dumps(usage_frame, ensure_ascii=False)}\n\n"
+
         # 检查是否触发了工具调用
         if full_message and getattr(full_message, "tool_calls", None):
             lc_messages.append(full_message)
