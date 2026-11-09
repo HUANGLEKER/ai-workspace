@@ -1,5 +1,4 @@
 // Package minio 封装 MinIO 对象存储客户端，提供文件上传、删除与预签名 URL 生成能力。
-// 对应 Spring Boot 的 workspace-file/workspace-kb 中的 MinioConfig + MinIO SDK 调用。
 package minio
 
 import (

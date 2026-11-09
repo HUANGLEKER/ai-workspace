@@ -10,7 +10,7 @@ import (
 	"github.com/aiworkspace/backend/internal/middleware"
 )
 
-// Setup 注册所有路由，对应 Spring Boot 的各 Controller + SecurityConfig 的路由规则。
+// Setup 注册所有路由与鉴权分组规则。
 func Setup(r *gin.Engine) {
 	// 全局中间件：顺序很重要——Recovery 必须最先，确保 panic 能被捕获
 	r.Use(middleware.Recovery())
@@ -53,7 +53,7 @@ func Setup(r *gin.Engine) {
 	registerUserRoutes(auth)
 
 	// ── 仅管理员接口 ─────────────────────────────────────────────────
-	admin := api.Group("", middleware.JWTAuth(), middleware.AdminRequired())
+	admin := api.Group("", middleware.JWTAuth(), middleware.AdminRequired(), middleware.Audit())
 	registerDashboardAdminRoutes(admin)
 	registerMonitorRoutes(admin)
 	registerJobRoutes(admin)

@@ -4,6 +4,7 @@
 按 query 对候选文档打分后取 top_n。配置缺失或调用失败时 fail-open——
 返回原始顺序的前 top_n，保证 RAG 不因 rerank 故障而失败。
 """
+import json
 import logging
 
 import httpx
@@ -45,5 +46,5 @@ async def rerank(query: str, documents: list[str], top_n: int) -> list[int]:
         order = [r["index"] for r in results if 0 <= r.get("index", -1) < n]
         return order[:top_n] if order else fallback
     except Exception as e:
-        logger.warning('{"event":"rerank_failed","error":%r}', str(e)[:200])
+        logger.warning(json.dumps({"event": "rerank_failed", "error": str(e)[:200]}, ensure_ascii=False))
         return fallback

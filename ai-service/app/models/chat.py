@@ -1,24 +1,7 @@
 """对话相关的请求/响应数据模型。"""
 from pydantic import BaseModel
 from typing import Optional
-from app.models.memory import MemoryReference
-
-
-class Message(BaseModel):
-    """单条对话消息。"""
-    role: str  # 角色：user | assistant | system
-    content: str
-
-
-class LlmConfig(BaseModel):
-    """按请求覆盖的 LLM 提供方配置（多模型路由）。
-
-    由 Go 后端从 chat_model 表读出后随请求透传，仅在服务间内网流转，
-    不对客户端暴露。字段为空字符串视为未提供，回退 .env 全局配置。
-    注意：不能命名为 model_config——那是 Pydantic v2 的保留属性。
-    """
-    api_base: str = ""
-    api_key: str = ""
+from app.models.memory import LlmConfig, MemoryReference, Message
 
 
 class ChatRequest(BaseModel):

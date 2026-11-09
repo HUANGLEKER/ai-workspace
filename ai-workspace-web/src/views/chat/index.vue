@@ -86,9 +86,8 @@ import { deleteChatMessage as deletePersistedMessage } from '@/api/chat'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
-import type { ChatSession, ChatMessage, TokenUsage } from '@/types'
+import type { ChatSession, ChatMessage, TokenUsage, MemoryReference } from '@/types'
 import { sendMessageStream, updateSessionPrompt } from '@/api/chat'
-import { extractMemory, type MemoryReference } from '@/api/memory'
 import { useChatStore } from '@/stores/chat'
 import { AppButton, toast, confirm } from '@/components/ui'
 import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
@@ -106,7 +105,7 @@ import { useArtifactPanel } from '@/composables/useArtifactPanel'
 
 // 数据状态收敛在 chat store；本组件只保留流式管线与交互状态
 const chatStore = useChatStore()
-const { sessions, sessionsLoading, messagesLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
+const { sessions, messagesLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
 const inputText = ref('')
 const streaming = ref(false)
 const webSearch = ref(false)
@@ -126,6 +125,20 @@ function closeArtifactInspector() { artifact.close(); inspector.close() }
 function resetContext() { resetConversationContext({ clearMemory: () => { memoryRefs.value = [] }, clearSources: () => {}, resetArtifact: artifact.reset, resetInspector: inspector.reset }) }
 
 const usage = ref<TokenUsage | null>(null)
+function mergeUsage(prev: TokenUsage | null, next: TokenUsage): TokenUsage {
+  if (!prev) return next
+  if (
+    prev.promptTokens === null || prev.completionTokens === null || prev.totalTokens === null ||
+    next.promptTokens === null || next.completionTokens === null || next.totalTokens === null
+  ) {
+    return { promptTokens: null, completionTokens: null, totalTokens: null }
+  }
+  return {
+    promptTokens: prev.promptTokens + next.promptTokens,
+    completionTokens: prev.completionTokens + next.completionTokens,
+    totalTokens: prev.totalTokens + next.totalTokens
+  }
+}
 // 流式 Markdown：display 每帧至多刷新一次；onUpdate 同步驱动 Artifact 实时预览
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
   useStreamingMarkdown((t) => artifact.sync(t))
@@ -182,9 +195,6 @@ const displayUsage = computed<TokenUsage | null>(() => {
   return null
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
-const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
-void sessionsLoading
-void memoryRefsTitle
 
 onMounted(async () => {
   await Promise.all([chatStore.loadModels(), chatStore.loadSessions()])
@@ -247,15 +257,6 @@ async function handleDeleteSession(id: number) {
   }
 }
 
-async function clearMessages() {
-  const ok = await confirm({ title: '清空确认', message: '确定清空当前对话记录吗？', confirmText: '确定清空', danger: true })
-  if (ok) {
-    cancelFade()
-    resetContext()
-    chatStore.clearMessages()
-  }
-}
-
 onBeforeUnmount(() => {
   conversationRun.dispose()
   if (fadeTimer) clearTimeout(fadeTimer)
@@ -281,17 +282,6 @@ async function handlePromptUse(text: string, asSystem: boolean) {
   }
 }
 
-async function clearSystemPrompt() {
-  if (!currentSession.value) return
-  try {
-    await updateSessionPrompt(currentSession.value.id, '')
-    currentSession.value.systemPrompt = ''
-    toast.success('已移除系统提示词')
-  } catch {
-    toast.error('移除失败')
-  }
-}
-
 async function handleSend() {
   const content = inputText.value.trim()
   if (!content || messagesLoading.value || streaming.value || !currentSession.value) return
@@ -312,7 +302,7 @@ async function handleSend() {
 }
 
 /** 启动一轮流式回复（发送新消息与「重新生成」共用） */
-function streamReply(content: string, regenerateMessageId?: number) {
+function streamReply(content: string, regenerateMessageId?: number, rollbackMessages?: ChatMessage[]) {
   if (!currentSession.value) return
   streaming.value = true
   usage.value = null
@@ -348,12 +338,15 @@ function streamReply(content: string, regenerateMessageId?: number) {
       streaming.value = false
       flushStream()
       thinkingState.finish()
+      if (!streamText.value && rollbackMessages && run.active()) {
+        messages.value = rollbackMessages
+      }
       finalizeStream(streamText.value)
       toast.error('发送失败：' + err)
     },
     run.signal,
     (u) => {
-      usage.value = u
+      usage.value = mergeUsage(usage.value, u)
     },
     (title) => {
       // 后端用首条消息自动生成了标题：同步更新侧边栏与标题栏
@@ -379,31 +372,12 @@ function streamReply(content: string, regenerateMessageId?: number) {
   )
 }
 
-async function handleExtractMemory() {
-  if (!currentSession.value || messages.value.length === 0) return
-  try {
-    const created = await extractMemory({
-      scopeType: 'chat',
-      scopeId: currentSession.value.id,
-      sourceType: 'chat_session',
-      sourceId: currentSession.value.id,
-      messages: messages.value.map((msg) => ({ role: msg.role, content: msg.content }))
-    })
-    toast.success(created.length ? `已生成 ${created.length} 条记忆` : '没有可生成的记忆')
-  } catch {
-    toast.error('生成记忆失败')
-  }
-}
-
 async function updatePreferences(session: ChatSession, preferences: { pinned: boolean; favorite: boolean }) {
   try { await chatStore.setSessionPreferences(session, preferences) } catch { toast.error('更新会话偏好失败') }
 }
 
 async function shareConversation() { if (!currentSession.value) return; try { const url = new URL(window.location.href); url.searchParams.set('session', String(currentSession.value.id)); await navigator.clipboard.writeText(url.toString()); toast.success('会话链接已复制') } catch { toast.error('复制失败') } }
 function exportConversation() { if (!currentSession.value) return; const body = messages.value.map((m) => `## ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n'); const url = URL.createObjectURL(new Blob([`# ${currentSession.value.title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${currentSession.value.title}.md`; a.click(); URL.revokeObjectURL(url) }
-void clearMessages
-void clearSystemPrompt
-void handleExtractMemory
 
 function handleStop() {
   conversationRun.stop()
@@ -427,10 +401,11 @@ function regenerateMessage(idx: number) {
   while (userIdx >= 0 && messages.value[userIdx].role !== 'user') userIdx--
   if (userIdx < 0) return
   const prompt = messages.value[userIdx].content
+  const snapshot = [...messages.value]
   messages.value = messages.value.slice(0, userIdx + 1)
   noAnimateIdx.value = -1
   scrollToBottom()
-  streamReply(prompt, target.id)
+  streamReply(prompt, target.id, snapshot)
 }
 
 async function deleteMessage(idx: number) {

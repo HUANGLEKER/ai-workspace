@@ -24,6 +24,7 @@ type EvalService interface {
 
 	PageExperiment(userID int64, query repository.EvalExperimentQuery) (*common.PageResult[model.EvalExperiment], error)
 	GetExperimentReport(experimentID, userID int64) (*model.EvalExperiment, []model.EvalResult, error)
+	ResolveExperimentModels(ctx context.Context, exp *model.EvalExperiment, userID int64) ([]string, error)
 	RunExperiment(ctx context.Context, exp *model.EvalExperiment, userID int64) (*model.EvalExperiment, error)
 	CompareExperiments(experimentID, baselineExperimentID, userID int64) (*EvalCompareResult, error)
 }
@@ -101,6 +102,26 @@ type EvalRunRequest struct {
 	TargetID     int64            `json:"target_id"`
 	Config       json.RawMessage  `json:"config"`
 	Cases        []model.EvalCase `json:"cases"`
+}
+
+func (s *evalService) ResolveExperimentModels(ctx context.Context, exp *model.EvalExperiment, userID int64) ([]string, error) {
+	if _, err := s.repo.FindDatasetOwned(exp.DatasetID, userID); err != nil {
+		return nil, err
+	}
+	if err := s.repo.ValidateTargetOwned(exp.TargetType, exp.TargetID, userID); err != nil {
+		return nil, err
+	}
+	cfg, err := s.targetConfig(ctx, exp, userID)
+	if err != nil {
+		return nil, err
+	}
+	modelName, _ := cfg["model"].(string)
+	judgeModel, _ := cfg["judge_model"].(string)
+	models := []string{modelName}
+	if judgeModel != "" && judgeModel != modelName {
+		models = append(models, judgeModel)
+	}
+	return models, nil
 }
 
 func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperiment, userID int64) (*model.EvalExperiment, error) {
@@ -219,17 +240,6 @@ func (d evalResultDTO) toModel(experimentID int64) model.EvalResult {
 		LatencyMs:    d.LatencyMs,
 		TokenUsage:   persistedJSON(d.TokenUsage),
 	}
-}
-
-func rawJSONToString(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	return string(raw)
 }
 
 type EvalCompareResult struct {

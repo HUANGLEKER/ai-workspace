@@ -10,7 +10,6 @@ import (
 )
 
 // Manager 是全局调度器单例，封装 robfig/cron 提供动态增删任务的能力。
-// 对应 Spring Boot 的 JobSchedulerManager + ThreadPoolTaskScheduler。
 var Manager = newManager()
 
 // OnJobDone 是每次任务执行完毕后的回调钩子，由 JobService 注入用于写 sys_job_log。
@@ -26,7 +25,7 @@ type jobManager struct {
 
 func newManager() *jobManager {
 	return &jobManager{
-		// WithSeconds 启用 6 段 cron 表达式（秒 分 时 日 月 周），与 Spring Boot cron 格式保持一致
+		// WithSeconds 启用 6 段 cron 表达式（秒 分 时 日 月 周）
 		c:        cron.New(cron.WithSeconds()),
 		entryMap: make(map[int64]cron.EntryID),
 	}

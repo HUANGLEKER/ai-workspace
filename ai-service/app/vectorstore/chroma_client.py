@@ -4,12 +4,36 @@
 提供集合的获取/创建、按文档删除与整库删除等操作。
 """
 from functools import lru_cache
+import re
 import chromadb
 from chromadb.api import ClientAPI
 from chromadb import Collection
 from chromadb.errors import NotFoundError
 from app.config.settings import settings
 from app.models.rag import SourceDocument
+
+
+def _parse_entities(value) -> list[str]:
+    """解析 ChromaDB metadata 中压缩保存的实体列表。"""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return [item.strip() for item in str(value).split(",") if item.strip()]
+
+
+def _parse_relations(value) -> list[dict[str, str]]:
+    """解析 ChromaDB metadata 中压缩保存的关系列表。"""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [dict(item) for item in value if isinstance(item, dict)]
+    relations: list[dict[str, str]] = []
+    for item in str(value).split(";"):
+        match = re.match(r"(.+?)->(.+?):(.+)", item.strip())
+        if match:
+            relations.append({"source": match.group(1), "target": match.group(2), "relation_type": match.group(3)})
+    return relations
 
 
 @lru_cache(maxsize=1)
@@ -97,6 +121,8 @@ def _query_sources(
                 token_count=metadata.get("token_count"),
                 quote=metadata.get("quote"),
                 source_kind=str(metadata.get("source_kind") or "text"),
+                entities=_parse_entities(metadata.get("entities")),
+                relations=_parse_relations(metadata.get("relations")),
             )
         )
     return sources

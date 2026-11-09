@@ -152,7 +152,7 @@ async def upsert_chunks(chunks: list[MeiliChunk]) -> None:
 async def delete_by_document(kb_id: str, document_id: str) -> None:
     """删除单个文档在关键词索引中的全部切片。"""
     delete_filter = f"{_filter_eq('kb_id', kb_id)} AND {_filter_eq('document_id', document_id)}"
-    async with httpx.AsyncClient(headers=_headers(), timeout=settings.web_search_timeout) as client:
+    async with httpx.AsyncClient(headers=_headers(), timeout=settings.meilisearch_timeout) as client:
         await _ensure_index(client)
         response = await client.post(_index_url("/documents/delete"), json={"filter": delete_filter})
         response.raise_for_status()
@@ -180,7 +180,7 @@ async def delete_by_document_version(
     )
     async with httpx.AsyncClient(
         headers=_headers(),
-        timeout=settings.web_search_timeout,
+        timeout=settings.meilisearch_timeout,
     ) as client:
         if not await _index_exists(client):
             return
@@ -194,7 +194,7 @@ async def delete_by_document_version(
 
 async def delete_by_kb(kb_id: str) -> None:
     """删除整个知识库在关键词索引中的全部切片。"""
-    async with httpx.AsyncClient(headers=_headers(), timeout=settings.web_search_timeout) as client:
+    async with httpx.AsyncClient(headers=_headers(), timeout=settings.meilisearch_timeout) as client:
         await _ensure_index(client)
         response = await client.post(_index_url("/documents/delete"), json={"filter": _filter_eq("kb_id", kb_id)})
         response.raise_for_status()

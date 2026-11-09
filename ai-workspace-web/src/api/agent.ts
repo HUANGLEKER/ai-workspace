@@ -8,6 +8,7 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
+import type { PageResult, TokenUsage } from '@/types'
 
 export interface Agent {
   id?: number
@@ -80,7 +81,7 @@ export const runAgent = (id: number, input: string, useMemory = false) =>
 export const listAgentTemplates = () => request.get<unknown, AgentTemplate[]>('/agent/template/list')
 export const importAgentTemplate = (templateId: number) => request.post<unknown, Agent>('/agent/template/import', { templateId })
 export const pageAgentTeams = (params?: { page?: number; size?: number; keyword?: string }) =>
-  request.get('/agent/team/page', { params })
+  request.get<unknown, PageResult<AgentTeam>>('/agent/team/page', { params })
 export const getAgentTeam = (id: number) => request.get<unknown, AgentTeam>(`/agent/team/${id}`)
 export const addAgentTeam = (data: AgentTeam) => request.post('/agent/team/add', data)
 export const updateAgentTeam = (id: number, data: AgentTeam) => request.put(`/agent/team/${id}`, data)
@@ -108,7 +109,7 @@ export function runAgentStream(
     onStep: (step: AgentStep) => void
     onAnswer: (output: string) => void
     onMemory?: (memories: unknown[]) => void
-    onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void
+    onUsage?: (usage: TokenUsage) => void
     onDone: () => void
     onError: (err: string) => void
   },
@@ -125,7 +126,7 @@ export function runAgentStream(
         if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
         else if (frame.type === 'answer') handlers.onAnswer(frame.output ?? '')
         else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
-        else if (frame.type === 'usage') handlers.onUsage?.({ promptTokens: frame.prompt_tokens ?? 0, completionTokens: frame.completion_tokens ?? 0, totalTokens: frame.total_tokens ?? 0 })
+        else if (frame.type === 'usage') handlers.onUsage?.({ promptTokens: frame.prompt_tokens ?? null, completionTokens: frame.completion_tokens ?? null, totalTokens: frame.total_tokens ?? null })
         else if (frame.type === 'error') handlers.onError(frame.error ?? '运行出错')
       } catch {
         /* 忽略无法解析的帧 */

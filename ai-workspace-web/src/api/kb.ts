@@ -115,9 +115,9 @@ export const ragChatStream = (
         if (j.type === 'sources') onSources(j.sources ?? [])
         else if (j.type === 'usage' && opts?.onUsage) {
           opts.onUsage({
-            promptTokens: j.prompt_tokens ?? 0,
-            completionTokens: j.completion_tokens ?? 0,
-            totalTokens: j.total_tokens ?? 0
+            promptTokens: j.prompt_tokens ?? null,
+            completionTokens: j.completion_tokens ?? null,
+            totalTokens: j.total_tokens ?? null
           })
         } else if (j.type === 'title' && opts?.onTitle && j.title) opts.onTitle(j.title)
         else if (j.type === 'status' && opts?.onStatus && j.status) opts.onStatus(j.status)

@@ -393,7 +393,7 @@ func (s *KBService) PageDocuments(kbID, userID int64, pageNum, pageSize int) (co
 }
 
 // UploadDocument 上传文档至 MinIO 并触发异步嵌入管道
-// 对象路径格式：kb/{kbId}/{timestamp}.{ext}，与 Spring Boot 侧保持一致
+// 对象路径格式：kb/{kbId}/{timestamp}.{ext}
 func (s *KBService) UploadDocument(ctx context.Context, kbID, userID int64, fileName string, data []byte, contentType string) (*model.KbDocument, error) {
 	kb, err := s.GetOwned(kbID, userID)
 	if err != nil {

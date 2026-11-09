@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
@@ -15,7 +15,7 @@ class EvalRunRequest(BaseModel):
     cases: List[EvalCase]
 
 @router.post("/run", response_model=Result)
-async def run_experiment(req: EvalRunRequest, request: Request):
+async def run_experiment(req: EvalRunRequest):
     """
     Execute an evaluation experiment.
     Called by Go backend, this might be a long-running process, but for MVP it's synchronous.

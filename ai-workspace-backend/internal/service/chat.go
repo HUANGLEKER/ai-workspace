@@ -274,6 +274,17 @@ func (s *ChatService) GetModelConfigByName(modelName string) *model.ChatModel {
 	return m
 }
 
+// ResolveProvider 返回指定模型配置对应的供应商标识；未找到时返回空字符串。
+func (s *ChatService) ResolveProvider(modelName string) string {
+	if s == nil {
+		return ""
+	}
+	if m := s.GetModelConfigByName(modelName); m != nil {
+		return m.Provider
+	}
+	return ""
+}
+
 // Explicitly selected models must remain enabled; only an empty binding uses the default provider.
 func (s *ChatService) RequireEnabledModel(name string) error {
 	if name == "" {
@@ -285,6 +296,9 @@ func (s *ChatService) RequireEnabledModel(name string) error {
 	}
 	if m == nil {
 		return common.NewBizError(common.CodeBadRequest, "会话模型已禁用或不存在，请选择可用模型新建会话")
+	}
+	if cfg := LlmConfigBody(m); cfg != nil && (cfg["api_base"] == "" || cfg["api_key"] == "") {
+		return common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
 	}
 	return nil
 }

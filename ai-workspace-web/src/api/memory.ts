@@ -4,7 +4,8 @@
  * Memory 按 userId 私有，Go 后端负责权限与元数据，FastAPI 负责抽取和语义召回。
  */
 import request from './request'
-import type { PageResult } from '@/types'
+import type { MemoryReference, PageResult } from '@/types'
+export type { MemoryReference }
 
 export interface MemoryItem {
   id?: number
@@ -25,20 +26,6 @@ export interface MemoryItem {
 export interface MemoryMessage {
   role: string
   content: string
-}
-
-export interface MemoryReference {
-  memory_id?: number
-  memoryId?: number
-  memory_type?: string
-  memoryType?: string
-  scope_type?: string
-  scopeType?: string
-  scope_id?: number
-  scopeId?: number
-  title?: string
-  content: string
-  score?: number
 }
 
 export interface MemoryPageParams {

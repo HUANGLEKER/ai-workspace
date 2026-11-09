@@ -2,6 +2,7 @@ package router
 
 import (
 	"github.com/aiworkspace/backend/internal/handler"
+	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,6 +18,6 @@ func registerEvalRoutes(r *gin.RouterGroup) {
 		eval.GET("/experiment/page", handler.PageEvalExperiment)
 		eval.GET("/experiment/:id/report", handler.GetEvalExperimentReport)
 		eval.POST("/experiment/:id/compare", handler.CompareEvalExperiment)
-		eval.POST("/experiment/run", handler.RunEvalExperiment)
+		eval.POST("/experiment/run", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), handler.RunEvalExperiment)
 	}
 }

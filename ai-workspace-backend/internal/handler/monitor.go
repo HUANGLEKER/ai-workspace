@@ -9,7 +9,7 @@ import (
 
 // MonitorServer GET /api/monitor/server — 仅管理员，采集服务器运行时指标快照
 //
-// 指标通过 gopsutil 跨平台获取，包含 CPU 使用率、物理内存、Go 运行时（等价 JVM 堆）、
+// 指标通过 gopsutil 跨平台获取，包含 CPU 使用率、物理内存、Go 运行时堆内存、
 // OS 信息与各磁盘分区使用情况，按请求实时采样，不持久化。
 func MonitorServer(c *gin.Context) {
 	common.OK(c, service.MonitorSvc.GetServerInfo())

@@ -56,11 +56,6 @@ func (s *WorkflowService) ListByUser(userID int64) ([]model.Workflow, error) {
 	return s.repo.ListByUser(userID)
 }
 
-// GetByID 按 ID 查询工作流。
-func (s *WorkflowService) GetByID(id int64) (*model.Workflow, error) {
-	return s.repo.FindByID(id)
-}
-
 // Create 新建工作流，强制 CreateBy 为当前用户。
 func (s *WorkflowService) Create(w *model.Workflow, userID int64) error {
 	if w.Name == "" {
@@ -136,6 +131,9 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	if err != nil {
 		return nil, err
 	}
+	if workflow.Enabled != 1 {
+		return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
+	}
 	definitionSnapshot, _, err := canonicalWorkflowDefinition(workflow.Definition)
 	if err != nil {
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
@@ -169,14 +167,24 @@ func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, inp
 	if err != nil {
 		return nil, err
 	}
+	if workflow.Enabled != 1 {
+		return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
+	}
 	now := time.Now()
 	inputJSON := workflowMustJSON(map[string]any{"prompt": input})
+	definitionSnapshot := workflow.Definition
+	if canonical, _, defErr := canonicalWorkflowDefinition(workflow.Definition); defErr == nil {
+		definitionSnapshot = canonical
+	}
 	run := &model.WorkflowRun{
-		WorkflowID: workflowID,
-		UserID:     userID,
-		Status:     model.WorkflowRunStatusRunning,
-		Input:      inputJSON,
-		StartTime:  &now,
+		WorkflowID:         workflowID,
+		UserID:             userID,
+		RequestHash:        workflowRequestHash(inputJSON),
+		DefinitionHash:     workflowDefinitionHash(definitionSnapshot),
+		DefinitionSnapshot: definitionSnapshot,
+		Status:             model.WorkflowRunStatusRunning,
+		Input:              inputJSON,
+		StartTime:          &now,
 	}
 	if err = s.repo.CreateRun(run); err != nil {
 		return nil, err
@@ -255,17 +263,6 @@ func (s *WorkflowService) ListRunSteps(runID, userID int64) ([]model.WorkflowRun
 func (s *WorkflowService) CancelRun(runID, userID int64) error {
 	_, err := s.repo.CancelRun(context.Background(), runID, userID)
 	return err
-}
-
-func (s *WorkflowService) RetryRun(ctx context.Context, runID, userID int64, memoryContext []MemoryReference) (any, error) {
-	run, err := s.repo.FindRunOwned(runID, userID)
-	if err != nil {
-		return nil, err
-	}
-	var input map[string]any
-	_ = json.Unmarshal([]byte(run.Input), &input)
-	prompt, _ := input["prompt"].(string)
-	return s.Run(ctx, run.WorkflowID, userID, prompt, memoryContext)
 }
 
 func (s *WorkflowService) ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error) {

@@ -129,22 +129,6 @@ func (s *RagService) AutoTitleFromFirstMessage(sess *model.RagSession, content s
 	return title
 }
 
-// SaveMessage 持久化一条消息（user/assistant）
-func (s *RagService) SaveMessage(sessionID int64, role, content string) error {
-	return s.repo.CreateMessage(&model.RagMessage{SessionID: sessionID, Role: role, Content: content})
-}
-
-// SaveAssistantMessage 持久化 assistant 回复，连同引用来源 JSON 与 token 消耗一并落库（断连保存）
-func (s *RagService) SaveAssistantMessage(sessionID int64, content, sources string, tokenCount int) error {
-	return s.repo.CreateMessage(&model.RagMessage{
-		SessionID:  sessionID,
-		Role:       "assistant",
-		Content:    content,
-		Sources:    sources,
-		TokenCount: model.NullableTokenCount(tokenCount),
-	})
-}
-
 func (s *RagService) BeginTurn(sid, uid, target int64, content string) (*model.ChatMessage, error) {
 	return s.conversation.Begin(sid, uid, target, content)
 }

@@ -9,9 +9,9 @@ type SysJob struct {
 	ID       int64  `gorm:"primaryKey;autoIncrement"           json:"id"`
 	JobName  string `gorm:"column:job_name;size:100"           json:"jobName"`
 	JobGroup string `gorm:"column:job_group;size:50"           json:"jobGroup"`
-	// invokeTarget 对应 Go 侧已注册的 JobHandler bean 名称，创建时校验存在性
+	// invokeTarget 对应 Go 侧已注册的 JobHandler 名称，创建时校验存在性
 	InvokeTarget string `gorm:"column:invoke_target;size:100"      json:"invokeTarget"`
-	// Spring 6 段式 cron（含秒），由 robfig/cron WithSeconds() 解析
+	// 6 段式 cron 表达式（含秒），由 robfig/cron WithSeconds() 解析
 	CronExpression string `gorm:"column:cron_expression;size:100"   json:"cronExpression"`
 	JobParams      string `gorm:"column:job_params;size:500"         json:"jobParams"`
 	// 0=运行中，1=暂停

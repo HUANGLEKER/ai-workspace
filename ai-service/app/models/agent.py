@@ -6,7 +6,7 @@ from app.models.memory import LlmConfig
 
 
 class HttpToolSpec(BaseModel):
-    """Agent 可调用的 HTTP 工具规格，由 Spring Boot 从工具中心解析得到。"""
+    """Agent 可调用的 HTTP 工具规格，由 Go 网关从工具中心解析得到。"""
     name: str
     description: str = ""
     endpoint: str

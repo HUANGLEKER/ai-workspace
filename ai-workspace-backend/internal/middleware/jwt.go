@@ -64,7 +64,7 @@ func currentAuthState(userID int64) (AuthState, error) {
 	return provider.GetAuthState(userID)
 }
 
-// GenerateToken 登录成功后颁发 JWT，对应 JwtUtil.generateToken
+// GenerateToken 登录成功后颁发 JWT
 func GenerateToken(userID int64, username string, authEpoch int64) (string, error) {
 	cfg := config.Global.JWT
 	claims := Claims{
@@ -142,7 +142,7 @@ func isRevoked(jti string) bool {
 	return n > 0
 }
 
-// JWTAuth 认证中间件，对应 JwtAuthFilter
+// JWTAuth 认证中间件，校验 Bearer Token、用户启用状态、AuthEpoch 及吊销黑名单
 func JWTAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
@@ -176,7 +176,7 @@ func JWTAuth() gin.HandlerFunc {
 	}
 }
 
-// AdminRequired 对应 @PreAuthorize("hasRole('ADMIN')")
+// AdminRequired 管理员角色鉴权中间件（要求 ROLE_ADMIN）
 func AdminRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 安全断言：路由误配（未先挂 JWTAuth）时返回 403 而不是 panic

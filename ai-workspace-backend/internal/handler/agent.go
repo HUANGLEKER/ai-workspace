@@ -114,13 +114,28 @@ func RunAgent(c *gin.Context) {
 	if agent != nil {
 		modelName = agent.Model
 	}
+	var usage conversationUsage
+	if err == nil {
+		if rawBytes, ok := result.(json.RawMessage); ok && len(rawBytes) > 0 {
+			var payload struct {
+				TokenUsage map[string]any `json:"token_usage"`
+			}
+			if json.Unmarshal(rawBytes, &payload) == nil && payload.TokenUsage != nil {
+				usage.add(payload.TokenUsage)
+			}
+		}
+	}
 	recordLLMCall(c.Request.Context(), service.LLMCallInput{
-		UserID:    userID,
-		Module:    "agent",
-		ModelName: modelName,
-		LatencyMS: time.Since(start).Milliseconds(),
-		Status:    observabilityStatus(err, c.Request.Context()),
-		ErrorMsg:  observabilityError(err, c.Request.Context()),
+		UserID:           userID,
+		Module:           "agent",
+		ModelName:        modelName,
+		Provider:         service.ChatSvc.ResolveProvider(modelName),
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:         observabilityError(err, c.Request.Context()),
 	})
 	if err != nil {
 		handleBizError(c, err)
@@ -181,33 +196,32 @@ func RunAgentStream(c *gin.Context) {
 	start := time.Now()
 	answer := ""
 	var partialAnswer strings.Builder
-	var promptTokens, completionTokens int64
+	var usage conversationUsage
 	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
 		}
 		// step / answer / error / [DONE] 帧统一透传，由前端 streamSSE.extract 分拣
 		if strings.HasPrefix(line, "data: ") {
-			var frame struct {
-				Type             string `json:"type"`
-				Output           string `json:"output"`
-				PromptTokens     int64  `json:"prompt_tokens"`
-				CompletionTokens int64  `json:"completion_tokens"`
-				Step             struct {
-					Type    string `json:"type"`
-					Content string `json:"content"`
-				} `json:"step"`
-			}
-			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil {
-				if frame.Type == "answer" {
-					answer = frame.Output
-				}
-				if frame.Type == "step" && frame.Step.Type == "llm" && frame.Step.Content != "" {
-					partialAnswer.WriteString(frame.Step.Content)
-				}
-				if frame.Type == "usage" {
-					promptTokens += frame.PromptTokens
-					completionTokens += frame.CompletionTokens
+			rawLine := strings.TrimPrefix(line, "data: ")
+			var payload map[string]any
+			if json.Unmarshal([]byte(rawLine), &payload) == nil {
+				frameType, _ := payload["type"].(string)
+				switch frameType {
+				case "answer":
+					if out, ok := payload["output"].(string); ok {
+						answer = out
+					}
+				case "step":
+					if stepMap, ok := payload["step"].(map[string]any); ok {
+						stepType, _ := stepMap["type"].(string)
+						stepContent, _ := stepMap["content"].(string)
+						if stepType == "llm" && stepContent != "" {
+							partialAnswer.WriteString(stepContent)
+						}
+					}
+				case "usage":
+					usage.add(payload)
 				}
 			}
 		}
@@ -247,8 +261,10 @@ func RunAgentStream(c *gin.Context) {
 		UserID:           userID,
 		Module:           "agent",
 		ModelName:        modelName,
-		PromptTokens:     promptTokens,
-		CompletionTokens: completionTokens,
+		Provider:         service.ChatSvc.ResolveProvider(modelName),
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),

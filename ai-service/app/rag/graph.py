@@ -4,8 +4,8 @@
 本地两路结果先用 RRF 融合，再与网页候选合并并按配置执行 rerank。
 """
 import asyncio
+import json
 import logging
-import re
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -16,33 +16,14 @@ from app.llm.provider import get_embeddings
 from app.models.rag import RagChatRequest, SourceDocument
 from app.rag.rerank import rerank
 from app.utils.web_search import search_web_results
-from app.vectorstore.chroma_client import query_active_versions
+from app.vectorstore.chroma_client import (
+    _parse_entities,
+    _parse_relations,
+    query_active_versions,
+)
 from app.vectorstore.meili_client import search_chunks
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_entities(value) -> list[str]:
-    """解析 ChromaDB metadata 中压缩保存的实体列表。"""
-    if not value:
-        return []
-    if isinstance(value, list):
-        return [str(item) for item in value]
-    return [item.strip() for item in str(value).split(",") if item.strip()]
-
-
-def _parse_relations(value) -> list[dict[str, str]]:
-    """解析 ChromaDB metadata 中压缩保存的关系列表。"""
-    if not value:
-        return []
-    if isinstance(value, list):
-        return [dict(item) for item in value if isinstance(item, dict)]
-    relations: list[dict[str, str]] = []
-    for item in str(value).split(";"):
-        match = re.match(r"(.+?)->(.+?):(.+)", item.strip())
-        if match:
-            relations.append({"source": match.group(1), "target": match.group(2), "relation_type": match.group(3)})
-    return relations
 
 
 class RetrievalState(TypedDict, total=False):
@@ -80,7 +61,14 @@ def _rrf_fuse(
     for docs in (vector_docs, keyword_docs):
         for rank, doc in enumerate(docs, start=1):
             key = _source_key(doc)
-            by_key.setdefault(key, doc)
+            existing = by_key.get(key)
+            if existing is None:
+                by_key[key] = doc
+            else:
+                if not existing.entities and doc.entities:
+                    existing.entities = doc.entities
+                if not existing.relations and doc.relations:
+                    existing.relations = doc.relations
             scores[key] = scores.get(key, 0.0) + 1.0 / (rrf_k + rank)
 
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:top_k]
@@ -126,7 +114,7 @@ async def _keyword_recall(
             active_versions,
         )
     except Exception as exc:  # noqa: BLE001 - 关键词召回失败不应中断 RAG 问答。
-        logger.warning('{"event":"meili_search_failed","error":%r}', str(exc)[:200])
+        logger.warning(json.dumps({"event": "meili_search_failed", "error": str(exc)[:200]}, ensure_ascii=False))
         return []
 
 

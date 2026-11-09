@@ -1,7 +1,7 @@
 """FastAPI AI 服务入口。
 
 负责装配 FastAPI 应用：注册 CORS 中间件、挂载所有业务路由、设置全局异常处理，
-并暴露健康检查端点。该服务由 Spring Boot 后端通过 HTTP 内部调用，
+并暴露健康检查端点。该服务由 Go 网关通过 HTTPS/mTLS 内部调用，
 统一处理所有 LLM 相关交互（Chat / RAG / Embedding / Agent / Workflow）。
 """
 import logging

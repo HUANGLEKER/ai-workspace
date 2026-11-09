@@ -4,9 +4,9 @@
 服务器加载工具，然后运行有界的「思考→行动」循环，返回最终答案与执行轨迹 steps。
 """
 import json
+import re
 import time
-from app.llm.run_context import normalize_usage, sum_usage
-import httpx
+from app.llm.run_context import sum_usage
 from typing import Any, Optional
 from pydantic import create_model
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -20,6 +20,23 @@ from app.utils.public_http import public_client
 
 # 思考→行动循环的最大轮数，用于限制工具调用循环防止无限循环
 MAX_ITERATIONS = 6
+
+
+def _parse_supervisor_decision(raw: str) -> dict[str, Any]:
+    """解析 supervisor 输出的 JSON 路由决策，兼容 Markdown 代码块包裹。"""
+    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.IGNORECASE)
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    if match:
+        parsed = json.loads(match.group(0))
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("Supervisor response is not a valid JSON object")
 
 # 工具参数声明类型 → Python 类型的映射，用于动态构建参数 schema
 _TYPE_MAP: dict[str, type] = {
@@ -209,8 +226,14 @@ async def run_agent_stream(req: AgentRunRequest):
         try:
             async for kind, payload in _agent_events(req):
                 if kind == "usage_missing":
-                    continue
-                if kind == "step":
+                    frame = {
+                        "type": "usage",
+                        "session_id": req.session_id,
+                        "prompt_tokens": None,
+                        "completion_tokens": None,
+                        "total_tokens": None,
+                    }
+                elif kind == "step":
                     frame = {"type": "step", "session_id": req.session_id, "step": payload}
                 elif kind == "usage":
                     frame = {"type": "usage", "session_id": req.session_id, **payload}
@@ -267,7 +290,7 @@ async def run_agent_team(req: AgentTeamRunRequest) -> AgentTeamRunResponse:
                 steps.append(AgentTeamRunStep(step_no=len(steps)+1, agent_id=member["id"], step_type="supervisor" if coordinator else "agent", input={"task":task}, status="FAILED", error_msg=str(exc)[:500], latency_ms=int((time.monotonic()-started)*1000)))
                 raise
             if coordinator:
-                decision = json.loads(result.output)
+                decision = _parse_supervisor_decision(result.output)
                 if isinstance(decision.get("output"), str) and decision["output"].strip():
                     output = decision["output"]
                     completed = True

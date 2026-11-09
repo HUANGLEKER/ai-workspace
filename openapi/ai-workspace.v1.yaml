@@ -27,6 +27,11 @@ paths:
       summary: Page owned LLM call logs with nullable usage
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 10 } }
+        - { name: module, in: query, schema: { type: string } }
+        - { name: modelName, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/ObservabilityFrom' }
         - { $ref: '#/components/parameters/ObservabilityTo' }
       responses:
@@ -78,6 +83,10 @@ paths:
       summary: Page owned audit logs
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 10 } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: resourceType, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/ObservabilityFrom' }
         - { $ref: '#/components/parameters/ObservabilityTo' }
       responses:
@@ -142,7 +151,6 @@ paths:
                 regenerateMessageId: { type: integer, format: int64, minimum: 1 }
                 webSearch: { type: boolean, default: false }
                 useMemory: { type: boolean, default: false }
-                topK: { type: integer, minimum: 1 }
       responses:
         '200':
           description: SSE stream or standard JSON error before stream acceptance
@@ -582,7 +590,12 @@ paths:
           schema: { type: string }
         - name: X-AI-Workspace-Signature
           in: header
-          required: true
+          required: false
+          description: HMAC-SHA256 signature (X-Webhook-Signature is also accepted)
+          schema: { type: string }
+        - name: X-Webhook-Signature
+          in: header
+          required: false
           schema: { type: string }
         - name: X-Event-Type
           in: header
@@ -671,8 +684,12 @@ components:
       properties:
         unknownCalls: { type: integer, format: int64 }
         totalCalls: { type: integer, format: int64 }
+        promptTokens: { type: integer, format: int64 }
+        completionTokens: { type: integer, format: int64 }
         totalTokens: { type: integer, format: int64 }
         totalCost: { type: number }
+        avgLatencyMs: { type: number }
+        failedCalls: { type: integer, format: int64 }
     ConversationMessageUsage:
       type: object
       description: Chat and RAG message completion usage; null means not collected. SSE usage frames describe individual provider rounds and must be added, with null propagating unknown usage.

@@ -94,7 +94,7 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
                 timer.set_usage(usage)
                 last_usage = usage
             token = chunk.content
-            if token:
+            if token and isinstance(token, str):
                 answer_parts.append(token)
                 data = json.dumps({"type": "token", "session_id": req.session_id, "token": token}, ensure_ascii=False)
                 yield f"data: {data}\n\n"
@@ -119,7 +119,17 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
         yield f"data: {usage_frame}\n\n"
 
     if not last_usage:
-        yield 'data: {"type":"usage","prompt_tokens":null,"completion_tokens":null,"total_tokens":null}\n\n'
+        null_usage_frame = json.dumps(
+            {
+                "type": "usage",
+                "session_id": req.session_id,
+                "prompt_tokens": None,
+                "completion_tokens": None,
+                "total_tokens": None,
+            },
+            ensure_ascii=False,
+        )
+        yield f"data: {null_usage_frame}\n\n"
 
     # 引用对齐：从完整答案提取 [来源N] 标记，回填 cited 后重发 sources 帧
     cited_idx = {int(m) - 1 for m in _CITE_RE.findall("".join(answer_parts))}

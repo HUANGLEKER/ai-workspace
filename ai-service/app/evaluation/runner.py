@@ -122,11 +122,7 @@ async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -
         elif data.get("type") == "sources":
             sources = data.get("sources") or []
         elif data.get("type") == "usage":
-            usage = {
-                "prompt_tokens": int(data.get("prompt_tokens") or 0),
-                "completion_tokens": int(data.get("completion_tokens") or 0),
-                "total_tokens": int(data.get("total_tokens") or 0),
-            }
+            usage = normalize_usage(data)
     answer = "".join(answer_parts)
     cited = [s for s in sources if s.get("cited")]
     meta = {
@@ -217,7 +213,7 @@ async def run_evaluation_experiment(
         error_msg = ""
         score = 0.0
         token_usage = None
-        judge_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        judge_usage = None if case.referenceAnswer else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         try:
             case_input = _loads(case.input, {})
@@ -226,7 +222,6 @@ async def run_evaluation_experiment(
 
             expected = _loads(case.expectedOutput, None)
             if case.referenceAnswer:
-                judge_usage = None
                 judge_cfg = config.get("judge_llm_config") or {}
                 eval_score, reason, judge_usage = await judge_answer(
                     question=_text(case_input),

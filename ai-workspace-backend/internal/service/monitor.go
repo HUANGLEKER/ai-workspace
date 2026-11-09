@@ -41,7 +41,7 @@ func NewMonitorService(runtime RuntimeHealthChecker, redisClient *goredis.Client
 	return &MonitorService{runtime: runtime, redis: redisClient, database: database}
 }
 
-// ServerInfo 服务器运行时指标快照，对应 Spring Boot ServerInfoVO
+// ServerInfo 服务器运行时指标快照
 type ServerInfo struct {
 	CPU    CPUInfo    `json:"cpu"`
 	Memory MemInfo    `json:"memory"`

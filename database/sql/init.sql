@@ -497,7 +497,7 @@ CREATE TABLE `sys_job` (
   `job_name` varchar(100) NOT NULL COMMENT '任务名称',
   `job_group` varchar(50) DEFAULT 'DEFAULT' COMMENT '任务分组',
   `invoke_target` varchar(100) NOT NULL COMMENT '调用的JobHandler名称',
-  `cron_expression` varchar(100) NOT NULL COMMENT 'Spring 6段cron表达式',
+  `cron_expression` varchar(100) NOT NULL COMMENT '6段cron表达式（含秒）',
   `job_params` varchar(500) DEFAULT NULL COMMENT '传给处理器的参数',
   `status` tinyint NOT NULL DEFAULT '1' COMMENT '0=运行中 1=暂停',
   `remark` varchar(500) DEFAULT NULL COMMENT '备注',

@@ -36,7 +36,7 @@ type ChatMessage struct {
 func (ChatMessage) TableName() string { return "chat_message" }
 
 // ChatModel LLM 模型配置，对应 chat_model 表。
-// 完全由 Spring Boot 侧管理；FastAPI 不读此表，模型名随请求体透传。
+// 完全由 Go Gateway 侧管理；FastAPI 不读此表，模型名与内部 llm_config 随请求体透传。
 type ChatModel struct {
 	BaseModel
 	ModelName string `gorm:"column:model_name;size:100" json:"modelName"`
