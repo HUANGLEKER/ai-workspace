@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import lru_cache
+from hashlib import sha256
 from typing import Any, Optional
 
 import httpx
@@ -16,7 +17,7 @@ from app.models.rag import SourceDocument
 class MeiliChunk:
     """写入 MeiliSearch 的知识库切片结构。"""
 
-    id: str
+    id: str = field(init=False)
     kb_id: str
     document_id: str
     chunk_id: str
@@ -36,6 +37,11 @@ class MeiliChunk:
     fencing_token: int = 0
     entities: Optional[list[str]] = None
     relations: Optional[list[dict[str, Any]]] = None
+
+    def __post_init__(self) -> None:
+        # Meili 主键不接受冒号。独立派生主键，保留业务 chunk_id 供融合、引用和图检索使用。
+        key = sha256(f"{self.kb_id}\0{self.chunk_id}".encode()).hexdigest()
+        object.__setattr__(self, "id", key)
 
 
 def _headers() -> dict[str, str]:

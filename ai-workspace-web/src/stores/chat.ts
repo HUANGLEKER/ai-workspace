@@ -12,6 +12,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose } from 'vue'
 import { onUserReset, userEpoch } from './userScope'
+import { recoveredHistory, type RewindRecovery } from '@/composables/conversationRun'
 import type { ChatSession, ChatMessage, ChatModel } from '@/types'
 import {
   listModels,
@@ -72,17 +73,17 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /** 切换当前会话并加载其消息历史 */
-  async function selectSession(session: ChatSession) {
+  async function selectSession(session: ChatSession, recovery?: RewindRecovery) {
     const version = ++historyVersion, epoch = userEpoch()
     const active = () => version === historyVersion && epoch === userEpoch() && currentSession.value?.id === session.id
     currentSession.value = session
     messagesLoading.value = true
-    messages.value = []
+    if (!recovery) messages.value = []
     try {
       const result = await listMessages(session.id)
-      if (active()) messages.value = result
+      if (active()) messages.value = recoveredHistory(result, recovery)
     } catch {
-      if (active()) messages.value = []
+      if (active()) messages.value = recoveredHistory(messages.value, recovery)
     } finally {
       if (active()) messagesLoading.value = false
     }

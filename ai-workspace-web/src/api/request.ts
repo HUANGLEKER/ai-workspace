@@ -1,5 +1,5 @@
 import { refreshSession } from './authSession'
-import { userEpoch } from '@/stores/userScope'
+import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 /**
  * Axios 实例封装
  *
@@ -24,10 +24,13 @@ const request = axios.create({
   timeout: 30000
 })
 
-// 请求拦截：从 localStorage 读取 token 并写入 Authorization 头
+// 首次发送和刷新重放都必须属于同一页面身份。
 request.interceptors.request.use(config => {
-  (config as RetriableConfig)._userEpoch ??= userEpoch()
-  const token = localStorage.getItem('token')
+  const epoch = (config as RetriableConfig)._userEpoch ??= userEpoch()
+  const token = sessionToken()
+  if (token === null || epoch !== userEpoch()) throw new Error('登录上下文已变更')
+  if (!config.signal) config.signal = userSignal()
+  else if (config.signal instanceof AbortSignal) config.signal = AbortSignal.any([userSignal(), config.signal])
   if (token) {
     config.headers['Authorization'] = `Bearer ${token}`
   }
@@ -62,7 +65,7 @@ async function handleUnauthorized(config: RetriableConfig | undefined, serverMsg
   const epoch = userEpoch()
   const isAuthPath = !!config?.url && /\/auth\/(refresh|logout)/.test(config.url)
   const refreshed = config && !config._retried && !isAuthPath && (await tryRefreshToken())
-  if (epoch !== userEpoch()) return Promise.reject(new Error('登录上下文已变更'))
+  if (!sessionCurrent(epoch)) return Promise.reject(new Error('登录上下文已变更'))
   if (config && refreshed) {
     config._retried = true
     return request(config) // 重放：请求拦截器会注入新 token
@@ -73,6 +76,8 @@ async function handleUnauthorized(config: RetriableConfig | undefined, serverMsg
 
 request.interceptors.response.use(
   response => {
+    const epoch = (response.config as RetriableConfig)._userEpoch
+    if (epoch != null && !sessionCurrent(epoch)) return Promise.reject(new Error('登录上下文已变更'))
     const res = response.data
     if (res.code === 200) {
       return res.data
@@ -88,6 +93,8 @@ request.interceptors.response.use(
     return Promise.reject(new Error(msg))
   },
   error => {
+    const epoch = (error.config as RetriableConfig | undefined)?._userEpoch
+    if (epoch != null && !sessionCurrent(epoch)) return Promise.reject(new Error('登录上下文已变更'))
     if (error.response?.status === 401) {
       return handleUnauthorized(error.config as RetriableConfig, error.response?.data?.message)
     }

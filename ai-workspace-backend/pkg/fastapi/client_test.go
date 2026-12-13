@@ -272,6 +272,32 @@ func TestPostForDataOnceDoesNotRetryTransientHTTPError(t *testing.T) {
 	}
 }
 
+func TestExecutionNeverResendsPostOnRedirectOrTransportFailure(t *testing.T) {
+	var writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if writes.Add(1) == 1 {
+			http.Redirect(w, r, "/retry", http.StatusTemporaryRedirect)
+			return
+		}
+		writeStandardResp(t, w, 200, "ok", nil)
+	}))
+	defer server.Close()
+	client := &fastapiClient{baseURL: server.URL, httpClient: server.Client()}
+	if _, err := client.PostForDataOnce(context.Background(), "/agent/run", map[string]string{"input": "run"}); err == nil || writes.Load() != 1 {
+		t.Errorf("redirected execution: writes=%d err=%v", writes.Load(), err)
+	}
+	writes.Store(0)
+	client.streamClient = server.Client()
+	if err := client.Stream(context.Background(), "/agent/run/stream", nil, func(string) error { return nil }); err == nil || writes.Load() != 1 {
+		t.Errorf("redirected stream: writes=%d err=%v", writes.Load(), err)
+	}
+	tr := &reviewTransport{}
+	client.httpClient = &http.Client{Transport: tr}
+	if _, err := client.PostForDataOnce(context.Background(), "/eval/run", map[string]string{}); err == nil || tr.calls != 1 {
+		t.Errorf("transport failure replayed: writes=%d err=%v", tr.calls, err)
+	}
+}
+
 func TestPostForDataRetriesTransientHTTPError(t *testing.T) {
 	attempts := 0
 	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +309,7 @@ func TestPostForDataRetriesTransientHTTPError(t *testing.T) {
 		writeStandardResp(t, w, 200, "ok", map[string]string{"ok": "yes"})
 	})
 
-	if _, err := client.PostForData(context.Background(), "/workflow/run", map[string]string{"input": "run"}); err != nil {
+	if _, err := client.PostForData(context.Background(), "/memory/search", map[string]string{"input": "run"}); err != nil {
 		t.Fatalf("PostForData returned error: %v", err)
 	}
 	if attempts != 2 {

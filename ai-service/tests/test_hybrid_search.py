@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -6,6 +7,23 @@ from app.models.rag import SourceDocument
 
 class HybridSearchTests(unittest.IsolatedAsyncioTestCase):
     """覆盖 Hybrid Search 的 RRF 融合与降级行为。"""
+
+    async def test_vector_recall_offloads_chroma_io(self):
+        from app.rag import graph
+
+        embeddings = MagicMock()
+        embeddings.aembed_query = AsyncMock(return_value=[0.1])
+        caller = threading.get_ident()
+
+        def query(*_args):
+            self.assertNotEqual(threading.get_ident(), caller)
+            return []
+
+        with (
+            patch.object(graph, "get_embeddings", return_value=embeddings),
+            patch.object(graph, "query_active_versions", side_effect=query),
+        ):
+            await graph._vector_recall("7", "q", 1, {"42": 1})
 
     async def test_rrf_fuses_vector_and_keyword_rankings(self):
         """同一 chunk 同时命中向量和关键词时，RRF 分数应提升其排序。"""

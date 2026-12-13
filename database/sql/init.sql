@@ -169,6 +169,7 @@ DROP TABLE IF EXISTS `chat_message`;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_message` (
   `id` bigint NOT NULL AUTO_INCREMENT,
+  `reply_to_message_id` bigint DEFAULT NULL COMMENT '回答关联的用户消息ID',
   `session_id` bigint NOT NULL COMMENT '会话ID',
   `role` varchar(20) NOT NULL COMMENT 'user/assistant/system',
   `content` longtext NOT NULL COMMENT '消息内容',
@@ -221,6 +222,7 @@ DROP TABLE IF EXISTS `rag_message`;
 /*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `rag_message` (
   `id` bigint NOT NULL AUTO_INCREMENT,
+  `reply_to_message_id` bigint DEFAULT NULL COMMENT '回答关联的用户消息ID',
   `session_id` bigint NOT NULL COMMENT '问答会话ID',
   `role` varchar(20) NOT NULL COMMENT 'user/assistant',
   `content` longtext NOT NULL COMMENT '消息内容',

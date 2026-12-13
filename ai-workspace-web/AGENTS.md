@@ -94,3 +94,8 @@ pnpm build
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
 - 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+
+## 2026-12 执行与一致性回归
+
+- 首次请求、刷新、重放和上传都核对标签页绑定身份。共享 token 变更后清理旧页并重载，不能删除其他页面的新凭据。
+- Chat/RAG 使用 replyToMessageId 配对，缺少原问题时禁用重新生成。确认 message_ids 后才截断历史。切库立即清除旧列表，选择和发送均核对 kbId。

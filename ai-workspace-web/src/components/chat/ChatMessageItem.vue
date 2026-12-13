@@ -58,10 +58,11 @@
             <Copy class="h-3.5 w-3.5" />
           </button>
         </AppTooltip>
-        <AppTooltip v-if="msg.role === 'assistant'" content="重新生成">
+        <AppTooltip v-if="msg.role === 'assistant'" :content="canRegenerate ? '重新生成' : '缺少原问题，无法重新生成'">
           <button
             class="rounded-lg p-1.5 text-zinc-400 transition-colors duration-200 hover:bg-zinc-100 hover:text-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-            :disabled="busy"
+            aria-label="重新生成"
+            :disabled="busy || !canRegenerate || !msg.id"
             @click="$emit('regenerate')"
           >
             <RefreshCw class="h-3.5 w-3.5" />
@@ -97,7 +98,7 @@ import type { ChatMessage, RagSource } from '@/types'
 /** Feature 3 折叠阈值：正文超过 300 行自动折叠 */
 const FOLD_LINES = 300
 
-const props = defineProps<{ msg: ChatMessage; busy?: boolean }>()
+const props = defineProps<{ msg: ChatMessage; busy?: boolean; canRegenerate?: boolean }>()
 defineEmits<{
   copy: [msg: ChatMessage]
   regenerate: []

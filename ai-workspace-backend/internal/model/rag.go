@@ -25,7 +25,8 @@ func (RagSession) TableName() string { return "rag_session" }
 // 归属通过 SessionID 间接关联到用户，无独立用户 ID 列。
 type RagMessage struct {
 	BaseModel
-	SessionID int64 `gorm:"column:session_id;index" json:"sessionId"`
+	ReplyToMessageID *int64 `gorm:"column:reply_to_message_id" json:"replyToMessageId,omitempty"`
+	SessionID        int64  `gorm:"column:session_id;index" json:"sessionId"`
 	// role: "user" | "assistant"
 	Role    string `gorm:"column:role;size:20"      json:"role"`
 	Content string `gorm:"column:content;type:text" json:"content"`

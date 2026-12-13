@@ -25,7 +25,7 @@ var WorkflowSvc *WorkflowService
 // WorkflowService 业务逻辑层；持久化经 repository 完成。
 type WorkflowService struct {
 	repo      repository.WorkflowRepository
-	ai        RunCaller
+	ai        ExecutionCaller
 	resources *workflowResourceResolver
 }
 
@@ -47,7 +47,7 @@ type persistedWorkflowRunInput struct {
 }
 
 // NewWorkflowService 构造服务。
-func NewWorkflowService(db *gorm.DB, ai RunCaller) *WorkflowService {
+func NewWorkflowService(db *gorm.DB, ai ExecutionCaller) *WorkflowService {
 	return &WorkflowService{repo: repository.NewWorkflowRepository(db), ai: ai, resources: newWorkflowResourceResolver(db)}
 }
 
@@ -163,8 +163,12 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	return run, err
 }
 
-// Run 保留 Webhook 可靠投递迁移前的同步内部入口。
-func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, input string, memoryContext []MemoryReference) (any, error) {
+// RunWebhook preserves the synchronous webhook response. Only the reliable
+// StartRun path can pause, resume or replay workflow execution.
+func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int64, input, key string) (*model.WorkflowRun, error) {
+	if key == "" {
+		return nil, common.NewBizError(common.CodeBadRequest, "Webhook 运行幂等键不能为空")
+	}
 	workflow, err := s.GetOwned(workflowID, userID)
 	if err != nil {
 		return nil, err
@@ -172,11 +176,13 @@ func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, inp
 	now := time.Now()
 	inputJSON := workflowMustJSON(map[string]any{"prompt": input})
 	run := &model.WorkflowRun{
-		WorkflowID: workflowID,
-		UserID:     userID,
-		Status:     model.WorkflowRunStatusRunning,
-		Input:      inputJSON,
-		StartTime:  &now,
+		WorkflowID:     workflowID,
+		UserID:         userID,
+		IdempotencyKey: key,
+		RequestHash:    workflowRequestHash(inputJSON),
+		Status:         model.WorkflowRunStatusRunning,
+		Input:          inputJSON,
+		StartTime:      &now,
 	}
 	if err = s.repo.CreateRun(run); err != nil {
 		return nil, err
@@ -187,50 +193,47 @@ func (s *WorkflowService) Run(ctx context.Context, workflowID, userID int64, inp
 		"inputs":         map[string]any{"prompt": input},
 		"model":          workflow.Model,
 		"definition":     workflow.Definition,
-		"memory_context": memoryContext,
+		"memory_context": []MemoryReference{},
 	}
-	cfg, resources, err := s.resources.resolve(ctx, workflow.Definition, workflow.Model, userID, fmt.Sprint(run.ID))
+	cfg, resources, err := s.resources.resolveLegacy(ctx, workflow.Definition, workflow.Model, userID, fmt.Sprint(run.ID))
 	if err != nil {
 		finished := time.Now()
 		run.Status = model.WorkflowRunStatusFailed
 		run.ErrorMsg = err.Error()
 		run.EndTime = &finished
 		if saveErr := s.repo.SaveRun(run); saveErr != nil {
-			return nil, saveErr
+			return run, saveErr
 		}
-		return nil, err
+		return run, err
 	}
 	body["llm_config"] = cfg
 	body["resources"] = resources
-	data, err := s.ai.PostForData(ctx, "/workflow/run", body)
+	data, err := s.ai.PostForDataOnce(ctx, "/workflow/run", body)
+	finished := time.Now()
+	run.EndTime = &finished
 	if err != nil {
-		finished := time.Now()
 		run.Status = model.WorkflowRunStatusFailed
+		if isUncertainWorkflowRuntimeError(err) {
+			run.Status = model.WorkflowRunStatusUnknown
+			run.ErrorCode = "SIDE_EFFECT_RESULT_UNKNOWN"
+		}
 		run.ErrorMsg = err.Error()
-		run.EndTime = &finished
-		_ = s.repo.SaveRun(run)
-		return nil, err
-	}
-	run.Output = string(data)
-	run.Status = workflowStatusFromFastAPI(data)
-	if run.Status != model.WorkflowRunStatusApprovalRequired && run.Status != model.WorkflowRunStatusWaiting {
-		finished := time.Now()
-		run.EndTime = &finished
-	}
-	if err = s.persistRunSteps(run, data); err != nil {
-		run.Status = model.WorkflowRunStatusFailed
+	} else if !json.Valid(data) {
+		run.Status = model.WorkflowRunStatusUnknown
+		run.ErrorCode = "INVALID_RUNTIME_RESPONSE"
+		err = fmt.Errorf("工作流响应无效，执行结果未知")
 		run.ErrorMsg = err.Error()
-		_ = s.repo.SaveRun(run)
-		return nil, err
+	} else {
+		run.Output = string(data)
+		if err = s.persistRunSteps(run, data); err != nil {
+			run.Status = model.WorkflowRunStatusFailed
+			run.ErrorMsg = err.Error()
+		}
 	}
-	if err = s.repo.SaveRun(run); err != nil {
-		return nil, err
+	if saveErr := s.repo.SaveRun(run); saveErr != nil {
+		return run, saveErr
 	}
-	var payload any
-	if err = json.Unmarshal(data, &payload); err != nil {
-		payload = string(data)
-	}
-	return map[string]any{"runId": run.ID, "result": payload}, nil
+	return run, err
 }
 
 func (s *WorkflowService) PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error) {
@@ -257,17 +260,6 @@ func (s *WorkflowService) CancelRun(runID, userID int64) error {
 	return err
 }
 
-func (s *WorkflowService) RetryRun(ctx context.Context, runID, userID int64, memoryContext []MemoryReference) (any, error) {
-	run, err := s.repo.FindRunOwned(runID, userID)
-	if err != nil {
-		return nil, err
-	}
-	var input map[string]any
-	_ = json.Unmarshal([]byte(run.Input), &input)
-	prompt, _ := input["prompt"].(string)
-	return s.Run(ctx, run.WorkflowID, userID, prompt, memoryContext)
-}
-
 func (s *WorkflowService) ListApprovals(userID int64, status string) ([]model.WorkflowApproval, error) {
 	return s.repo.ListApprovals(userID, status)
 }
@@ -289,33 +281,28 @@ func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) e
 	var response struct {
 		Status  string `json:"status"`
 		Outputs struct {
-			Result any            `json:"result"`
-			Vars   map[string]any `json:"vars"`
+			Error string         `json:"error"`
+			Vars  map[string]any `json:"vars"`
 		} `json:"outputs"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return err
+	}
+	// A Legacy execution cannot pause. Only a top-level completed response
+	// confirms success. Node outputs may contain arbitrary user JSON.
+	run.Status = model.WorkflowRunStatusSucceeded
+	if response.Status != "completed" {
+		run.Status = model.WorkflowRunStatusFailed
+		run.ErrorMsg = response.Outputs.Error
+		if run.ErrorMsg == "" {
+			run.ErrorMsg = "工作流未成功完成"
+		}
 	}
 	for nodeID, output := range response.Outputs.Vars {
 		status := model.WorkflowRunStatusSuccess
 		nodeType := "node"
 		retryCount := 0
 		if outputMap, ok := output.(map[string]any); ok {
-			if rawStatus, ok := outputMap["status"].(string); ok && rawStatus != "" {
-				status = rawStatus
-				if rawStatus == model.WorkflowRunStatusApprovalRequired {
-					nodeType = "approval"
-					run.Status = model.WorkflowRunStatusApprovalRequired
-					if err := s.repo.CreateApproval(&model.WorkflowApproval{
-						RunID:      run.ID,
-						NodeID:     nodeID,
-						ApproverID: workflowInt64FromAny(outputMap["approver_id"]),
-						Status:     model.WorkflowApprovalStatusPending,
-					}); err != nil {
-						return err
-					}
-				}
-			}
 			retryCount = int(workflowInt64FromAny(outputMap["retry_count"]))
 		}
 		if err := s.repo.CreateRunStep(&model.WorkflowRunStep{
@@ -332,32 +319,6 @@ func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) e
 		})
 	}
 	return nil
-}
-
-func workflowStatusFromFastAPI(data []byte) string {
-	var response struct {
-		Status  string `json:"status"`
-		Outputs struct {
-			Vars map[string]any `json:"vars"`
-		} `json:"outputs"`
-	}
-	if err := json.Unmarshal(data, &response); err != nil {
-		return model.WorkflowRunStatusFailed
-	}
-	for _, output := range response.Outputs.Vars {
-		if outputMap, ok := output.(map[string]any); ok {
-			if outputMap["status"] == model.WorkflowRunStatusApprovalRequired {
-				return model.WorkflowRunStatusApprovalRequired
-			}
-			if outputMap["status"] == model.WorkflowRunStatusWaiting {
-				return model.WorkflowRunStatusWaiting
-			}
-		}
-	}
-	if response.Status == "completed" {
-		return model.WorkflowRunStatusSuccess
-	}
-	return model.WorkflowRunStatusFailed
 }
 
 func workflowMustJSON(value any) string {
@@ -498,6 +459,10 @@ func validateReliableWorkflowNode(node map[string]any) error {
 	child, ok := data["node"].(map[string]any)
 	if !ok {
 		return nil
+	}
+	switch workflowNodeType(child) {
+	case "approval", "wait":
+		return common.NewBizError(common.CodeBadRequest, "retry 不支持需要暂停的 approval 或 wait 节点")
 	}
 	return validateReliableWorkflowNode(child)
 }

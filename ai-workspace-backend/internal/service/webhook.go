@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 var WebhookSvc *WebhookService
 
 type WorkflowRunner interface {
-	Run(ctx context.Context, workflowID, userID int64, input string, memoryContext []MemoryReference) (any, error)
+	RunWebhook(ctx context.Context, workflowID, userID int64, input, key string) (*model.WorkflowRun, error)
 }
 
 type WebhookService struct {
@@ -103,21 +104,34 @@ func (s *WebhookService) Trigger(ctx context.Context, path, eventType, eventID s
 		}
 		return nil, err
 	}
-	normalized := normalizeWebhookInput(eventType, body)
-	result, err := s.workflow.Run(ctx, endpoint.TargetID, endpoint.CreateBy, normalized, nil)
-	if err != nil {
-		event.Status = model.WebhookEventStatusFailed
-		event.ErrorMsg = err.Error()
-		_ = s.repo.SaveEvent(event)
-		return nil, err
+	// Longer than the public 128-byte Idempotency-Key limit, within the 191-byte DB key.
+	// Match the event table's (endpoint_id, event_id) identity, even for identical payloads.
+	digest := sha512.Sum512([]byte(fmt.Sprintf("%d:%s", endpoint.ID, eventID)))
+	key := "webhook:" + hex.EncodeToString(digest[:])
+	run, runErr := s.workflow.RunWebhook(ctx, endpoint.TargetID, endpoint.CreateBy, normalizeWebhookInput(eventType, body), key)
+	event.Status = model.WebhookEventStatusFailed
+	if run != nil {
+		event.RunID = run.ID
+		event.ErrorMsg = run.ErrorMsg
 	}
-	event.Status = model.WebhookEventStatusSuccess
-	if resultMap, ok := result.(map[string]any); ok {
-		event.RunID = workflowInt64FromAny(resultMap["runId"])
+	switch {
+	case runErr != nil:
+		event.ErrorMsg = runErr.Error()
+	case run == nil:
+		runErr = fmt.Errorf("工作流未返回运行记录")
+		event.ErrorMsg = runErr.Error()
+	case run.Status == model.WorkflowRunStatusSucceeded:
+		event.Status = model.WebhookEventStatusSuccess
+	case event.ErrorMsg == "":
+		event.ErrorMsg = "工作流未成功完成: " + run.Status
 	}
 	if err := s.repo.SaveEvent(event); err != nil {
 		return nil, err
 	}
+	if runErr != nil {
+		return nil, runErr
+	}
+	result := map[string]any{"runId": run.ID, "result": json.RawMessage(run.Output)}
 	return &WebhookTriggerResult{Event: *event, Result: result}, nil
 }
 

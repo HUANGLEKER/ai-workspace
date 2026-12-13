@@ -36,3 +36,11 @@
 Redis 限流故障可 fail-open；MeiliSearch、rerank、Neo4j、OCR 等可选增强按各自策略降级。主 LLM/Embedding/ChromaDB 的主流程错误必须显式失败。审计或用量日志保存失败不能掩盖原业务结果。
 
 所有修改沿“UI/API → route/handler → service → repository/Runtime → 响应消费者”核对。涉及 schema 同步 migration 与 init.sql；涉及 SSE 同步两层 nginx；涉及配置同步示例与 Compose。更多约束见 [根代理指南](../AGENTS.md)。
+
+## 执行结果与索引发布
+
+- Workflow 可靠执行器在顶层审批处保存检查点。可靠模式的 Go 与 Python 校验都拒绝 retry 内的审批和等待。同步 Webhook 与 Evaluation 在执行前拒绝含审批的图，避免已产生副作用后才发现无法暂停。
+- Webhook 继续同步应答。事件以 endpoint 和事件 ID 去重，运行使用这对值派生的独立幂等键。重复事件返回冲突，流程业务失败时 event.status 为 FAILED。运行遇到不确定的网络结果时保留 UNKNOWN，先核实实际副作用。事件接收和运行收尾是独立写入，进程异常退出后需对账。
+- Agent、Team、Evaluation、Webhook 和可靠 Workflow 统一使用单次执行客户端 PostForDataOnce。禁止因重定向、传输异常或 502/503/504 重发整轮执行。此限制不替代外部系统自身的幂等机制。
+- Agent 流必须收到非空 answer 和 DONE 才能成功。流内错误、取消和截断均保留已有输出并记 FAILED。用量有缺失时计为未知。Chat/RAG 回答保存 replyToMessageId，回退前在会话锁内核对原问题及受影响范围，避免误删更早回合的迟到回答。
+- 图片识别无结果、零切片或响应中版本与切片引用不一致时构建失败，旧 active_version 继续服务。Meilisearch 使用独立主键，引用和 RRF 保留原 chunk_id。Chroma 查询按命中项自身的版本过滤，只有实际缺少字段的旧切片可作为 v1。阻塞查询在线程池执行。

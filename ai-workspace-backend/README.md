@@ -52,7 +52,7 @@ Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 mo
 
 Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
 
-数据库更新需显式迁移 000015_nullable_llm_usage，详见迁移与部署文档。
+既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
 
 工作流持久化统一写入合法 JSON：未初始化的定义和检查点使用 `{}`，尚无输入或结果使用 JSON `null`（API 的 JSON 文本字段仍为字符串）。此规则覆盖可靠执行、旧同步执行与步骤更新，避免 MySQL 拒绝空字符串。
 
@@ -63,3 +63,7 @@ MySQL JSON 会重排定义快照的格式；Gateway 在内部执行请求中恢�
 Agent 内部请求的空 memory_context 统一为 `[]`，适用于普通/流式 Agent、Team、Evaluation 和 Workflow，保持 Runtime 列表契约。
 
 调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。
+
+## 执行可靠性与迁移
+
+先应用 [000016_conversation_reply_link](migrations/000016_conversation_reply_link.up.sql)。Chat/RAG 回复持久化原问题 ID，禁止猜测历史归属。Agent 的 SSE 终态同时决定运行状态和调用日志。Agent、Team、评测与工作流执行均经 ExecutionCaller 单次投递。Webhook 保留同步响应和按 endpoint 去重，运行键与公开运行键分离。构建结果须通过文档 ID、切片计数、版本和引用校验后才可切换索引。详见 [架构说明](../docs/architecture.md#执行结果与索引发布)。

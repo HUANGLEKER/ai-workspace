@@ -31,9 +31,7 @@ var workflowOperationTypes = []string{
 	model.WorkflowOperationRunWake,
 }
 
-type WorkflowRuntimeCaller interface {
-	PostForDataOnce(ctx context.Context, path string, body any) (json.RawMessage, error)
-}
+type WorkflowRuntimeCaller = ExecutionCaller
 
 type WorkflowAsyncOperationConsumer struct {
 	operations    repository.AsyncOperationRepository

@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -39,6 +40,9 @@ class MeiliClientTests(unittest.IsolatedAsyncioTestCase):
 
         async def fake_post(url, **_kwargs):
             if url.endswith("/documents"):
+                document = _kwargs["json"][0]
+                self.assertRegex(document["id"], r"^[A-Za-z0-9_-]+$")
+                self.assertEqual(document["chunk_id"], "doc1:2:0")
                 return _Response({"taskUid": 9})
             return _Response()
 
@@ -48,7 +52,6 @@ class MeiliClientTests(unittest.IsolatedAsyncioTestCase):
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=None)
         chunk = meili_client.MeiliChunk(
-            id="doc1:2:0",
             kb_id="kb1",
             document_id="doc1",
             chunk_id="doc1:2:0",
@@ -89,7 +92,6 @@ class MeiliClientTests(unittest.IsolatedAsyncioTestCase):
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=None)
         chunk = meili_client.MeiliChunk(
-            id="doc1:2:0",
             kb_id="kb1",
             document_id="doc1",
             chunk_id="doc1:2:0",
@@ -134,7 +136,6 @@ class MeiliClientTests(unittest.IsolatedAsyncioTestCase):
 
         chunks = [
             meili_client.MeiliChunk(
-                id="doc1_0",
                 kb_id="kb1",
                 document_id="doc1",
                 chunk_id="doc1_0",
@@ -149,7 +150,11 @@ class MeiliClientTests(unittest.IsolatedAsyncioTestCase):
 
         document_calls = [call for call in post_calls if call[0].endswith("/documents")]
         self.assertEqual(len(document_calls), 1)
-        self.assertEqual(document_calls[0][1]["json"][0]["id"], "doc1_0")
+        self.assertEqual(document_calls[0][1]["json"][0]["id"], chunks[0].id)
+        self.assertEqual(document_calls[0][1]["json"][0]["chunk_id"], "doc1_0")
+        self.assertEqual(chunks[0].id, replace(chunks[0], operation_id="new", fencing_token=2).id)
+        self.assertNotEqual(chunks[0].id, replace(chunks[0], kb_id="other").id)
+        self.assertNotEqual(chunks[0].id, replace(chunks[0], chunk_id="doc1:2:0").id)
         self.assertEqual(document_calls[0][1]["json"][0]["kb_id"], "kb1")
         self.assertTrue(any(call[0].endswith("/filterable-attributes") for call in put_calls))
         self.assertTrue(any(call[0].endswith("/searchable-attributes") for call in put_calls))

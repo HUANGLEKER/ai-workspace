@@ -105,6 +105,7 @@ func TestKBAndWorkflowConsumersShareLifecycleWithoutClaimingEachOthersOperations
 	kbService := NewKBService(db, kbAI, &fakeStore{})
 	kb := mustCreateKB(t, kbService, userA)
 	document := mustCreateDoc(t, kbService, kb.ID, model.DocStatusPending)
+	kbAI.postData = successfulBuild(document)
 	payload, err := json.Marshal(map[string]any{
 		"document_id":    strconv.FormatInt(document.ID, 10),
 		"kb_id":          strconv.FormatInt(kb.ID, 10),

@@ -35,11 +35,11 @@ type evalService struct {
 	agents            *AgentService
 	models            repository.ChatRepository
 	repo              repository.EvalRepository
-	caller            RunCaller
+	caller            ExecutionCaller
 	workflowResources *workflowResourceResolver
 }
 
-func NewEvalService(db *gorm.DB, caller RunCaller) EvalService {
+func NewEvalService(db *gorm.DB, caller ExecutionCaller) EvalService {
 	return &evalService{
 		workflowResources: newWorkflowResourceResolver(db),
 		prompts:           repository.NewOwnedRepository[model.Prompt](db), workflows: repository.NewOwnedRepository[model.Workflow](db), kbs: repository.NewKBRepository(db), agents: NewAgentService(db, caller), models: repository.NewChatRepository(db),
@@ -157,7 +157,7 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 		}()
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evaluationTimeout)
 		defer cancel()
-		resBytes, callErr := s.caller.PostForData(runCtx, "/eval/run", req)
+		resBytes, callErr := s.caller.PostForDataOnce(runCtx, "/eval/run", req)
 		if callErr != nil {
 			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"fastapi error"}`)
 			return

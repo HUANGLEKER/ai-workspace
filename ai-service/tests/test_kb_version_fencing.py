@@ -72,6 +72,28 @@ class KBVersionFencingModelTests(unittest.TestCase):
 
 
 class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_ocr_build_fails_before_any_index_mutation(self):
+        req = EmbeddingBuildRequest(
+            kb_id="7", document_id="42", file_path="kb/x", file_name="x.png",
+            operation_id="123", content_version=2, fencing_token=4,
+        )
+        for loaded in ([], [LoadedSegment(content="  ", metadata={})]):
+            with (
+                self.subTest(loaded=loaded),
+                patch("app.embedding.service.get_embeddings"),
+                patch("app.embedding.service._load_document", return_value=loaded),
+                patch("app.embedding.service.get_or_create_collection") as collection,
+                patch("app.embedding.service.delete_by_document_version") as delete_vector,
+                patch("app.embedding.service.delete_keyword_by_document_version") as delete_keyword,
+                patch("app.embedding.service.build_graph_store_from_settings") as graph_store,
+            ):
+                with self.assertRaisesRegex(ValueError, "切片"):
+                    await build_embedding(req)
+                collection.assert_not_called()
+                delete_vector.assert_not_called()
+                delete_keyword.assert_not_called()
+                graph_store.assert_not_called()
+
     async def test_document_delete_cleans_all_versions_in_required_stores(self):
         from app.embedding.router import delete
 
@@ -182,6 +204,9 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metadata["operation_id"], "123")
         self.assertEqual(metadata["fencing_token"], 4)
         keyword_chunk = keyword_upsert.await_args.args[0][0]
+        self.assertRegex(keyword_chunk.id, r"^[A-Za-z0-9_-]+$")
+        self.assertEqual(keyword_chunk.chunk_id, "42:2:0")
+        self.assertEqual(keyword_chunk.chunk_id, metadata["chunk_id"])
         self.assertEqual(keyword_chunk.content_version, 2)
         self.assertEqual(keyword_chunk.operation_id, "123")
         self.assertEqual(keyword_chunk.fencing_token, 4)

@@ -1,0 +1,106 @@
+package handler
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	"github.com/aiworkspace/backend/internal/config"
+	"github.com/aiworkspace/backend/internal/middleware"
+	"github.com/aiworkspace/backend/internal/model"
+	"github.com/aiworkspace/backend/internal/service"
+)
+
+func TestAgentStreamTerminalState(t *testing.T) {
+	const partial = `data: {"type":"step","step":{"type":"llm","content":"partial"}}`
+	const answer = `data: {"type":"answer","output":"final"}`
+	const usage = `data: {"type":"usage","prompt_tokens":3,"completion_tokens":1}`
+	const unknown = `data: {"type":"usage","prompt_tokens":null,"completion_tokens":null}`
+	const failure = `data: {"type":"error","error":"failed"}`
+	const done = "data: [DONE]"
+	for _, tc := range []struct {
+		name           string
+		lines          []string
+		status, output string
+		known          bool
+	}{
+		{"success", []string{usage, answer, done}, "SUCCESS", "final", true},
+		{"mixed usage", []string{usage, unknown, answer, done}, "SUCCESS", "final", false},
+		{"provider failed", []string{partial, failure, done}, "FAILED", "partial", false},
+		{"no answer", []string{partial, done}, "FAILED", "partial", false},
+		{"truncated", []string{answer}, "FAILED", "final", false},
+		{"cancel", []string{partial}, "FAILED", "partial", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, _ := db.DB()
+			defer conn.Close()
+			if err = db.AutoMigrate(&model.Agent{}, &model.AgentStreamRun{}, &model.LLMCallLog{}, &model.ModelPrice{}); err != nil {
+				t.Fatal(err)
+			}
+			a := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 7}, Name: "test", Tools: "[]", McpServers: "[]", Enabled: 1}
+			if err = db.Create(&a).Error; err != nil {
+				t.Fatal(err)
+			}
+			oldAgent, oldObs, oldConfig, oldStream := service.AgentSvc, service.ObservabilitySvc, config.Global, streamConversation
+			defer func() {
+				service.AgentSvc, service.ObservabilitySvc, config.Global, streamConversation = oldAgent, oldObs, oldConfig, oldStream
+			}()
+			service.AgentSvc = service.NewAgentService(db, nil)
+			service.ObservabilitySvc = service.NewObservabilityService(db)
+			config.Global = &config.Config{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			streamConversation = func(_ context.Context, path string, body any, send func(string) error) error {
+				for _, line := range tc.lines {
+					if err := send(line); err != nil {
+						return err
+					}
+				}
+				if tc.name == "cancel" {
+					cancel()
+					return context.Canceled
+				}
+				return nil
+			}
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Params = gin.Params{{Key: "id", Value: "1"}}
+			c.Set(middleware.CtxUserID, int64(7))
+			c.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"input":"hello"}`)).WithContext(ctx)
+			RunAgentStream(c)
+			var run model.AgentStreamRun
+			var log model.LLMCallLog
+			if err = db.First(&run).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err = db.First(&log).Error; err != nil {
+				t.Fatal(err)
+			}
+			if run.Status != tc.status || run.Output != tc.output || log.Status != tc.status || log.ErrorMsg != run.ErrorMsg || (log.TotalTokens != nil) != tc.known {
+				t.Fatalf("run=%+v log=%+v", run, log)
+			}
+			if tc.status == "FAILED" && run.ErrorMsg == "" {
+				t.Fatal("missing run error")
+			}
+			if tc.name != "cancel" {
+				out := w.Body.String()
+				expectedErrors := 0
+				if tc.status == "FAILED" {
+					expectedErrors = 1
+				}
+				if strings.Count(out, done) != 1 || !strings.HasSuffix(out, done+"\n\n") || strings.Count(out, `"error":`) != expectedErrors {
+					t.Fatal(out)
+				}
+			}
+		})
+	}
+}

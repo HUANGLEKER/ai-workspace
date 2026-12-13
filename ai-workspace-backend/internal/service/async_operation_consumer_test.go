@@ -21,6 +21,7 @@ func TestKBAsyncOperationConsumerBuildsDocumentAndFinishesOperation(t *testing.T
 	svc := NewKBService(db, ai, store)
 	kb := mustCreateKB(t, svc, userA)
 	doc := mustCreateDoc(t, svc, kb.ID, model.DocStatusPending)
+	ai.postData = successfulBuild(doc)
 	payload, err := json.Marshal(map[string]any{
 		"document_id":    strconv.FormatInt(doc.ID, 10),
 		"kb_id":          strconv.FormatInt(kb.ID, 10),

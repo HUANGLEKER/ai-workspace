@@ -126,7 +126,70 @@ class ChromaClientTests(unittest.TestCase):
         sources = query_active_versions("7", [0.1], {"42": 1}, 4)
 
         self.assertEqual([source.chunk_id for source in sources], ["42:1:0", "42_0"])
-        self.assertEqual(collection.query.call_args.kwargs["n_results"], 3)
+        self.assertEqual(collection.query.call_args.kwargs["n_results"], 4)
+
+    def test_query_never_treats_a_concurrent_v2_hit_as_legacy(self):
+        collection = self.client.get_collection.return_value
+        collection.get.return_value = {
+            "ids": ["42:1:0"],
+            "metadatas": [{"document_id": "42", "content_version": 1}],
+        }
+        collection.query.return_value = {
+            "documents": [["unpublished"]],
+            "metadatas": [[{"document_id": "42", "chunk_id": "42:2:0", "content_version": 2}]],
+            "distances": [[0.1]],
+        }
+        self.assertEqual(query_active_versions("7", [0.1], {"42": 1}, 1), [])
+
+    def test_query_batch_v1_uses_bounded_top_k_without_full_metadata_scan(self):
+        collection = self.client.get_collection.return_value
+        collection.query.return_value = {
+            "documents": [["legacy", "current"]],
+            "metadatas": [[
+                {"document_id": "42", "chunk_id": "42_0"},
+                {"document_id": "43", "chunk_id": "43:1:0", "content_version": 1},
+            ]],
+            "distances": [[0.2, 0.1]],
+        }
+        sources = query_active_versions("7", [0.1], {"42": 1, "43": 1}, 2)
+        self.assertEqual([source.chunk_id for source in sources], ["43:1:0", "42_0"])
+        collection.get.assert_not_called()
+        collection.query.assert_called_once()
+        self.assertEqual(collection.query.call_args.kwargs["n_results"], 2)
+
+    def test_staged_v2_cannot_hide_nearest_legacy_hit(self):
+        collection = self.client.get_collection.return_value
+        collection.get.return_value = {
+            "ids": ["42_0", "42:2:0"],
+            "metadatas": [{"document_id": "42"}, {"document_id": "42", "content_version": 2}],
+        }
+        collection.query.side_effect = [
+            {
+                "documents": [["new"]],
+                "metadatas": [[{"document_id": "42", "chunk_id": "42:2:0", "content_version": 2}]],
+                "distances": [[0.1]],
+            },
+            {
+                "documents": [["legacy"]],
+                "metadatas": [[{"document_id": "42", "chunk_id": "42_0"}]],
+                "distances": [[0.2]],
+            },
+        ]
+        sources = query_active_versions("7", [0.1], {"42": 1}, 1)
+        self.assertEqual([source.chunk_id for source in sources], ["42_0"])
+        self.assertEqual(collection.query.call_args.kwargs["ids"], ["42_0"])
+
+    def test_strict_query_rechecks_returned_document_and_version(self):
+        self.client.get_collection.return_value.query.return_value = {
+            "documents": [["old", "unknown", "wrong document"]],
+            "metadatas": [[
+                {"document_id": "42", "chunk_id": "42:2:0", "content_version": 2},
+                {"document_id": "42", "chunk_id": "42_0"},
+                {"document_id": "43", "chunk_id": "43:3:0", "content_version": 3},
+            ]],
+            "distances": [[0.1, 0.2, 0.3]],
+        }
+        self.assertEqual(query_active_versions("7", [0.1], {"42": 3}, 4), [])
 
 
 if __name__ == "__main__":

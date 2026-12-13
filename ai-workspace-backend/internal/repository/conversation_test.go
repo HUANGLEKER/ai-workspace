@@ -1,9 +1,76 @@
 package repository
 
 import (
+	"fmt"
 	"github.com/aiworkspace/backend/internal/model"
 	"testing"
 )
+
+func TestConversationRewindRequiresExactQuestion(t *testing.T) {
+	for _, rag := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rag=%t", rag), func(t *testing.T) {
+			db := newRepoTestDB(t)
+			var sid int64
+			if rag {
+				s := model.RagSession{UserID: 7}
+				if err := db.Create(&s).Error; err != nil {
+					t.Fatal(err)
+				}
+				sid = s.ID
+			} else {
+				s := model.ChatSession{UserID: 7}
+				if err := db.Create(&s).Error; err != nil {
+					t.Fatal(err)
+				}
+				sid = s.ID
+			}
+			r := NewConversationRepository(db, rag)
+			begin := func(q string) int64 {
+				u, err := r.Begin(sid, 7, 0, q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return u.ID
+			}
+			finish := func(id int64) int64 {
+				a, err := r.Finish(sid, 7, id, "answer", "[]", 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a
+			}
+			a1 := finish(begin("first"))
+			u2 := begin("second")
+			a2 := finish(u2)
+			if err := r.Delete(sid, 7, u2); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Begin(sid, 7, a2, "first"); err == nil {
+				t.Fatal("orphan answer rewound a different turn")
+			}
+			var n int64
+			if err := db.Table(r.messages()).Where("session_id=? AND deleted=0", sid).Count(&n).Error; err != nil || n != 3 {
+				t.Fatalf("history changed: %d %v", n, err)
+			}
+			if err := db.Table(r.messages()).Where("id=?", a1).Update("reply_to_message_id", nil).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Begin(sid, 7, a1, ""); err == nil {
+				t.Fatal("ambiguous legacy answer accepted")
+			}
+			u3, u4 := begin("third"), begin("fourth")
+			a4 := finish(u4)
+			a3 := finish(u3)
+			if _, err := r.Begin(sid, 7, a4, ""); err == nil {
+				t.Fatal("would delete a late answer to an earlier question")
+			}
+			q, err := r.Begin(sid, 7, a3, "")
+			if err != nil || q.Content != "third" {
+				t.Fatalf("wrong question after reordered replies: %+v %v", q, err)
+			}
+		})
+	}
+}
 
 func TestConversationRewindAndDeleteAreOwnedAndPersistent(t *testing.T) {
 	db := newRepoTestDB(t)

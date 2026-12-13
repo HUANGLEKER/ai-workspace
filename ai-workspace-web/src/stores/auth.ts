@@ -6,23 +6,36 @@
  * 不在 Store 初始化时主动拉取——因为页面首次加载时路由守卫必然触发。
  */
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import type { UserInfo } from '@/types'
 import { getUserInfo } from '@/api/auth'
-import { resetUserScope, userEpoch } from './userScope'
+import { bindSession, resetUserScope, sessionToken, userEpoch } from './userScope'
 
 export const useAuthStore = defineStore('auth', () => {
   // 初始化时从 localStorage 恢复 token，支持刷新后保持登录
   const token = ref(localStorage.getItem('token') || '')
   const userInfo = ref<UserInfo | null>(null)
+  const sessionChanged = ref(false)
+
+  onScopeDispose(bindSession(stored => {
+    if (sessionChanged.value) return false
+    if (stored === token.value) return true
+    // 另一标签页已换号或登出。只清理本页，不能移除新账号的共享凭据。
+    sessionChanged.value = true
+    token.value = ''
+    userInfo.value = null
+    resetUserScope()
+    return false
+  }))
 
   const isLoggedIn = computed(() => !!token.value)
   // 后端 /auth/info 直接返回 isAdmin 布尔值，无需前端自行判断角色
   const isAdmin = computed(() => userInfo.value?.isAdmin ?? false)
 
   function setToken(newToken: string) {
-    token.value = newToken
+    if (sessionToken() === null) throw new Error('登录上下文已变更')
     localStorage.setItem('token', newToken)
+    token.value = newToken
   }
 
   function setUserInfo(info: UserInfo) {
@@ -46,11 +59,12 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
-    resetUserScope()
+    if (sessionToken() === null) return
+    localStorage.removeItem('token')
     token.value = ''
     userInfo.value = null
-    localStorage.removeItem('token')
+    resetUserScope()
   }
 
-  return { token, userInfo, isLoggedIn, isAdmin, setToken, setUserInfo, fetchUserInfo, refreshUserInfo, logout }
+  return { token, userInfo, isLoggedIn, isAdmin, sessionChanged, setToken, setUserInfo, fetchUserInfo, refreshUserInfo, logout }
 })

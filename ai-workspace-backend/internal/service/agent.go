@@ -19,11 +19,11 @@ type AgentService struct {
 	mcp    *MCPService
 	models repository.ChatRepository
 	repo   repository.AgentRepository
-	ai     RunCaller
+	ai     ExecutionCaller
 }
 
 // NewAgentService 构造服务
-func NewAgentService(db *gorm.DB, ai RunCaller) *AgentService {
+func NewAgentService(db *gorm.DB, ai ExecutionCaller) *AgentService {
 	return &AgentService{tools: NewToolService(db), mcp: NewMCPService(db), models: repository.NewChatRepository(db), repo: repository.NewAgentRepository(db), ai: ai}
 }
 
@@ -131,7 +131,7 @@ func (s *AgentService) Run(ctx context.Context, agentID, userID int64, input, se
 	if err != nil {
 		return nil, err
 	}
-	data, err := s.ai.PostForData(ctx, "/agent/run", body)
+	data, err := s.ai.PostForDataOnce(ctx, "/agent/run", body)
 	if err != nil {
 		return nil, err
 	}

@@ -244,6 +244,8 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         req.chunk_size,
         req.chunk_overlap,
     )
+    if not chunk_metas:
+        raise ValueError("文档未生成可用切片，请检查文件内容和 OCR 结果")
 
     collection = get_or_create_collection(req.kb_id)
     graph_store = build_graph_store_from_settings(settings)
@@ -342,7 +344,6 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         # 同步写入关键词索引；失败时降级为纯向量检索。
         keyword_chunks = [
             MeiliChunk(
-                id=batch[index].chunk_id,
                 kb_id=req.kb_id,
                 document_id=req.document_id,
                 chunk_id=batch[index].chunk_id,

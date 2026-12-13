@@ -147,13 +147,13 @@ async def _agent_events(req: AgentRunRequest):
         ai = await runnable.ainvoke(messages)
         messages.append(ai)
         usage = getattr(ai, "usage_metadata", None) or {}
-        if not usage:
+        if not all(isinstance(usage.get(key), int) and usage[key] >= 0 for key in ("input_tokens", "output_tokens")):
             yield ("usage_missing", None)
-        if usage:
+        else:
             yield ("usage", {
                 "prompt_tokens": int(usage.get("input_tokens") or 0),
                 "completion_tokens": int(usage.get("output_tokens") or 0),
-                "total_tokens": int(usage.get("total_tokens") or 0),
+                "total_tokens": usage["input_tokens"] + usage["output_tokens"],
             })
         if ai.content:
             output = ai.content if isinstance(ai.content, str) else str(ai.content)
@@ -209,16 +209,17 @@ async def run_agent_stream(req: AgentRunRequest):
         try:
             async for kind, payload in _agent_events(req):
                 if kind == "usage_missing":
-                    continue
-                if kind == "step":
+                    frame = {"type": "usage", "session_id": req.session_id,
+                             "prompt_tokens": None, "completion_tokens": None, "total_tokens": None}
+                elif kind == "step":
                     frame = {"type": "step", "session_id": req.session_id, "step": payload}
                 elif kind == "usage":
                     frame = {"type": "usage", "session_id": req.session_id, **payload}
                 else:
                     frame = {"type": "answer", "session_id": req.session_id, "output": payload}
                 yield f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
-        except Exception as e:  # noqa: BLE001 — 把运行期异常作为 error 帧下发，前端可提示
-            err = json.dumps({"type": "error", "session_id": req.session_id, "error": str(e)[:500]}, ensure_ascii=False)
+        except Exception:  # noqa: BLE001 — 不向客户端暴露 provider 异常详情
+            err = json.dumps({"type": "error", "session_id": req.session_id, "error": "Agent 执行失败"}, ensure_ascii=False)
             yield f"data: {err}\n\n"
         yield "data: [DONE]\n\n"
 

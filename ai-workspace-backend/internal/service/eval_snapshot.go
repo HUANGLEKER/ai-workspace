@@ -53,7 +53,7 @@ func (s *evalService) targetConfig(ctx context.Context, exp *model.EvalExperimen
 		if err != nil {
 			return nil, err
 		}
-		_, resources, err := s.workflowResources.resolve(ctx, w.Definition, w.Model, uid, "eval")
+		_, resources, err := s.workflowResources.resolveLegacy(ctx, w.Definition, w.Model, uid, "eval")
 		if err != nil {
 			return nil, err
 		}

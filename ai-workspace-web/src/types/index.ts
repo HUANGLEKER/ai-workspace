@@ -92,6 +92,8 @@ export interface ChatModel {
 export interface ChatMessage {
   id?: number
   sessionId?: number
+  /** 持久化的原提问 ID。历史记录没有明确关联时不可回退。 */
+  replyToMessageId?: number | null
   role: 'user' | 'assistant' | 'system'
   content: string
   tokenCount?: number | null

@@ -53,4 +53,10 @@ Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 mo
 
 Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
 
-数据库更新需显式迁移 000015_nullable_llm_usage，详见迁移与部署文档。
+既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
+
+## 执行与索引约束
+
+审批只允许由可靠运行的顶层节点处理。同步执行预检整张图，retry 内禁用 approval 和 wait。Agent SSE 的缺失 usage 以 null 表达，错误帧不包含 provider 异常详情。
+
+空切片在清理索引前失败。Meilisearch 的 id 是 kb_id、NUL 分隔符和原 chunk_id 的 SHA-256 十六进制摘要，业务 chunk_id 保持不变。历史缺失关键词索引的活动文档可经 Gateway 重新构建，可能产生 OCR 和 Embedding 费用。Chroma 优先分批取 top_k 并检查实际命中版本，未发布版本挤占旧版候选时按有效 ID 补查。

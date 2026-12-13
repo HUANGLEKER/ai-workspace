@@ -199,6 +199,44 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("wait-1", result.checkpoint.completed_nodes)
         self.assertIsNotNone(result.wake_at)
 
+    async def test_legacy_approval_is_rejected_before_any_node(self):
+        from app.evaluation.runner import TargetFailure, _invoke_workflow
+        from app.workflow import engine
+
+        approval = {"type": "approval", "data": {"approverId": 42}}
+        for gate in (
+            approval,
+            {"type": "parallel", "data": {"branches": [{"node": {
+                "type": "retry", "data": {"node": approval},
+            }}]}},
+        ):
+            definition = {
+                "nodes": [{"id": "before", "type": "transform"}, {"id": "gate", **gate},
+                          {"id": "after", "type": "transform"}],
+                "edges": [{"source": "before", "target": "gate"}, {"source": "gate", "target": "after"}],
+            }
+            with self.subTest(gate=gate), patch.object(engine, "_run_node", wraps=engine._run_node) as node:
+                with self.assertRaisesRegex(TargetFailure, "approval"):
+                    await _invoke_workflow(1, {}, {"definition": json.dumps(definition)})
+                node.assert_not_awaited()
+
+    async def test_reliable_retry_rejects_nested_pause_before_any_node(self):
+        from app.workflow import engine
+        from app.workflow.service import run_workflow
+
+        for kind in ("approval", "wait", "parallel"):
+            child = {"type": "retry", "data": {"node": {"data": {"kind": kind}}}}
+            definition = {
+                "nodes": [{"id": "before", "type": "transform"},
+                          {"id": "retry", "type": "retry", "data": {"node": child}}],
+                "edges": [{"source": "before", "target": "retry"}],
+            }
+            with self.subTest(kind=kind), patch.object(engine, "_run_node", wraps=engine._run_node) as node:
+                result = await run_workflow(self._reliable_request(definition))
+                self.assertEqual(result.status, "FAILED")
+                self.assertEqual(result.error.code, "UNSUPPORTED_CONTROL_FLOW")
+                node.assert_not_awaited()
+
     async def test_approval_stops_before_next_node(self):
         from app.workflow.service import run_workflow
 

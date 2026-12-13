@@ -2,11 +2,12 @@ package repository
 
 import (
 	"errors"
+	"strings"
+
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"strings"
 )
 
 // ConversationRepository owns history edits and fences replies from removed branches.
@@ -53,8 +54,25 @@ func (r *ConversationRepository) Begin(sid, uid, target int64, content string) (
 			if err := tx.Table(r.messages()).Where("id = ? AND session_id = ? AND role = ?", target, sid, "assistant").First(&assistant).Error; err != nil {
 				return common.ErrNotFound("message")
 			}
-			if err := tx.Table(r.messages()).Where("session_id = ? AND id < ? AND role = ?", sid, target, "user").Order("id DESC").First(&user).Error; err != nil {
-				return common.ErrNotFound("message")
+			// 显式绑定回答和原问题。顺序不能证明归属，尤其是单删或并发生成后。
+			if assistant.ReplyToMessageID == nil || *assistant.ReplyToMessageID >= target {
+				return common.ErrConflict("无法确定原问题，请新建一轮对话")
+			}
+			if err := tx.Table(r.messages()).Where("session_id = ? AND id = ? AND role = ?", sid, *assistant.ReplyToMessageID, "user").First(&user).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return common.ErrConflict("原问题已删除，无法重新生成")
+				}
+				return err
+			}
+			// 回退范围内若包含更早问题的迟到回答，不能按 ID 整段删除。
+			var crossing int64
+			if err := tx.Model(&model.ChatMessage{}).Table(r.messages()).
+				Where("session_id = ? AND id > ? AND role = ? AND (reply_to_message_id IS NULL OR reply_to_message_id < ?)", sid, user.ID, "assistant", user.ID).
+				Count(&crossing).Error; err != nil {
+				return err
+			}
+			if crossing > 0 {
+				return common.ErrConflict("回合交错或缺少原问题关联，无法安全回退")
 			}
 			content = user.Content
 			if err := tx.Table(r.messages()).Where("session_id = ? AND id >= ?", sid, user.ID).Delete(&model.ChatMessage{}).Error; err != nil {
@@ -86,12 +104,12 @@ func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources
 			return nil
 		}
 		if r.rag {
-			msg := model.RagMessage{SessionID: sid, Role: "assistant", Content: content, Sources: sources, TokenCount: model.NullableTokenCount(tokens)}
+			msg := model.RagMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, Sources: sources, TokenCount: model.NullableTokenCount(tokens)}
 			err := tx.Create(&msg).Error
 			id = msg.ID
 			return err
 		}
-		msg := model.ChatMessage{SessionID: sid, Role: "assistant", Content: content, TokenCount: model.NullableTokenCount(tokens)}
+		msg := model.ChatMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, TokenCount: model.NullableTokenCount(tokens)}
 		err := tx.Create(&msg).Error
 		id = msg.ID
 		return err

@@ -287,12 +287,18 @@ func TestKBServiceActiveDocumentVersionsReturnsRepositoryMap(t *testing.T) {
 	}
 }
 
+func successfulBuild(doc *model.KbDocument) json.RawMessage {
+	id := strconv.FormatInt(doc.ID, 10)
+	chunkID := id + ":" + strconv.FormatInt(doc.DesiredVersion, 10) + ":0"
+	return json.RawMessage(`{"document_id":"` + id + `","chunk_count":1,"status":"success","chunks":[{"document_id":"` + id + `","chunk_id":"` + chunkID + `","chunk_index":0}]}`)
+}
+
 // 嵌入成功路径：task RUNNING→SUCCESS，doc →DONE，调用了 /embedding/build
 func TestBuildEmbeddingSuccess(t *testing.T) {
 	s, ai, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
-	ai.postData = json.RawMessage(`{"document_id":"` + strconv.FormatInt(doc.ID, 10) + `","chunk_count":1,"status":"success"}`)
+	ai.postData = successfulBuild(doc)
 
 	s.buildEmbedding(doc)
 
@@ -314,7 +320,7 @@ func TestBuildEmbeddingSuccess(t *testing.T) {
 	}
 }
 
-func TestBuildEmbeddingMarksEmptyResponseAsIndexed(t *testing.T) {
+func TestBuildEmbeddingRejectsEmptyResponse(t *testing.T) {
 	s, ai, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
@@ -326,8 +332,77 @@ func TestBuildEmbeddingMarksEmptyResponseAsIndexed(t *testing.T) {
 	if err := kbDB(s).First(&gotDoc, doc.ID).Error; err != nil {
 		t.Fatalf("find document: %v", err)
 	}
-	if gotDoc.Status != model.DocStatusDone || gotDoc.IndexedVersion != gotDoc.DesiredVersion {
+	if gotDoc.Status != model.DocStatusFailed || gotDoc.IndexedVersion != 0 || gotDoc.ActiveVersion != 0 {
 		t.Fatalf("document status/version = %s/%d, desired=%d", gotDoc.Status, gotDoc.IndexedVersion, gotDoc.DesiredVersion)
+	}
+}
+
+func TestBuildEmbeddingRejectsInvalidRebuildWithoutLosingPreviousVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*embeddingBuildResponse)
+	}{
+		{"zero chunks", func(r *embeddingBuildResponse) { r.ChunkCount = 0; r.Chunks = nil }},
+		{"missing chunk", func(r *embeddingBuildResponse) { r.ChunkCount++ }},
+		{"failed", func(r *embeddingBuildResponse) { r.Status = "failed" }},
+		{"other document", func(r *embeddingBuildResponse) { r.DocumentID = "other" }},
+		{"wrong chunk document", func(r *embeddingBuildResponse) { r.Chunks[0].DocumentID = "other" }},
+		{"stale chunk", func(r *embeddingBuildResponse) { r.Chunks[0].ChunkID = r.DocumentID + ":1:0" }},
+		{"duplicate chunk", func(r *embeddingBuildResponse) { r.ChunkCount++; r.Chunks = append(r.Chunks, r.Chunks[0]) }},
+		{"invalid graph reference", func(r *embeddingBuildResponse) {
+			r.Entities = []embeddingGraphEntity{{DocumentID: r.DocumentID, ChunkID: "other"}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ai, _ := newKBSvc(t)
+			db := kbDB(s)
+			kb := mustCreateKB(t, s, userA)
+			doc := mustCreateDoc(t, s, kb.ID, model.DocStatusDone)
+			doc.ActiveVersion, doc.IndexedVersion = 1, 1
+			if err := db.Save(doc).Error; err != nil {
+				t.Fatal(err)
+			}
+			old := &model.KbChunkMetadata{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "old"}
+			if err := db.Create(old).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RebuildKB(kb.ID, userA); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.First(doc, doc.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			var response embeddingBuildResponse
+			if err := json.Unmarshal(successfulBuild(doc), &response); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&response)
+			data, err := json.Marshal(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ai.postData = data
+			if !NewKBAsyncOperationConsumer(db, s).ProcessNext(context.Background()) || ai.callCount() != 1 {
+				t.Fatal("rebuild was not dispatched")
+			}
+			if err := db.First(doc, doc.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if doc.Status != model.DocStatusFailed || doc.ActiveVersion != 1 || doc.IndexedVersion != 1 {
+				t.Fatalf("invalid response changed active index: %+v", doc)
+			}
+			var task model.KbChunkTask
+			if err := db.First(&task).Error; err != nil || task.TaskStatus != model.TaskStatusFailed || task.ErrorMsg == "" {
+				t.Fatalf("task=%+v error=%v", task, err)
+			}
+			if err := db.First(old, old.ID).Error; err != nil {
+				t.Fatalf("old metadata lost: %v", err)
+			}
+			var ops []model.AsyncOperation
+			if err := db.Find(&ops).Error; err != nil || len(ops) != 1 || ops[0].Status != model.AsyncOperationStatusFailed {
+				t.Fatalf("expected failed build and no GC: %+v err=%v", ops, err)
+			}
+		})
 	}
 }
 
@@ -341,7 +416,7 @@ func TestBuildEmbeddingPersistsEnterpriseRagMetadata(t *testing.T) {
 		"status":"success",
 		"chunks":[{
 			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
-			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0",
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `:1:0",
 			"chunk_index":0,
 			"file_name":"a.txt",
 			"page_no":2,
@@ -357,14 +432,14 @@ func TestBuildEmbeddingPersistsEnterpriseRagMetadata(t *testing.T) {
 			"name":"Alpha",
 			"entity_type":"term",
 			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
-			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0"
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `:1:0"
 		}],
 		"relations":[{
 			"source":"Alpha",
 			"target":"Beta",
 			"relation_type":"co_occurs",
 			"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
-			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `_0"
+			"chunk_id":"` + strconv.FormatInt(doc.ID, 10) + `:1:0"
 		}]
 	}`)
 
@@ -381,7 +456,7 @@ func TestBuildEmbeddingPersistsEnterpriseRagMetadata(t *testing.T) {
 	if err := kbDB(s).Where("document_id = ?", doc.ID).First(&entity).Error; err != nil {
 		t.Fatalf("应保存 entity: %v", err)
 	}
-	if entity.Name != "Alpha" || entity.ChunkID != strconv.FormatInt(doc.ID, 10)+"_0" {
+	if entity.Name != "Alpha" || entity.ChunkID != strconv.FormatInt(doc.ID, 10)+":1:0" {
 		t.Fatalf("entity 字段错误: %+v", entity)
 	}
 	var relation model.KbRelation
@@ -397,10 +472,7 @@ func TestBuildEmbeddingDoesNotPersistStaleVersionMetadata(t *testing.T) {
 	s, ai, _ := newKBSvc(t)
 	kb := mustCreateKB(t, s, userA)
 	doc := mustCreateDoc(t, s, kb.ID, model.DocStatusPending)
-	ai.postData = json.RawMessage(`{
-		"document_id":"` + strconv.FormatInt(doc.ID, 10) + `",
-		"chunks":[{"chunk_id":"stale","chunk_index":0,"file_name":"a.txt"}]
-	}`)
+	ai.postData = successfulBuild(doc)
 	release := make(chan struct{})
 	ai.sendBlock = release
 

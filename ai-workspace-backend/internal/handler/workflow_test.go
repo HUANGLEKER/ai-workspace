@@ -43,7 +43,7 @@ func (f *workflowHandlerMemoryCaller) SendMethod(context.Context, string, string
 	return nil
 }
 
-func (f *workflowHandlerRunCaller) PostForData(context.Context, string, any) (json.RawMessage, error) {
+func (f *workflowHandlerRunCaller) PostForDataOnce(context.Context, string, any) (json.RawMessage, error) {
 	f.calls++
 	return nil, fmt.Errorf("unexpected Runtime call")
 }

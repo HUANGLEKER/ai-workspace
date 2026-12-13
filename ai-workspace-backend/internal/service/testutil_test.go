@@ -129,6 +129,10 @@ func (f *fakeAI) PostForData(ctx context.Context, path string, body any) (json.R
 	return f.postForData(ctx, path, body)
 }
 
+func (f *fakeAI) PostForDataOnce(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	return f.postForData(ctx, path, body)
+}
+
 func (f *fakeAI) PostForDataWithTimeout(ctx context.Context, path string, body any, _ time.Duration) (json.RawMessage, error) {
 	return f.postForData(ctx, path, body)
 }

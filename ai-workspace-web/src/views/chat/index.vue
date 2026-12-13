@@ -67,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { createConversationRun } from '@/composables/conversationRun'
+import { createConversationRun, regenerationTarget, bindTurnIds } from '@/composables/conversationRun'
 import { deleteChatMessage as deletePersistedMessage } from '@/api/chat'
 /**
  * AI 对话页
@@ -130,7 +130,7 @@ const usage = ref<TokenUsage | null>(null)
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
   useStreamingMarkdown((t) => artifact.sync(t))
 const conversationRun = createConversationRun(() => currentSession.value?.id)
-let assistantMessageId: number | undefined
+let assistantBinding: ReturnType<typeof bindTurnIds>
 let streamActive = () => false
 let fadeTimer: ReturnType<typeof setTimeout> | null = null
 const CARET_FADE_MS = 300
@@ -142,8 +142,17 @@ function scheduleScroll() {
   messagesRef.value?.scheduleScroll()
 }
 
-function finalizeStream(finalText: string) {
-  const active = streamActive, messageId = assistantMessageId
+function finalizeStream(finalText: string, regenerateMessageId?: number) {
+  const active = streamActive, binding = assistantBinding
+  if (regenerateMessageId && !binding && currentSession.value) {
+    // 即使没有收到 message_ids，服务端也可能已完成回退。
+    void chatStore.selectSession(currentSession.value, {
+      targetId: regenerateMessageId,
+      partial: finalText ? { role: 'assistant', content: finalText } : undefined
+    }).then(() => { if (active()) scrollToBottom() })
+    cancelFade()
+    return
+  }
   if (!finalText) {
     caretFading.value = false
     resetStream()
@@ -155,7 +164,7 @@ function finalizeStream(finalText: string) {
     fadeTimer = null
     if (!active()) return
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ id: messageId, role: 'assistant', content: finalText })
+    messages.value.push({ ...binding, role: 'assistant', content: finalText })
     caretFading.value = false
     resetStream()
     thinkingState.reset()
@@ -300,7 +309,7 @@ async function handleSend() {
   if (caretFading.value && streamText.value) {
     if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null }
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ id: assistantMessageId, role: 'assistant', content: streamText.value })
+    messages.value.push({ ...assistantBinding, role: 'assistant', content: streamText.value })
     caretFading.value = false
     resetStream()
   }
@@ -308,12 +317,13 @@ async function handleSend() {
   inputText.value = ''
   messages.value.push({ role: 'user', content })
   void scrollToBottom()
-  streamReply(content)
+  streamReply(messages.value[messages.value.length - 1])
 }
 
 /** 启动一轮流式回复（发送新消息与「重新生成」共用） */
-function streamReply(content: string, regenerateMessageId?: number) {
+function streamReply(user: ChatMessage, regenerateMessageId?: number) {
   if (!currentSession.value) return
+  const content = user.content
   streaming.value = true
   usage.value = null
   memoryRefs.value = []
@@ -323,7 +333,7 @@ function streamReply(content: string, regenerateMessageId?: number) {
   let firstToken = true
   const run = conversationRun.start(currentSession.value.id)
   streamActive = run.active
-  assistantMessageId = undefined
+  assistantBinding = undefined
 
   sendMessageStream(
     currentSession.value.id,
@@ -342,13 +352,13 @@ function streamReply(content: string, regenerateMessageId?: number) {
       streaming.value = false
       thinkingState.finish()
       artifact.sync(finalText)
-      finalizeStream(finalText)
+      finalizeStream(finalText, regenerateMessageId)
     },
     (err) => {
       streaming.value = false
       flushStream()
       thinkingState.finish()
-      finalizeStream(streamText.value)
+      finalizeStream(streamText.value, regenerateMessageId)
       toast.error('发送失败：' + err)
     },
     run.signal,
@@ -363,9 +373,7 @@ function streamReply(content: string, regenerateMessageId?: number) {
       regenerateMessageId,
       isActive: run.active,
       onMessageIds: (ids: { userId: number; assistantId: number }) => {
-        assistantMessageId = ids.assistantId
-        const lastUser = [...messages.value].reverse().find(m => m.role === 'user')
-        if (lastUser) lastUser.id = ids.userId
+        assistantBinding = bindTurnIds(messages.value, user, ids)
       },
       webSearch: webSearch.value,
       useMemory: useMemory.value,
@@ -420,21 +428,15 @@ async function copyMessage(msg: ChatMessage) {
 
 function regenerateMessage(idx: number) {
   if (messagesLoading.value || streaming.value || caretFading.value) return
-  const target = messages.value[idx]
-  if (!target || target.role !== 'assistant') return
-  if (!target.id) { toast.warning('请重新加载会话后重试'); return }
-  let userIdx = idx - 1
-  while (userIdx >= 0 && messages.value[userIdx].role !== 'user') userIdx--
-  if (userIdx < 0) return
-  const prompt = messages.value[userIdx].content
-  messages.value = messages.value.slice(0, userIdx + 1)
+  const target = regenerationTarget(messages.value, idx)
+  if (!target) { toast.warning('缺少原问题，无法重新生成'); return }
   noAnimateIdx.value = -1
   scrollToBottom()
-  streamReply(prompt, target.id)
+  streamReply(target.user, target.assistantId)
 }
 
 async function deleteMessage(idx: number) {
-  if (streaming.value || caretFading.value) return
+  if (messagesLoading.value || streaming.value || caretFading.value) return
   const message = messages.value[idx], session = currentSession.value
   if (!session || !message?.id) { toast.warning('请重新加载会话后重试'); return }
   try {

@@ -26,6 +26,7 @@
 import { ref } from 'vue'
 import { Upload } from 'lucide-vue-next'
 import AppButton from './AppButton.vue'
+import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 
 const props = defineProps<{
   action: string
@@ -48,24 +49,29 @@ async function onPick(e: Event) {
   if (!files.length) return
 
   uploading.value = true
+  const epoch = userEpoch()
   try {
     for (const file of files) {
+      if (!sessionCurrent(epoch)) return
       if (props.beforeUpload && !props.beforeUpload(file)) continue
       const form = new FormData()
       form.append('file', file)
       for (const [k, v] of Object.entries(props.data || {})) form.append(k, String(v))
       try {
+        const token = sessionToken()
+        if (token === null) return
         const res = await fetch(props.action, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
+          signal: userSignal(),
+          headers: { Authorization: `Bearer ${token}` },
           body: form
         })
         if (!res.ok) throw new Error(String(res.status))
         // 部分调用方需要后端返回体（如头像上传拿 presigned URL）；非 JSON 时回退 undefined
         const body = await res.json().catch(() => undefined)
-        emit('success', file, body)
+        if (sessionCurrent(epoch)) emit('success', file, body)
       } catch {
-        emit('error', file)
+        if (sessionCurrent(epoch)) emit('error', file)
       }
     }
   } finally {

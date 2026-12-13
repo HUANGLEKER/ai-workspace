@@ -57,18 +57,25 @@ def _active_where(batch: list[tuple[str, int]]) -> dict:
     return pairs[0] if len(pairs) == 1 else {"$or": pairs}
 
 
+def _is_active(metadata: dict, versions: dict[str, int]) -> bool:
+    # 仅旧版切片实际缺少版本字段时视为 v1。不能用另一轮查询的快照猜测版本。
+    version = metadata.get("content_version", 1)
+    return type(version) is int and versions.get(str(metadata.get("document_id", ""))) == version
+
+
 def _query_sources(
     collection: Collection,
     query_embedding: list[float],
     n_results: int,
     where: dict,
-) -> list[SourceDocument]:
-    if n_results <= 0:
-        return []
+    versions: dict[str, int],
+    ids: list[str] | None = None,
+) -> tuple[list[SourceDocument], bool]:
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=n_results,
         where=where,
+        ids=ids,
         include=["documents", "metadatas", "distances"],
     )
     documents = (results.get("documents") or [[]])[0]
@@ -82,6 +89,8 @@ def _query_sources(
         strict=True,
     ):
         metadata = metadata or {}
+        if not _is_active(metadata, versions):
+            continue
         sources.append(
             SourceDocument(
                 document_id=str(metadata.get("document_id", "")),
@@ -99,7 +108,8 @@ def _query_sources(
                 source_kind=str(metadata.get("source_kind") or "text"),
             )
         )
-    return sources
+    # 候选被未发布的重建版本挤出 top_k 时，才需要额外定位可读的 legacy 切片。
+    return sources, len(documents) == n_results and len(sources) < n_results
 
 
 def query_active_versions(
@@ -120,36 +130,31 @@ def query_active_versions(
     strict = [(document_id, version) for document_id, version in active_versions.items() if version > 1]
     for start in range(0, len(strict), batch_size):
         batch = strict[start:start + batch_size]
-        sources.extend(
-            _query_sources(collection, query_embedding, top_k, _active_where(batch))
-        )
+        hits, _ = _query_sources(collection, query_embedding, top_k, _active_where(batch), dict(batch))
+        sources.extend(hits)
 
-    for document_id, version in active_versions.items():
-        if version != 1:
+    legacy = [document_id for document_id, version in active_versions.items() if version == 1]
+    for start in range(0, len(legacy), batch_size):
+        documents = legacy[start:start + batch_size]
+        versions = dict.fromkeys(documents, 1)
+        where = {"document_id": {"$in": documents}}
+        hits, truncated = _query_sources(collection, query_embedding, top_k, where, versions)
+        if not truncated:
+            sources.extend(hits)
             continue
-        found = collection.get(
-            where={"document_id": document_id},
-            include=["metadatas"],
-        )
-        candidate_count = len(found.get("ids", []))
-        legacy_sources = _query_sources(
-            collection,
-            query_embedding,
-            candidate_count,
-            {"document_id": {"$eq": document_id}},
-        )
-        metadata_by_id = dict(
-            zip(
-                found.get("ids", []),
-                found.get("metadatas", []),
-                strict=True,
+        # Chroma 无法直接过滤缺失字段。仅在重建挤占候选时按 ID 补查，
+        # 每批仍只拉取 top_k 篇正文，并再次验证 query 返回的版本。
+        found = collection.get(where=where, include=["metadatas"])
+        ids = [
+            chunk_id for chunk_id, metadata in zip(found["ids"], found["metadatas"], strict=True)
+            if _is_active(metadata or {}, versions)
+        ]
+        for offset in range(0, len(ids), 1000):
+            candidates = ids[offset:offset + 1000]
+            hits, _ = _query_sources(
+                collection, query_embedding, min(top_k, len(candidates)), where, versions, candidates
             )
-        )
-        sources.extend(
-            source
-            for source in legacy_sources
-            if (metadata_by_id.get(source.chunk_id) or {}).get("content_version") in (None, 1)
-        )
+            sources.extend(hits)
 
     sources.sort(key=lambda source: source.score, reverse=True)
     return sources[:top_k]

@@ -11,6 +11,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose } from 'vue'
 import { onUserReset, userEpoch } from './userScope'
+import { recoveredHistory, type RewindRecovery } from '@/composables/conversationRun'
 import type { RagSession, ChatMessage, ChatModel, KnowledgeBase } from '@/types'
 import { listModels } from '@/api/chat'
 import {
@@ -74,17 +75,17 @@ export const useRagStore = defineStore('rag', () => {
 
   /** 加载当前知识库下的问答会话列表 */
   async function loadSessions() {
-    const version = ++sessionsVersion, epoch = userEpoch()
-    const active = () => version === sessionsVersion && epoch === userEpoch()
-    if (!selectedKbId.value) {
+    const version = ++sessionsVersion, epoch = userEpoch(), kbId = selectedKbId.value
+    const active = () => version === sessionsVersion && epoch === userEpoch() && selectedKbId.value === kbId
+    if (!kbId) {
       sessionsLoading.value = false
       sessions.value = []
       return
     }
     sessionsLoading.value = true
     try {
-      const result = await listRagSessions(selectedKbId.value)
-      if (active()) sessions.value = result
+      const result = await listRagSessions(kbId)
+      if (active()) sessions.value = result.filter(s => s.kbId === kbId)
     } catch {
       if (active()) sessions.value = []
     } finally {
@@ -97,23 +98,26 @@ export const useRagStore = defineStore('rag', () => {
     historyVersion++
     messagesLoading.value = false
     selectedKbId.value = kbId
+    sessions.value = []
     currentSession.value = null
     messages.value = []
     await loadSessions()
   }
 
   /** 切换当前会话并加载其消息历史 */
-  async function selectSession(session: RagSession) {
+  async function selectSession(session: RagSession, recovery?: RewindRecovery) {
+    if (!selectedKbId.value || session.kbId !== selectedKbId.value) return
     const version = ++historyVersion, epoch = userEpoch()
-    const active = () => version === historyVersion && epoch === userEpoch() && currentSession.value?.id === session.id
+    const active = () => version === historyVersion && epoch === userEpoch() &&
+      currentSession.value?.id === session.id && selectedKbId.value === session.kbId
     currentSession.value = session
     messagesLoading.value = true
-    messages.value = []
+    if (!recovery) messages.value = []
     try {
       const result = await listRagMessages(session.id)
-      if (active()) messages.value = result
+      if (active()) messages.value = recoveredHistory(result, recovery)
     } catch {
-      if (active()) messages.value = []
+      if (active()) messages.value = recoveredHistory(messages.value, recovery)
     } finally {
       if (active()) messagesLoading.value = false
     }
@@ -129,7 +133,7 @@ export const useRagStore = defineStore('rag', () => {
       title: '新问答',
       modelName: selectedModel.value
     })
-    if (epoch !== userEpoch() || kbId !== selectedKbId.value) throw new Error('会话上下文已变更')
+    if (epoch !== userEpoch() || kbId !== selectedKbId.value || session.kbId !== kbId) throw new Error('会话上下文已变更')
     sessions.value.unshift(session)
     return session
   }

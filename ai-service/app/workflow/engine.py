@@ -98,6 +98,30 @@ def validate_definition_hash(
         raise WorkflowExecutionError("CHECKPOINT_CONFLICT", "工作流 definition hash 不匹配")
 
 
+def _validate_execution_node(node: dict[str, Any], *, reliable: bool, depth: int = 0) -> None:
+    """Reject non-resumable approvals before any node (including siblings) runs."""
+    kind = _node_type(node)
+    node_id = str(node.get("id") or "") or None
+    if depth > 10:
+        raise WorkflowExecutionError("INVALID_DEFINITION", "嵌套节点超过上限", node_id)
+    if kind == "approval" and (not reliable or depth):
+        raise WorkflowExecutionError(
+            "UNSUPPORTED_CONTROL_FLOW", "approval 仅支持可靠模式的顶层节点", node_id
+        )
+    if reliable and (kind in _UNSUPPORTED_RELIABLE_NODES or (depth and kind == "wait")):
+        raise WorkflowExecutionError(
+            "UNSUPPORTED_CONTROL_FLOW", f"可靠模式不支持此位置的 {kind} 节点", node_id
+        )
+
+    data = node.get("data") or {}
+    if kind == "retry" and isinstance(data.get("node"), dict):
+        _validate_execution_node(data["node"], reliable=reliable, depth=depth + 1)
+    elif kind == "parallel":
+        for branch in data.get("branches") or []:
+            if isinstance(branch, dict) and isinstance(branch.get("node"), dict):
+                _validate_execution_node(branch["node"], reliable=reliable, depth=depth + 1)
+
+
 def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
     nodes = definition.get("nodes") or []
     node_ids: set[str] = set()
@@ -117,20 +141,7 @@ def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
                 f"节点 ID {_END_CURSOR} 为 Runtime 保留值",
                 node_id,
             )
-        if _node_type(node) in _UNSUPPORTED_RELIABLE_NODES:
-            raise WorkflowExecutionError(
-                "UNSUPPORTED_CONTROL_FLOW",
-                f"可靠模式不支持 {_node_type(node)} 节点",
-                node_id,
-            )
-        if _node_type(node) == "retry":
-            child = (node.get("data") or {}).get("node")
-            if isinstance(child, dict) and _node_type(child) in _UNSUPPORTED_RELIABLE_NODES:
-                raise WorkflowExecutionError(
-                    "UNSUPPORTED_CONTROL_FLOW",
-                    f"可靠模式不支持 retry 内的 {_node_type(child)} 节点",
-                    node_id,
-                )
+        _validate_execution_node(node, reliable=True)
 
     for edge in definition.get("edges") or []:
         source = str(edge.get("source") or "")
@@ -440,11 +451,7 @@ async def _run_node(
         return {"status": "WAITING_COMPLETED", "seconds": seconds}
 
     if ntype == "approval":
-        return {
-            "status": "APPROVAL_REQUIRED",
-            "approver_id": data.get("approverId") or data.get("approver_id"),
-            "message": _render(str(data.get("message") or "Workflow approval required."), vars),
-        }
+        raise WorkflowExecutionError("UNSUPPORTED_CONTROL_FLOW", "approval 需要可靠执行器暂停")
 
     if ntype == "webhook":
         url = _render(str(data.get("url", "")), vars)
@@ -847,6 +854,8 @@ async def run_definition(
     if len(nodes) > MAX_NODES:
         raise ValueError(f"节点数超过上限 {MAX_NODES}")
 
+    for node in nodes:
+        _validate_execution_node(node, reliable=False)
     edges = spec.get("edges") or []
     node_map = {n["id"]: n for n in nodes}
     _topo_order(nodes, edges)

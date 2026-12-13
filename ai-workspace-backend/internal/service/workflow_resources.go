@@ -39,6 +39,15 @@ func (r *workflowResourceResolver) modelConfig(name string) (map[string]string, 
 }
 
 func (r *workflowResourceResolver) resolve(ctx context.Context, definition, modelName string, userID int64, sessionID string) (map[string]string, map[string]any, error) {
+	return r.resolveNodes(ctx, definition, modelName, userID, sessionID, true)
+}
+
+// Synchronous evaluation and webhook runs have no checkpoint to resume an approval.
+func (r *workflowResourceResolver) resolveLegacy(ctx context.Context, definition, modelName string, userID int64, sessionID string) (map[string]string, map[string]any, error) {
+	return r.resolveNodes(ctx, definition, modelName, userID, sessionID, false)
+}
+
+func (r *workflowResourceResolver) resolveNodes(ctx context.Context, definition, modelName string, userID int64, sessionID string, reliable bool) (map[string]string, map[string]any, error) {
 	cfg, err := r.modelConfig(modelName)
 	if err != nil {
 		return nil, nil, err
@@ -59,6 +68,10 @@ func (r *workflowResourceResolver) resolve(ctx context.Context, definition, mode
 		}
 		data, _ := node["data"].(map[string]any)
 		switch workflowNodeType(node) {
+		case "approval":
+			if !reliable || depth > 0 {
+				return common.NewBizError(common.CodeBadRequest, "approval 仅支持可靠模式的顶层节点")
+			}
 		case "retry", "parallel":
 			if child, ok := data["node"].(map[string]any); ok {
 				if err := visit(child, id, depth+1); err != nil {

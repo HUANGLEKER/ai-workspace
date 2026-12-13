@@ -17,3 +17,7 @@
 
 
 2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
+
+## 000016 消息关联
+
+新库的 chat_message 与 rag_message 包含可空 BIGINT 列 reply_to_message_id。既有库按 [迁移说明](../../ai-workspace-backend/migrations/README.md) 显式升级。旧记录保持 NULL，不根据时间顺序推断问题归属。

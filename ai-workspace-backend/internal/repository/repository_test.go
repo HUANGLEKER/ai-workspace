@@ -631,6 +631,12 @@ func TestKBRepositoryPublishCreatesStableGCIntent(t *testing.T) {
 	}
 
 	completed, err := repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 2, task.ID, nil, nil, nil)
+	assertBizCode(t, err, common.CodeConflict)
+	if completed {
+		t.Fatal("empty build must not switch the active version")
+	}
+	chunks := []model.KbChunkMetadata{{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "new"}}
+	completed, err = repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 2, task.ID, chunks, nil, nil)
 	if err != nil || !completed {
 		t.Fatalf("publish completed=%v err=%v", completed, err)
 	}
@@ -673,7 +679,8 @@ func TestKBRepositoryPublishFromVersionZeroDoesNotCreateGCIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	completed, err := repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 1, task.ID, nil, nil, nil)
+	chunks := []model.KbChunkMetadata{{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "first"}}
+	completed, err := repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 1, task.ID, chunks, nil, nil)
 	if err != nil || !completed {
 		t.Fatalf("publish completed=%v err=%v", completed, err)
 	}
@@ -705,7 +712,8 @@ func TestKBRepositoryPublishRollbackDoesNotCreateGCIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	completed, err := repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 2, 9999, nil, nil, nil)
+	chunks := []model.KbChunkMetadata{{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "new"}}
+	completed, err := repo.CompleteEmbeddingBuildOperation(context.Background(), op.ID, "worker", op.FenceToken, kb.ID, doc.ID, 2, 9999, chunks, nil, nil)
 	assertBizCode(t, err, common.CodeConflict)
 	if completed {
 		t.Fatal("failed publish must not complete")

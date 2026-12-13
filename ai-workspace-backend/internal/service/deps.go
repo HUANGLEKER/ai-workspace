@@ -29,9 +29,14 @@ type EmbeddingCaller interface {
 	SendMethod(ctx context.Context, method, path string, body any, timeout time.Duration) error
 }
 
-// RunCaller 是 Agent/Workflow 服务对 FastAPI 客户端的最小依赖面（运行并取回结果）。
+// RunCaller 仅用于允许传输层重试的普通 JSON 调用（如摘要）。
 type RunCaller interface {
 	PostForData(ctx context.Context, path string, body any) (json.RawMessage, error)
+}
+
+// ExecutionCaller 限制执行入口只能单次投递，避免重放工具、工作流或整轮评测。
+type ExecutionCaller interface {
+	PostForDataOnce(ctx context.Context, path string, body any) (json.RawMessage, error)
 }
 
 // MemoryCaller 是 Memory Center 对 FastAPI 的最小依赖面。

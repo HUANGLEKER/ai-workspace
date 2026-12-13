@@ -609,15 +609,16 @@ func (r *gormKBRepo) completeEmbeddingBuild(ctx context.Context, operationID int
 			}
 			return err
 		}
+		if len(chunks) == 0 {
+			return common.ErrConflict("不可发布空索引")
+		}
 		for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
 			if err := tx.Where("kb_id = ? AND document_id = ?", kbID, documentID).Delete(value).Error; err != nil {
 				return err
 			}
 		}
-		if len(chunks) > 0 {
-			if err := tx.Create(&chunks).Error; err != nil {
-				return err
-			}
+		if err := tx.Create(&chunks).Error; err != nil {
+			return err
 		}
 		if len(entities) > 0 {
 			if err := tx.Create(&entities).Error; err != nil {

@@ -1,5 +1,5 @@
 import { refreshSession, expireSession } from './authSession'
-import { userEpoch } from '@/stores/userScope'
+import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 /**
  * 共享 SSE 流式工具
  *
@@ -86,15 +86,18 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions, r
   const epoch = userEpoch()
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    const token = localStorage.getItem('token')
+    const token = sessionToken()
+    if (token === null) return
+    const signal = opts.signal ? AbortSignal.any([opts.signal, userSignal()]) : userSignal()
     const response = await fetch(url, {
-      method: 'GET', signal: opts.signal,
+      method: 'GET', signal,
       headers: {
         Accept: 'text/event-stream',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(opts.lastEventId != null ? { 'Last-Event-ID': String(opts.lastEventId) } : {})
       }
     })
+    if (!sessionCurrent(epoch)) return
     if (response.status === 401) {
       if (!retried && await refreshSession() && epoch === userEpoch()) return streamEventSSE(url, opts, true)
       if (epoch === userEpoch()) await expireSession()
@@ -129,7 +132,7 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions, r
       else if (field === 'event') event = payload
       else if (field === 'id' && !payload.includes('\0')) id = payload
     }
-    for await (const value of decodedSSELines(reader, opts.signal)) line(value)
+    for await (const value of decodedSSELines(reader, signal)) line(value)
     if (epoch === userEpoch()) opts.onDone()
   } catch (error) {
     if (epoch !== userEpoch()) return
@@ -149,13 +152,15 @@ export async function streamEventSSE(url: string, opts: StreamEventSSEOptions, r
  */
 export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptions, retried = false): Promise<void> {
   const epoch = userEpoch()
-  const { signal, extract = defaultExtract } = opts
+  const { extract = defaultExtract } = opts
+  const signal = opts.signal ? AbortSignal.any([opts.signal, userSignal()]) : userSignal()
   const active = () => epoch === userEpoch() && (opts.isActive?.() ?? true)
   const onChunk = (text: string) => { if (active()) opts.onChunk(text) }
   const onDone = () => { if (active()) opts.onDone() }
   const onError = (error: string) => { if (active()) opts.onError(error) }
   const onMeta = (data: string) => { if (active()) opts.onMeta?.(data) }
-  const token = localStorage.getItem('token')
+  const token = sessionToken()
+  if (token === null) return
   let finished = false
   let failed = false
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -182,6 +187,7 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
       signal
     })
 
+    if (!sessionCurrent(epoch)) return
     if (response.status === 401) {
       if (!retried && await refreshSession() && epoch === userEpoch()) return streamSSE(url, body, opts, true)
       if (epoch === userEpoch()) { fail('登录已过期'); await expireSession() }

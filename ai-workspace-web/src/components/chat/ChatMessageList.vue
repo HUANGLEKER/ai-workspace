@@ -12,6 +12,7 @@
         :key="msg.id ?? `local-${idx}`"
         v-motion="messageMotion(msg.role, idx === noAnimateIdx)"
         :msg="msg"
+        :can-regenerate="!!msg.replyToMessageId && userIds.has(msg.replyToMessageId)"
         :busy="busy"
         @copy="$emit('copy', msg)"
         @regenerate="$emit('regenerate', idx)"
@@ -54,6 +55,7 @@
           <ChatMessageItem
             v-if="item.kind === 'msg'"
             :msg="item.msg"
+            :can-regenerate="!!item.msg.replyToMessageId && userIds.has(item.msg.replyToMessageId)"
             :busy="busy"
             @copy="$emit('copy', item.msg)"
             @regenerate="$emit('regenerate', item.index)"
@@ -134,6 +136,7 @@ defineEmits<{
 }>()
 
 const virtual = computed(() => props.messages.length > VIRTUAL_THRESHOLD)
+const userIds = computed(() => new Set(props.messages.filter(m => m.role === 'user').map(m => m.id)))
 
 // 思考态：流已开始但首 token 尚未到达（thinking 为真且无流式内容）
 const showThinking = computed(() => props.thinking && !props.streamDisplay && !props.caretFading)

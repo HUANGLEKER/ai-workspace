@@ -29,3 +29,9 @@ go run ./cmd/migrate -config config.yaml -path migrations -action up
 
 
 2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
+
+## 000016_conversation_reply_link
+
+[升级](000016_conversation_reply_link.up.sql) 仅为 chat_message 和 rag_message 追加可空 reply_to_message_id。版本 15 且 dirty=false 的库备份后执行 `go run ./cmd/migrate -config config.yaml -path migrations -action steps -steps 1`。核对版本 16、dirty=false、两列均为可空 BIGINT 和原消息行数。既有回答缺少可靠关联，仅支持查看和删除，不进行推测性回填。
+
+两个 ALTER TABLE 分别提交。中断时先核对两表实际结构和迁移状态。[降级](000016_conversation_reply_link.down.sql) 会永久丢失新回答关联。仅回滚应用时保留可空列即可。

@@ -168,6 +168,8 @@ func TestWorkflowServiceRejectsUnsupportedReliableControlFlow(t *testing.T) {
 		{name: "parallel", definition: `{"nodes":[{"id":"parallel-1","type":"parallel"}],"edges":[]}`},
 		{name: "loop", definition: `{"nodes":[{"id":"loop-1","type":"loop"}],"edges":[]}`},
 		{name: "retry child", definition: `{"nodes":[{"id":"retry-1","type":"retry","data":{"node":{"id":"child","type":"parallel"}}}],"edges":[]}`},
+		{name: "nested approval", definition: `{"nodes":[{"id":"r","type":"retry","data":{"node":{"type":"retry","data":{"node":{"data":{"kind":"approval"}}}}}}]}`},
+		{name: "nested wait", definition: `{"nodes":[{"id":"r","type":"retry","data":{"node":{"type":"wait"}}}]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,19 +205,18 @@ func TestWorkflowServiceRejectsReliableControlFlowCycle(t *testing.T) {
 	}
 }
 
-func TestWorkflowServiceLegacyRunRemainsSynchronousUntilHandlerMigration(t *testing.T) {
+func TestWorkflowServiceWebhookRunRemainsSynchronous(t *testing.T) {
 	svc, ai, workflow := createWorkflowServiceFixture(t, `{"nodes":[],"edges":[]}`)
 	ai.postData = json.RawMessage(`{"status":"completed","outputs":{"vars":{}}}`)
 
-	result, err := svc.Run(context.Background(), workflow.ID, 10, "hello", nil)
+	result, err := svc.RunWebhook(context.Background(), workflow.ID, 10, "hello", "webhook-key")
 	if err != nil {
 		t.Fatalf("legacy run: %v", err)
 	}
 	if len(ai.calls) != 1 || ai.calls[0] != "/workflow/run" {
 		t.Fatalf("legacy Runtime calls=%v", ai.calls)
 	}
-	resultMap, ok := result.(map[string]any)
-	if !ok || resultMap["runId"] == nil || resultMap["result"] == nil {
+	if result.ID == 0 || result.Output != string(ai.postData) || result.IdempotencyKey != "webhook-key" {
 		t.Fatalf("legacy result=%v", result)
 	}
 }

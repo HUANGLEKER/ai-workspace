@@ -15,6 +15,9 @@ const requiredPaths = [
   '/api/eval/experiment/{id}/compare',
   '/api/chat/send',
   '/api/rag/chat',
+  '/api/chat/session/{id}/messages',
+  '/api/rag/session/{id}/messages',
+  '/api/agent/{id}/run/stream',
   '/api/chat/session/{id}/messages/{messageId}',
   '/api/rag/session/{id}/messages/{messageId}',
   '/api/agent/team/{id}/run',
@@ -41,6 +44,7 @@ const requiredPaths = [
 ]
 
 const requiredSchemas = [
+  'ConversationMessage',
   'MemoryExtractInput', 'LLMCallLog', 'KnownCostSummary', 'ConversationMessageUsage',
   'ConversationMessageIds', 'ConversationResult', 'AgentTeamExecution', 'EvaluationUsageSummary', 'EvaluationTokenComparison',
   'PluginManifest',
@@ -92,6 +96,14 @@ assertContains(spec, 'enum: [PENDING, DISPATCHING, RUNNING, WAITING, APPROVAL_RE
 assertContains(spec, 'promptTokens: { type: integer, format: int64, nullable: true }', 'Nullable usage')
 assertContains(spec, 'cost: { type: number, nullable: true }', 'Nullable cost')
 assertContains(spec, 'tokenCount: { type: integer, nullable: true }', 'Nullable message usage')
+const history = spec.split('    ConversationMessage:')[1]?.split('    ConversationMessageUsage:')[0] || ''
+assertContains(history, 'replyToMessageId: { type: integer, format: int64', 'Persisted question link')
+const trigger = spec.split('  /api/webhook/trigger/{path}:')[1]?.split('\ncomponents:')[0] || ''
+for (const name of ['Signature', 'Timestamp', 'Event-ID']) {
+  if (!new RegExp(`name: X-AI-Workspace-${name}\\s+in: header\\s+required: true`).test(trigger)) {
+    throw new Error(`Webhook must require X-AI-Workspace-${name}`)
+  }
+}
 // Catch broken local refs before SDK generation, without requiring a generator installation.
 for (const match of spec.matchAll(/\$ref:\s*['"]#\/components\/(schemas|parameters|securitySchemes)\/([^'"\s]+)['"]/g)) {
   if (!spec.includes(`    ${match[2]}:`)) throw new Error(`Unresolved OpenAPI reference: ${match[0]}`)

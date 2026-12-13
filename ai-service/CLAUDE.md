@@ -115,3 +115,8 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
 - 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+
+## 2026-12 执行与一致性回归
+
+- Legacy 图含审批时执行前拒绝，可靠模式的 retry 子节点递归拒绝审批和等待。Agent SSE 缺失用量保留 null，异常不回传原始详情。
+- 零切片在清理前失败。Meilisearch 的 id 与 chunk_id 分开。Chroma 查询按命中元数据核对版本，阻塞调用放在线程池。

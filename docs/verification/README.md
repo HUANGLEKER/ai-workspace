@@ -2,6 +2,8 @@
 
 [文档目录](../README.md) · [部署验证](../operations/deployment.md)
 
+[2026-12-13 十项审查问题的回归与部署验证](2026-12-13-execution-regression.md)
+
 ## 本地检查
 
 在各服务目录执行，不把多服务 cd 连续写在同一工作目录中。

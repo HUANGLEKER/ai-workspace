@@ -50,6 +50,12 @@ Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 mo
 
 Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
 
-数据库更新需显式迁移 000015_nullable_llm_usage，详见迁移与部署文档。
+既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
 
 调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。
+
+## 身份与会话一致性
+
+标签页绑定当前凭据。其他标签页换号、退出或刷新令牌后，旧页清理私有状态并回到根路由重新加载，未保存的草稿可能丢失。REST、SSE 和上传在发送前校验身份。RAG 切库立即清空旧列表，选择和发送都校验 kbId。
+
+重新生成依据 replyToMessageId 定位原问题，旧消息无关联或原问题已删除时不可用。收到 message_ids 后确认回退，缺少该帧时从服务端恢复历史。Node 26 若内置 localStorage 与 jsdom 冲突，可仅在测试进程设置 NODE_OPTIONS=--no-experimental-webstorage。

@@ -9,7 +9,7 @@
         placeholder="选择知识库"
         class="!w-full"
         @update:model-value="onKbChange"
-      /><label class="my-2 block text-xs text-ink-muted">新会话模型<AppSelect v-model="selectedModel" :options="modelOptions" /></label><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId" @click="handleCreateSession">新建问答</AppButton></template>
+      /><label class="my-2 block text-xs text-ink-muted">新会话模型<AppSelect v-model="selectedModel" :options="modelOptions" /></label><AppButton variant="primary" :icon="Plus" block :disabled="!selectedKbId || sessionsLoading" @click="handleCreateSession">新建问答</AppButton></template>
       </ConversationSidebar>
     </template>
     <template #workspace><div class="flex h-full flex-col"><WelcomeWorkspace v-if="!selectedKbId || !currentSession" @prompt="handleWelcomePrompt" />
@@ -62,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { createConversationRun } from '@/composables/conversationRun'
+import { createConversationRun, regenerationTarget, bindTurnIds } from '@/composables/conversationRun'
 import { deleteRagMessage as deletePersistedMessage } from '@/api/kb'
 /**
  * 知识库问答页（RAG）
@@ -125,7 +125,7 @@ const usage = ref<TokenUsage | null>(null)
 const { text: streamText, display: streamDisplay, append: appendStream, flush: flushStream, reset: resetStream } =
   useStreamingMarkdown((t) => artifact.sync(t))
 const conversationRun = createConversationRun(() => currentSession.value?.id)
-let assistantMessageId: number | undefined
+let assistantBinding: ReturnType<typeof bindTurnIds>
 let streamActive = () => false
 let fadeTimer: ReturnType<typeof setTimeout> | null = null
 const CARET_FADE_MS = 300
@@ -137,9 +137,18 @@ function scheduleScroll() {
   messagesRef.value?.scheduleScroll()
 }
 
-function finalizeStream(finalText: string) {
-  const active = streamActive, messageId = assistantMessageId
+function finalizeStream(finalText: string, regenerateMessageId?: number) {
+  const active = streamActive, binding = assistantBinding
   const turnSources = liveSources.value
+  if (regenerateMessageId && !binding && currentSession.value) {
+    // 即使没有收到 message_ids，服务端也可能已完成回退。
+    void ragStore.selectSession(currentSession.value, {
+      targetId: regenerateMessageId,
+      partial: finalText ? { role: 'assistant', content: finalText, sources: turnSources.length ? turnSources : undefined } : undefined
+    }).then(() => { if (active()) scrollToBottom() })
+    cancelFade()
+    return
+  }
   if (!finalText) {
     caretFading.value = false
     resetStream()
@@ -152,7 +161,7 @@ function finalizeStream(finalText: string) {
     fadeTimer = null
     if (!active()) return
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ id: messageId, role: 'assistant', content: finalText, sources: turnSources.length ? turnSources : undefined })
+    messages.value.push({ ...binding, role: 'assistant', content: finalText, sources: turnSources.length ? turnSources : undefined })
     caretFading.value = false
     resetStream()
     thinkingState.reset()
@@ -182,7 +191,6 @@ const displayUsage = computed<TokenUsage | null>(() => {
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
 const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
-void sessionsLoading
 void memoryRefsTitle
 
 onMounted(async () => {
@@ -200,12 +208,14 @@ onMounted(async () => {
 function onKbChange(id: unknown) {
   conversationRun.invalidate()
   streaming.value = false
+  inputText.value = ''
   cancelFade()
   resetContext()
   ragStore.selectKb(id as number | undefined)
 }
 
 async function selectSession(session: RagSession) {
+  if (session.kbId !== selectedKbId.value) return
   conversationRun.invalidate()
   streaming.value = false
   cancelFade()
@@ -224,12 +234,14 @@ async function handleCreateSession() {
 }
 
 async function handleWelcomePrompt(prompt: string) {
+  const kbId = selectedKbId.value
+  if (sessionsLoading.value) return
   try {
     await openWelcomePrompt(prompt, {
       available: !!selectedKbId.value,
       createSession: ragStore.createSession,
       selectSession,
-      setPrompt: (value) => { inputText.value = value },
+      setPrompt: (value) => { if (currentSession.value?.kbId === kbId) inputText.value = value },
       onUnavailable: () => toast.warning('请先选择知识库')
     })
   } catch {
@@ -311,13 +323,13 @@ async function clearSystemPrompt() {
 
 async function handleSend() {
   const content = inputText.value.trim()
-  if (!content || messagesLoading.value || streaming.value || !currentSession.value) return
+  if (!content || messagesLoading.value || streaming.value || !currentSession.value || currentSession.value.kbId !== selectedKbId.value) return
 
   noAnimateIdx.value = -1
   if (caretFading.value && streamText.value) {
     if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null }
     noAnimateIdx.value = messages.value.length
-    messages.value.push({ id: assistantMessageId, role: 'assistant', content: streamText.value, sources: liveSources.value.length ? liveSources.value : undefined })
+    messages.value.push({ ...assistantBinding, role: 'assistant', content: streamText.value, sources: liveSources.value.length ? liveSources.value : undefined })
     caretFading.value = false
     resetStream()
   }
@@ -325,12 +337,13 @@ async function handleSend() {
   inputText.value = ''
   messages.value.push({ role: 'user', content })
   void scrollToBottom()
-  streamReply(content)
+  streamReply(messages.value[messages.value.length - 1])
 }
 
 /** 启动一轮流式问答（发送新问题与「重新生成」共用） */
-function streamReply(content: string, regenerateMessageId?: number) {
-  if (!currentSession.value) return
+function streamReply(user: ChatMessage, regenerateMessageId?: number) {
+  if (!currentSession.value || currentSession.value.kbId !== selectedKbId.value) return
+  const content = user.content
   streaming.value = true
   usage.value = null
   liveSources.value = []
@@ -341,7 +354,7 @@ function streamReply(content: string, regenerateMessageId?: number) {
   let firstToken = true
   const run = conversationRun.start(currentSession.value.id)
   streamActive = run.active
-  assistantMessageId = undefined
+  assistantBinding = undefined
 
   ragChatStream(
     { sessionId: currentSession.value.id, question: content, regenerateMessageId, model: currentSession.value.modelName || undefined, webSearch: webSearch.value, useMemory: useMemory.value },
@@ -365,22 +378,20 @@ function streamReply(content: string, regenerateMessageId?: number) {
       streaming.value = false
       thinkingState.finish()
       artifact.sync(finalText)
-      finalizeStream(finalText)
+      finalizeStream(finalText, regenerateMessageId)
     },
     (err) => {
       streaming.value = false
       flushStream()
       thinkingState.finish()
-      finalizeStream(streamText.value)
+      finalizeStream(streamText.value, regenerateMessageId)
       toast.error('问答失败：' + err)
     },
     run.signal,
     {
       isActive: run.active,
       onMessageIds: (ids: { userId: number; assistantId: number }) => {
-        assistantMessageId = ids.assistantId
-        const lastUser = [...messages.value].reverse().find(m => m.role === 'user')
-        if (lastUser) lastUser.id = ids.userId
+        assistantBinding = bindTurnIds(messages.value, user, ids)
       },
       onUsage: (u) => { usage.value = u },
       onTitle: (title) => { if (currentSession.value) ragStore.setSessionTitle(currentSession.value.id, title) },
@@ -434,21 +445,15 @@ async function copyMessage(msg: ChatMessage) {
 
 function regenerateMessage(idx: number) {
   if (messagesLoading.value || streaming.value || caretFading.value) return
-  const target = messages.value[idx]
-  if (!target || target.role !== 'assistant') return
-  if (!target.id) { toast.warning('请重新加载会话后重试'); return }
-  let userIdx = idx - 1
-  while (userIdx >= 0 && messages.value[userIdx].role !== 'user') userIdx--
-  if (userIdx < 0) return
-  const prompt = messages.value[userIdx].content
-  messages.value = messages.value.slice(0, userIdx + 1)
+  const target = regenerationTarget(messages.value, idx)
+  if (!target) { toast.warning('缺少原问题，无法重新生成'); return }
   noAnimateIdx.value = -1
   scrollToBottom()
-  streamReply(prompt, target.id)
+  streamReply(target.user, target.assistantId)
 }
 
 async function deleteMessage(idx: number) {
-  if (streaming.value || caretFading.value) return
+  if (messagesLoading.value || streaming.value || caretFading.value) return
   const message = messages.value[idx], session = currentSession.value
   if (!session || !message?.id) { toast.warning('请重新加载会话后重试'); return }
   try {

@@ -83,3 +83,10 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
 
 工作流 JSON 持久化修复仅需重建并更新 backend，无额外数据库迁移。验收需实际执行工作流至终态；初始检查点为 `{}`、尚无结果为 JSON `null`，不能写空字符串。构建依赖下载受限时见 [Go 构建代理](go-build-proxy.md)。
+
+## 从 000015 升级至 000016
+
+1. 核对现有项目、镜像和私密配置。确认 migration version=15、dirty=false，备份数据库，记录两张消息表行数。按 [迁移指南](../../ai-workspace-backend/migrations/README.md#000016_conversation_reply_link) 升级一个版本。验证两表新增可空列 reply_to_message_id，行数不变。
+2. 重建 backend、ai-service、web。在同一次 Compose 更新中重建 ai-service 容器和共享网络的 ai-runtime-proxy 容器，核对代理上游与 mTLS ready。应用回滚可保留新增列。
+3. 旧回答缺少显式关联时不可回退。若已有活动文档缺少关键词索引，授权用户可在知识库中重建文档，或通过 POST /api/rag/rebuild 提交 kbId。可先验证单个文档的关键词命中及版本切换，再按需批量执行。重建会使用模型额度，不要清空 Chroma、Meilisearch 或业务卷。
+4. 检查 Webhook 不同事件的 runId 和业务状态。若出现 UNKNOWN 或接收后未收尾的事件，先对账再处理，不能通过更换 event ID 自动重放。

@@ -103,7 +103,8 @@ async def _vector_recall(
         return []
     embeddings = get_embeddings()
     query_vector = await embeddings.aembed_query(question)
-    return query_active_versions(
+    return await asyncio.to_thread(
+        query_active_versions,
         kb_id,
         query_vector,
         active_versions,

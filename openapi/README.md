@@ -29,3 +29,7 @@ node scripts/check-openapi-contract.mjs
 2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
 
 调用、成本汇总、模型排名与审计查询的 from/to 支持 RFC3339 时间边界，起点包含、终点不包含；Web 按用户本地日期发送当日零点与次日零点，避免与容器 UTC 跨日时漏记录。旧 YYYY-MM-DD 参数保持服务器日期语义（结束日期包含）。按日聚合标签仍使用服务器日期。
+
+## 2026-12 契约
+
+新增 Chat/RAG 历史列表与 Agent 流定义。replyToMessageId 是可选的原问题 ID，省略时禁止回退。Agent 的 error 帧表示失败，DONE 仅结束传输。Webhook 要求签名、Unix 秒时间戳和事件 ID，调用方需检查业务状态。

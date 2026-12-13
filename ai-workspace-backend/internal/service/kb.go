@@ -102,6 +102,37 @@ type embeddingGraphRelation struct {
 	Metadata     map[string]any `json:"metadata"`
 }
 
+// 校验 Runtime 返回的完整构建结果，再允许事务切换版本并回收旧索引。
+func (r embeddingBuildResponse) validate(documentID, version int64) error {
+	id := strconv.FormatInt(documentID, 10)
+	if r.Status != "success" || r.DocumentID != id {
+		return errors.New("嵌入结果状态或文档 ID 不匹配")
+	}
+	if r.ChunkCount <= 0 || r.ChunkCount != len(r.Chunks) {
+		return errors.New("嵌入结果切片为空或数量不匹配")
+	}
+	prefix := id + ":" + strconv.FormatInt(version, 10) + ":"
+	seen := make(map[string]bool, len(r.Chunks))
+	for _, chunk := range r.Chunks {
+		if chunk.DocumentID != id || chunk.ChunkIndex < 0 || chunk.ChunkIndex >= r.ChunkCount ||
+			chunk.ChunkID != prefix+strconv.Itoa(chunk.ChunkIndex) || seen[chunk.ChunkID] {
+			return errors.New("嵌入结果切片文档、版本或序号不匹配")
+		}
+		seen[chunk.ChunkID] = true
+	}
+	for _, entity := range r.Entities {
+		if entity.DocumentID != id || !seen[entity.ChunkID] {
+			return errors.New("嵌入结果实体引用无效")
+		}
+	}
+	for _, relation := range r.Relations {
+		if relation.DocumentID != id || !seen[relation.ChunkID] {
+			return errors.New("嵌入结果关系引用无效")
+		}
+	}
+	return nil
+}
+
 // NewKBService 构造知识库服务
 func NewKBService(db *gorm.DB, ai EmbeddingCaller, store ObjectStore) *KBService {
 	return &KBService{
@@ -606,10 +637,11 @@ func (s *KBService) executeEmbeddingBuildWithCompletion(ctx context.Context, doc
 		return taskID, fmt.Errorf("build embedding: %w", err)
 	}
 	var response embeddingBuildResponse
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &response); err != nil {
-			return taskID, fmt.Errorf("decode embedding response: %w", err)
-		}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return taskID, fmt.Errorf("decode embedding response: %w", err)
+	}
+	if err := response.validate(doc.ID, version); err != nil {
+		return taskID, err
 	}
 	chunks, entities, relations := enterpriseMetadataFromEmbedding(doc.KbID, doc.ID, response)
 	completed, err := complete(doc.KbID, doc.ID, version, task.ID, chunks, entities, relations)

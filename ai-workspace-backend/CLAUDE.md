@@ -97,3 +97,9 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
 - 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+
+## 2026-12 执行与一致性回归
+
+- 迁移 000016 后，回复按 reply_to_message_id 回退。缺失原问题或范围交错必须拒绝。Agent 流内 error、空答案、缺失 DONE 或取消不能落成成功。
+- 执行类请求用 ExecutionCaller，不得切回普通重试客户端。Webhook 幂等范围为 endpoint 与事件 ID。同步拒绝审批，可靠模式的 retry 拒绝嵌套 approval 和 wait。
+- KB 构建先校验非空响应、文档、版本、计数和图引用，失败保留旧 active_version。

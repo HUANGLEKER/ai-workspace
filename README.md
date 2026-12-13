@@ -70,3 +70,7 @@ MySQL 是业务事实源，MinIO 保存文件，ChromaDB/MeiliSearch/可选 Neo4
 ## 当前能力的验收边界
 
 已实现现代工作台页面和共享布局组件不意味着全站视觉、响应式、键盘或屏幕阅读器验收通过。Team 执行状态、Workflow UNKNOWN/审批、评测未知用量、断流和跨会话隔离应按真实路径验证。历史设计、评估和修复记录是历史证据，不是当前环境健康证明。
+
+## 对话与自动化升级（2026-12）
+
+已有数据库先备份并升级至 [000016](ai-workspace-backend/migrations/README.md)。历史消息保持可读，只有明确关联现存问题的回答才允许重新生成。涉及审批的工作流请从可靠运行入口启动。Webhook 和 Evaluation 的同步路径拒绝审批节点。见 [跨层执行与检索契约](docs/architecture.md#执行结果与索引发布) 和 [部署步骤](docs/operations/deployment.md)。

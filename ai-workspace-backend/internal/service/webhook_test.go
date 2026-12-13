@@ -23,7 +23,7 @@ type fakeWorkflowRunner struct {
 	err        error
 }
 
-func (f *fakeWorkflowRunner) Run(_ context.Context, workflowID, userID int64, input string, _ []MemoryReference) (any, error) {
+func (f *fakeWorkflowRunner) RunWebhook(_ context.Context, workflowID, userID int64, input, key string) (*model.WorkflowRun, error) {
 	f.calls++
 	f.workflowID = workflowID
 	f.userID = userID
@@ -31,7 +31,7 @@ func (f *fakeWorkflowRunner) Run(_ context.Context, workflowID, userID int64, in
 	if f.err != nil {
 		return nil, f.err
 	}
-	return map[string]any{"runId": int64(99)}, nil
+	return &model.WorkflowRun{BaseModel: model.BaseModel{ID: 99}, Status: model.WorkflowRunStatusSucceeded, IdempotencyKey: key, Output: "{}"}, nil
 }
 
 func webhookDB(s *WebhookService) *gorm.DB {

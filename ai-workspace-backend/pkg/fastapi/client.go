@@ -1,6 +1,6 @@
 // Package fastapi 提供与 Python FastAPI AI 服务通信的 HTTP 客户端。
 // 对应 Spring Boot workspace-framework 的 FastApiClient，封装三种调用模式：
-//   - PostForData: 一次性 JSON 请求（Agent/Workflow 运行）
+//   - PostForDataOnce: 单次 JSON 执行（Agent/Workflow 等）
 //   - Send:        带超时的 fire-and-forget（嵌入构建/删除）
 //   - Stream:      SSE 逐行回调（Chat/RAG 流式代理）
 package fastapi
@@ -148,12 +148,20 @@ func (c *fastapiClient) PostForDataOnce(ctx context.Context, path string, body a
 	if err != nil {
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
 	}
-	resp, err := c.doJSONOnce(ctx, c.httpClient, http.MethodPost, path, data)
+	resp, err := c.executeOnce(ctx, c.httpClient, path, data)
 	return c.decodeDataResponse(path, resp, err)
 }
 
-// PostForData 发起一次性 JSON POST，解包 data 字段后返回原始 JSON。
-// 适用于 Agent/Workflow 运行等需要完整响应体的场景。
+// 307/308 会让 net/http 自动重发 POST。同步执行与流式执行都禁止重定向。
+func (c *fastapiClient) executeOnce(ctx context.Context, base *http.Client, path string, data []byte) (*http.Response, error) {
+	client := *base
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("Runtime 执行请求禁止重定向")
+	}
+	return c.doJSONOnce(ctx, &client, http.MethodPost, path, data)
+}
+
+// PostForData 仅用于可安全重试的 JSON 请求，执行类调用应使用 PostForDataOnce。
 func (c *fastapiClient) PostForData(ctx context.Context, path string, body any) (json.RawMessage, error) {
 	resp, err := c.doPost(ctx, c.httpClient, path, body)
 	return c.decodeDataResponse(path, resp, err)
@@ -222,7 +230,7 @@ func (c *fastapiClient) Stream(ctx context.Context, path string, body any, onLin
 	if err != nil {
 		return fmt.Errorf("序列化请求体失败: %w", err)
 	}
-	resp, err := c.doJSONOnce(ctx, c.streamClient, http.MethodPost, path, data)
+	resp, err := c.executeOnce(ctx, c.streamClient, path, data)
 	if err != nil {
 		return err
 	}

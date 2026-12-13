@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/service"
-	"github.com/aiworkspace/backend/pkg/fastapi"
 )
 
 // ListAgents GET /api/agent/list
@@ -179,78 +177,94 @@ func RunAgentStream(c *gin.Context) {
 	}
 
 	start := time.Now()
-	answer := ""
+	var answer, answerFrame string
 	var partialAnswer strings.Builder
-	var promptTokens, completionTokens int64
-	streamErr := fastapi.Client.Stream(ctx, "/agent/run/stream", body, func(line string) error {
-		if strings.TrimSpace(line) == "" {
-			return nil
-		}
-		// step / answer / error / [DONE] 帧统一透传，由前端 streamSSE.extract 分拣
-		if strings.HasPrefix(line, "data: ") {
-			var frame struct {
-				Type             string `json:"type"`
-				Output           string `json:"output"`
-				PromptTokens     int64  `json:"prompt_tokens"`
-				CompletionTokens int64  `json:"completion_tokens"`
-				Step             struct {
-					Type    string `json:"type"`
-					Content string `json:"content"`
-				} `json:"step"`
+	var usage conversationUsage
+	var done bool
+	streamErr := streamConversation(ctx, "/agent/run/stream", body, func(line string) error {
+		if strings.HasPrefix(line, "data:") {
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if done {
+				return fmt.Errorf("Agent 结束后仍有数据")
 			}
-			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &frame) == nil {
-				if frame.Type == "answer" {
-					answer = frame.Output
+			if data == "[DONE]" {
+				done = true
+				return nil
+			}
+			var frame map[string]any
+			if err := json.Unmarshal([]byte(data), &frame); err != nil || frame == nil {
+				return fmt.Errorf("Agent 响应格式异常")
+			}
+			if frame["type"] == "error" || frame["error"] != nil {
+				return fmt.Errorf("Agent 执行失败")
+			}
+			switch frame["type"] {
+			case "answer":
+				if answerFrame != "" {
+					return fmt.Errorf("Agent 返回重复答案")
 				}
-				if frame.Type == "step" && frame.Step.Type == "llm" && frame.Step.Content != "" {
-					partialAnswer.WriteString(frame.Step.Content)
+				answer, _ = frame["output"].(string)
+				answerFrame = line
+				return nil // Persist the terminal result before publishing it.
+			case "step":
+				step, _ := frame["step"].(map[string]any)
+				if step["type"] == "llm" {
+					content, _ := step["content"].(string)
+					partialAnswer.WriteString(content)
 				}
-				if frame.Type == "usage" {
-					promptTokens += frame.PromptTokens
-					completionTokens += frame.CompletionTokens
-				}
+			case "usage":
+				usage.add(frame)
 			}
 		}
-		fmt.Fprintf(w, "%s\n\n", line)
+		if _, err := fmt.Fprintf(w, "%s\n\n", line); err != nil {
+			return err
+		}
 		if canFlush {
 			flusher.Flush()
 		}
 		return nil
 	})
-	if streamErr != nil && ctx.Err() == nil {
-		zap.L().Error("Agent 流式调用失败", zap.Error(streamErr))
-		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
-		fmt.Fprintf(w, "data: %s\n\n", errFrame)
-		if canFlush {
-			flusher.Flush()
-		}
-	}
+
 	runStatus := model.AgentRunStatusSuccess
-	runError := ""
-	if streamErr != nil || ctx.Err() != nil {
+	var runError string
+	switch {
+	case ctx.Err() != nil:
+		runError = "Agent 运行已取消"
+	case streamErr != nil:
+		runError = "Agent 执行失败"
+	case !done || strings.TrimSpace(answer) == "":
+		runError = "Agent 未返回完整答案"
+	}
+	if runError != "" {
 		runStatus = model.AgentRunStatusFailed
-		if streamErr != nil {
-			runError = streamErr.Error()
-		} else {
-			runError = ctx.Err().Error()
+		if strings.TrimSpace(answer) == "" {
+			answer = partialAnswer.String()
 		}
 	}
-	if answer == "" {
-		answer = partialAnswer.String()
-	}
-	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer persistCancel()
 	if err := service.AgentSvc.FinishStreamRun(streamRun.ID, answer, runStatus, runError); err != nil {
 		zap.L().Warn("保存 Agent 流式运行结果失败", zap.Int64("runId", streamRun.ID), zap.Error(err))
+		runStatus, runError = model.AgentRunStatusFailed, "保存 Agent 运行结果失败"
 	}
-	recordLLMCall(persistCtx, service.LLMCallInput{
+	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "agent",
 		ModelName:        modelName,
-		PromptTokens:     promptTokens,
-		CompletionTokens: completionTokens,
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
 		LatencyMS:        time.Since(start).Milliseconds(),
-		Status:           observabilityStatus(streamErr, ctx),
-		ErrorMsg:         observabilityError(streamErr, ctx),
+		Status:           runStatus,
+		ErrorMsg:         runError,
 	})
+	if ctx.Err() != nil {
+		return
+	}
+	if runError != "" {
+		errFrame, _ := json.Marshal(map[string]string{"type": "error", "error": runError})
+		fmt.Fprintf(w, "data: %s\n\n", errFrame)
+	} else {
+		fmt.Fprintf(w, "%s\n\n", answerFrame)
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+	w.Flush()
 }

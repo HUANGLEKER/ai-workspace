@@ -18,7 +18,7 @@ type AgentTeamService struct {
 	agents    *AgentService
 	repo      repository.AgentTeamRepository
 	agentRepo repository.AgentRepository
-	ai        RunCaller
+	ai        ExecutionCaller
 }
 
 type AgentTeamRunResult struct {
@@ -48,7 +48,7 @@ type agentTeamStepPayload struct {
 	ErrorMsg   string           `json:"error_msg"`
 }
 
-func NewAgentTeamService(db *gorm.DB, ai RunCaller) *AgentTeamService {
+func NewAgentTeamService(db *gorm.DB, ai ExecutionCaller) *AgentTeamService {
 	return &AgentTeamService{agents: NewAgentService(db, ai), repo: repository.NewAgentTeamRepository(db), agentRepo: repository.NewAgentRepository(db), ai: ai}
 }
 
@@ -223,7 +223,7 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 		return nil, err
 	}
 
-	raw, err := s.ai.PostForData(ctx, "/agent/team/run", map[string]any{
+	raw, err := s.ai.PostForDataOnce(ctx, "/agent/team/run", map[string]any{
 		"run_id":       run.ID,
 		"team_id":      team.ID,
 		"input":        input,
