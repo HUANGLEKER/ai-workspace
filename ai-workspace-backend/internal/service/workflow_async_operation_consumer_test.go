@@ -1043,3 +1043,41 @@ func TestWorkflowRuntimeSnapshotCanonicalAfterMySQLJSONRoundTrip(t *testing.T) {
 		t.Fatal("modified definition must retain its hash mismatch")
 	}
 }
+func TestWorkflowConsumerRecoversWriteBeforeResolvingDisabledModel(t *testing.T) {
+	db := newTestDB(t)
+	run, _ := createWorkflowConsumerRun(t, db)
+	runtime := &fakeWorkflowRuntime{responses: []json.RawMessage{json.RawMessage(`{
+		"status":"CHECKPOINTED",
+		"checkpoint":{"next_node_id":"webhook-1","variables":{},"completed_nodes":[],"resume_input":{},"prepared_actions":["workflow:1:webhook-1:a1"]},
+		"steps":[{"node_id":"webhook-1","node_type":"webhook","attempt":1,"input_hash":"sha256:input","output":null,"action_key":"workflow:1:webhook-1:a1","capability":"NON_IDEMPOTENT_WRITE","side_effect_status":"INTENT_RECORDED","status":"PENDING","error":""}],
+		"output":null
+	}`)}}
+	consumer := NewWorkflowAsyncOperationConsumer(db, runtime)
+
+	if !consumer.ProcessNext(context.Background()) {
+		t.Fatal("consumer must persist write intent")
+	}
+	if err := db.Model(&model.WorkflowRunStep{}).Where("run_id = ?", run.ID).Update("side_effect_status", "EXECUTING").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(run).Update("input", `{"inputs":{"prompt":"test"},"model":"disabled"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !consumer.ProcessNext(context.Background()) || runtime.requestCount() != 1 {
+		t.Fatal("uncertain write was replayed")
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRun.Status != model.WorkflowRunStatusUnknown || storedRun.ErrorCode != "SIDE_EFFECT_RESULT_UNKNOWN" || storedRun.Checkpoint == "{}" {
+		t.Fatalf("run after uncertain write=%+v", storedRun)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ? AND node_id = ?", run.ID, "webhook-1").First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.SideEffectStatus != model.WorkflowStepSideEffectUnknown || step.Status != model.WorkflowRunStatusUnknown {
+		t.Fatalf("side effect intent was not closed as UNKNOWN: %+v", step)
+	}
+}

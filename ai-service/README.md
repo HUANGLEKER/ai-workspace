@@ -61,6 +61,10 @@ Chat 的 `max_tokens` 只作用于当前请求的每轮模型调用，不改变�
 
 Supervisor 可解析普通 JSON 和 Markdown 代码块内的 JSON。路由仍限于 Gateway 提供的成员，每次协调与执行都计入步骤预算。
 
+启用 OCR 时，`deepseek-ai/DeepSeek-OCR` 使用 `Free OCR.` 指令提取图片文字，避免通用提示词导致街景照片返回空文本。路牌箭头等方向信息需对照原图核实。
+
 空切片在清理索引前失败。Meilisearch 的 id 是 kb_id、NUL 分隔符和原 chunk_id 的 SHA-256 十六进制摘要，业务 chunk_id 保持不变。历史缺失关键词索引的活动文档可经 Gateway 重新构建，可能产生 OCR 和 Embedding 费用。Chroma 优先分批取 top_k 并检查实际命中版本，未发布版本挤占旧版候选时按有效 ID 补查。
 
 Chroma 只从当前有效版本的命中读取实体和关系。RRF 融合相同切片时从另一路补齐缺失字段。Meilisearch 请求使用 `MEILISEARCH_TIMEOUT`。删除整库、文档或文档版本时同步尝试清理 Neo4j 索引，可选图索引清理失败会记录警告。
+
+使用 SiliconFlow 官方域名时，Embedding 客户端直接提交文本并请求浮点向量，无需下载 OpenAI 分词表。文档切片和查询文本需符合所选模型的长度限制。

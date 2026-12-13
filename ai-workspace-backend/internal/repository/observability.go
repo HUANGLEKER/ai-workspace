@@ -71,9 +71,7 @@ func NewObservabilityRepository(db *gorm.DB) ObservabilityRepository {
 func (r *gormObservabilityRepo) FindModelPrice(ctx context.Context, provider, modelName string) (model.ModelPrice, bool, error) {
 	var price model.ModelPrice
 	db := r.db.WithContext(ctx).Where("model_name = ?", modelName)
-	if provider != "" {
-		db = db.Where("provider = ?", provider)
-	}
+	db = db.Where("provider = ?", provider)
 	if err := db.First(&price).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return model.ModelPrice{}, false, nil
@@ -128,11 +126,11 @@ func (r *gormObservabilityRepo) SummaryTotal(userID int64, q ObservabilitySummar
 	var total CostSummaryBucket
 	err := base.Select(`
 		COUNT(*) AS total_calls,
-		SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
+		SUM(CASE WHEN total_tokens IS NULL OR cost IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
 		COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
-		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(COALESCE(total_tokens, COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0))), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
 		COALESCE(AVG(latency_ms), 0) AS avg_latency`,
 	).Scan(&total).Error
@@ -151,9 +149,9 @@ func (r *gormObservabilityRepo) SummaryBuckets(userID int64, q ObservabilitySumm
 	}
 	selects := groupExpr + ` AS ` + groupColumn + `,
 		COUNT(*) AS total_calls,
- SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
+ SUM(CASE WHEN total_tokens IS NULL OR cost IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
-		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(COALESCE(total_tokens, COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0))), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
 		COALESCE(AVG(latency_ms), 0) AS avg_latency`
 	err := base.Select(selects).Group(groupExpr).Order(groupExpr).Scan(&rows).Error
@@ -166,9 +164,9 @@ func (r *gormObservabilityRepo) ModelRanking(userID int64, q ObservabilitySummar
 	err := base.Select(`
 		model_name,
 		COUNT(*) AS total_calls,
- SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
+ SUM(CASE WHEN total_tokens IS NULL OR cost IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
-		COALESCE(SUM(total_tokens), 0) AS total_tokens,
+		COALESCE(SUM(COALESCE(total_tokens, COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0))), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
 		COALESCE(AVG(latency_ms), 0) AS avg_latency`,
 	).Group("model_name").Order("total_cost DESC, total_tokens DESC, model_name").Scan(&rows).Error

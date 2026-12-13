@@ -138,6 +138,9 @@ func (c *KBAsyncOperationConsumer) process(ctx context.Context, op *model.AsyncO
 		}
 		return
 	}
+	if errors.Is(err, repository.ErrBuildAlreadyDispatched) {
+		return
+	}
 	if errors.Is(err, errGCVersionActive) {
 		if finishErr := c.repo.Finish(ctx, op.ID, c.owner, op.FenceToken, model.AsyncOperationStatusCancelled, "", err.Error()); finishErr != nil {
 			zap.L().Warn("取消当前 active version 的 GC 操作失败", zap.Int64("operationId", op.ID), zap.Error(finishErr))

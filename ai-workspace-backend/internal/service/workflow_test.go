@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -396,5 +398,38 @@ func TestTokenUsageFromAgentStepsMarksUnknownWhenStepsEmptyOrNull(t *testing.T) 
 	known := TokenUsageFromAgentSteps([]model.AgentRunStep{{TokenUsage: `{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}`}})
 	if known.UsageUnknown || known.PromptTokens != 12 || known.CompletionTokens != 8 || known.TotalTokens != 20 {
 		t.Fatalf("unexpected known usage: %+v", known)
+	}
+}
+
+func TestWebhookLateResponsesCannotReplaceCancelledRun(t *testing.T) {
+	for _, lateErr := range []error{nil, errors.New("timeout")} {
+		svc, ai, w := createWorkflowServiceFixture(t, `{"nodes":[],"edges":[]}`)
+		ai.postData = json.RawMessage(`{"status":"completed","outputs":{"vars":{"a":1}}}`)
+		ai.postErr = lateErr
+		ai.sendBlock = make(chan struct{})
+		result := make(chan *model.WorkflowRun, 1)
+		go func() { r, _ := svc.RunWebhook(context.Background(), w.ID, 10, "input", "key"); result <- r }()
+		if !ai.waitStarted(1, time.Second) {
+			close(ai.sendBlock)
+			t.Fatal("dispatch missing")
+		}
+		run, err := svc.repo.FindRunByIdempotency(context.Background(), w.ID, 10, "key")
+		if err != nil {
+			close(ai.sendBlock)
+			t.Fatal(err)
+		}
+		err = svc.CancelRun(run.ID, 10)
+		close(ai.sendBlock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := <-result
+		if got.Status != "CANCELLED" || got.Generation != run.Generation+1 {
+			t.Fatal(got)
+		}
+		steps, err := svc.ListRunSteps(run.ID, 10)
+		if err != nil || len(steps) > 0 {
+			t.Fatal(steps, err)
+		}
 	}
 }

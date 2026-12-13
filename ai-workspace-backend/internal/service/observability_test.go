@@ -300,3 +300,34 @@ func TestObservabilityLocalDayUsesExplicitTimeBoundaries(t *testing.T) {
 		t.Fatalf("legacy date calls=%d err=%v", page.Total, err)
 	}
 }
+
+func TestMissingPricePreservesTokens(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	log, err := svc.RecordCall(context.Background(), LLMCallInput{ModelName: "unpriced", PromptTokens: 5})
+	if err != nil || log.Cost != nil || log.TotalTokens == nil || *log.TotalTokens != 5 {
+		t.Fatalf("log=%+v err=%v", log, err)
+	}
+}
+
+func TestKnownFreeModelAndPartialUsage(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := context.Background()
+	if err := svc.UpsertModelPrice(ctx, &model.ModelPrice{ModelName: "free", Provider: "p", Currency: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	input := LLMCallInput{UserID: userA, ModelName: "free", Provider: "p", PromptTokens: 5}
+	log, err := svc.RecordCall(ctx, input)
+	if err != nil || log.Cost == nil || *log.Cost != 0 {
+		t.Fatal(log, err)
+	}
+	input.UsageUnknown = true
+	input.PromptKnown = true
+	log, err = svc.RecordCall(ctx, input)
+	if err != nil || log.Cost != nil || log.TotalTokens != nil || log.CompletionTokens != nil || *log.PromptTokens != 5 {
+		t.Fatal(log, err)
+	}
+	summary, err := svc.CostSummary(userA, ObservabilitySummaryQuery{})
+	if err != nil || summary.UnknownCalls != 1 || summary.TotalTokens != 10 {
+		t.Fatal(summary, err)
+	}
+}

@@ -77,7 +77,7 @@ type WorkflowRepository interface {
 	Save(w *model.Workflow) error
 	DeleteByID(id int64) error
 	CreateRun(run *model.WorkflowRun) error
-	SaveRun(run *model.WorkflowRun) error
+	SaveRun(run *model.WorkflowRun, steps ...model.WorkflowRunStep) error
 	PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error)
 	FindRunOwned(runID, userID int64) (*model.WorkflowRun, error)
 	FindRunByIdempotency(ctx context.Context, workflowID, userID int64, idempotencyKey string) (*model.WorkflowRun, error)
@@ -306,9 +306,30 @@ func (r *workflowRepo) CreateRun(run *model.WorkflowRun) error {
 	initializeWorkflowRunJSON(run)
 	return r.db.Create(run).Error
 }
-func (r *workflowRepo) SaveRun(run *model.WorkflowRun) error {
+func (r *workflowRepo) SaveRun(run *model.WorkflowRun, steps ...model.WorkflowRunStep) error {
 	initializeWorkflowRunJSON(run)
-	return r.db.Save(run).Error
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ? AND status = ?", run.ID, run.Generation, model.WorkflowRunStatusRunning).Select("Status", "Output", "EndTime", "ErrorMsg", "ErrorCode").Updates(run)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return common.ErrConflict("运行状态已变更")
+		}
+		for i := range steps {
+			initializeWorkflowStepJSON(&steps[i])
+		}
+		if len(steps) > 0 {
+			return tx.Create(&steps).Error
+		}
+		return nil
+	})
+	if err != nil {
+		if stored, e := r.FindRunOwned(run.ID, run.UserID); e == nil {
+			*run = *stored
+		}
+	}
+	return err
 }
 
 func (r *workflowRepo) PageRuns(userID int64, page common.PageQuery) (*common.PageResult[model.WorkflowRun], error) {

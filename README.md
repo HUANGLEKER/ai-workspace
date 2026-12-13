@@ -76,3 +76,7 @@ MySQL 是业务事实源，MinIO 保存文件，ChromaDB/MeiliSearch/可选 Neo4
 已有数据库先备份并升级至 [000016](ai-workspace-backend/migrations/README.md)。历史消息保持可读，只有明确关联现存问题的回答才允许重新生成。涉及审批的工作流请从可靠运行入口启动。Webhook 和 Evaluation 的同步路径拒绝审批节点。见 [跨层执行与检索契约](docs/architecture.md#执行结果与索引发布) 和 [部署步骤](docs/operations/deployment.md)。
 
 工作流画布保存分支条件及端口，禁用的工作流禁止新执行。评测按授权模型快照限流。Chat、RAG 和 Agent 对缺失用量保留未知状态，成本汇总单列未采集次数。Webhook 两种签名头及成本字段见 [SDK 说明](sdk/README.md)。[回归验收](scripts/README.md#docker-安全修复验收) 覆盖签名去重、会话回退和用量核对。
+
+## 2026-12 会话和执行一致性
+
+Chat 和 RAG 重新生成成功后才替换历史。工作流分支需要明确的匹配值或默认出边。知识库重建沿用版本化发布，失败时保留原活动版本。调用日志分别记录已知用量和成本，Team 按执行步骤计费。详见[架构说明](docs/architecture.md)和[部署检查](docs/operations/deployment.md)。

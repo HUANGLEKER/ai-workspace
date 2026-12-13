@@ -250,7 +250,7 @@ func RAGChat(c *gin.Context) {
 	memoryContext := recallMemoryContext(c.Request.Context(), userID, req.Question, "rag", req.SessionID, req.UseMemory)
 
 	// 多轮上下文：取本轮之前的历史消息，再持久化当前问题（避免把当前问题混入 history）
-	history, err := service.RagSvc.RecentContextMessages(req.SessionID)
+	history, err := service.RagSvc.TurnContext(turn, 0)
 	if err != nil {
 		common.ServerError(c, err.Error())
 		return
@@ -317,6 +317,7 @@ func RAGChat(c *gin.Context) {
 	ctx := c.Request.Context()
 	start := time.Now()
 
+	done := false
 	streamErr := streamConversation(ctx, "/rag/chat", body, func(line string) error {
 		if strings.TrimSpace(line) == "" {
 			return nil
@@ -324,6 +325,7 @@ func RAGChat(c *gin.Context) {
 		if strings.HasPrefix(line, "data: ") {
 			data := strings.TrimPrefix(line, "data: ")
 			if strings.TrimSpace(data) == "[DONE]" {
+				done = true
 				return nil
 			}
 			if strings.TrimSpace(data) != "[DONE]" {
@@ -354,6 +356,9 @@ func RAGChat(c *gin.Context) {
 		}
 		return nil
 	})
+	if req.RegenerateMessageID > 0 && streamErr == nil && (!done || strings.TrimSpace(answer.String()) == "") {
+		streamErr = fmt.Errorf("重新生成未完成，原对话已保留")
+	}
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "rag",
@@ -362,14 +367,16 @@ func RAGChat(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
+		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
+		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
-	// 断连保存：只要有已生成内容就持久化（含来源 JSON）
-	if answer.Len() > 0 {
-		assistantID, saveErr := service.RagSvc.FinishTurn(req.SessionID, userID, turn.ID, answer.String(), sourcesJSON, usage.messageTokens())
+	// 普通发送保留部分内容和来源，重新生成仅保存完整结果。
+	if answer.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && ctx.Err() == nil)) {
+		assistantID, saveErr := service.RagSvc.CommitTurn(req.SessionID, userID, turn, answer.String(), sourcesJSON, usage.messageTokens())
 		if saveErr != nil {
 			err := saveErr
 			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))

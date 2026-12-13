@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -104,14 +106,42 @@ type EvalRunRequest struct {
 	Cases        []model.EvalCase `json:"cases"`
 }
 
-func experimentModels(cfg map[string]any) []string {
-	modelName, _ := cfg["model"].(string)
-	judgeModel, _ := cfg["judge_model"].(string)
-	models := []string{modelName}
-	if judgeModel != "" && judgeModel != modelName {
-		models = append(models, judgeModel)
+func experimentModels(cfg map[string]any, cases []model.EvalCase) []string {
+	if len(cases) == 0 {
+		return nil
 	}
-	return models
+	var names []string
+	seen := map[string]bool{}
+	add := func(value any) {
+		name, _ := value.(string)
+		bucket := strings.TrimSpace(name)
+		if bucket == "" {
+			bucket = "default"
+		}
+		if !seen[bucket] {
+			names = append(names, name)
+			seen[bucket] = true
+		}
+	}
+	add(cfg["model"])
+	resources, _ := cfg["resources"].(map[string]any)
+	var ids []string
+	for id := range resources {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if body, ok := resources[id].(map[string]any); ok {
+			add(body["model"])
+		}
+	}
+	for _, item := range cases {
+		if item.ReferenceAnswer != "" {
+			add(cfg["judge_model"])
+			break
+		}
+	}
+	return names
 }
 
 func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperiment, userID int64) (*model.EvalExperiment, error) {
@@ -131,7 +161,11 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 	if err != nil {
 		return nil, err
 	}
-	if allow != nil && !allow(experimentModels(cfg)) {
+	cases, err := s.repo.ListCasesByDataset(exp.DatasetID)
+	if err != nil {
+		return nil, err
+	}
+	if allow != nil && !allow(experimentModels(cfg, cases)) {
 		return nil, common.NewBizError(common.CodeTooManyRequests, "评测模型请求过于频繁")
 	}
 	configBytes, err := json.Marshal(cfg)
@@ -150,12 +184,6 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 	exp.CreateBy = userID
 	exp.Status = "RUNNING"
 	if err := s.repo.CreateExperiment(exp); err != nil {
-		return nil, err
-	}
-
-	cases, err := s.repo.ListCasesByDataset(exp.DatasetID)
-	if err != nil {
-		s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"failed to load cases"}`)
 		return nil, err
 	}
 

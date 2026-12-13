@@ -142,10 +142,10 @@ func ListMessages(c *gin.Context) {
 //
 // 流程：
 //  1. 校验会话归属（防 IDOR）
-//  2. 持久化用户消息
+//  2. 普通发送保存问题，重新生成记录历史快照
 //  3. 取有界上下文历史（最近 20 条，控制 token 成本）
 //  4. 代理 FastAPI /chat SSE 流到浏览器
-//  5. 最终在 goroutine 内持久化 assistant 回复（断连保存）
+//  5. 持久化回复后再确认消息 ID
 func ChatSend(c *gin.Context) {
 	var req struct {
 		SessionID           int64  `json:"sessionId" binding:"required"`
@@ -194,7 +194,7 @@ func ChatSend(c *gin.Context) {
 	titleChanged := autoTitle != oldTitle
 
 	// 构建有界上下文：摘要已覆盖的旧消息排除，只取 id > summary_upto_id 的最近消息
-	history, err := service.ChatSvc.RecentContextMessages(req.SessionID, sess.SummaryUptoID)
+	history, err := service.ChatSvc.TurnContext(turn, sess.SummaryUptoID)
 	if err != nil {
 		common.ServerError(c, err.Error())
 		return
@@ -263,6 +263,7 @@ func ChatSend(c *gin.Context) {
 	ctx := c.Request.Context()
 	start := time.Now()
 
+	done := false
 	streamErr := streamConversation(ctx, "/chat", body, func(line string) error {
 		if !strings.HasPrefix(line, "data: ") {
 			return nil
@@ -270,6 +271,7 @@ func ChatSend(c *gin.Context) {
 		data := strings.TrimPrefix(line, "data: ")
 		// [DONE] 哨兵表示流结束，透传给浏览器
 		if strings.TrimSpace(data) == "[DONE]" {
+			done = true
 			// Emit DONE only after durable persistence.
 			if canFlush {
 				flusher.Flush()
@@ -298,6 +300,9 @@ func ChatSend(c *gin.Context) {
 		return nil
 	})
 
+	if req.RegenerateMessageID > 0 && streamErr == nil && (!done || strings.TrimSpace(assistantReply.String()) == "") {
+		streamErr = fmt.Errorf("重新生成未完成，原对话已保留")
+	}
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "chat",
@@ -306,14 +311,16 @@ func ChatSend(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
+		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
+		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
-	// 断连保存：不论客户端是否中途断开，只要有已生成内容就持久化
-	if assistantReply.Len() > 0 {
-		assistantID, saveErr := service.ChatSvc.FinishTurn(req.SessionID, userID, turn.ID, assistantReply.String(), "", usage.messageTokens())
+	// 普通发送保留部分内容，重新生成仅在收到完整结果后替换分支。
+	if assistantReply.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && ctx.Err() == nil)) {
+		assistantID, saveErr := service.ChatSvc.CommitTurn(req.SessionID, userID, turn, assistantReply.String(), "", usage.messageTokens())
 		if saveErr != nil {
 			err := saveErr
 			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
@@ -325,7 +332,9 @@ func ChatSend(c *gin.Context) {
 		}
 		// Memory（P3-2）：异步滚动摘要，消息数超阈值时压缩旧消息控制 token 成本
 		llmCfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model))
-		go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, llmCfg)
+		if saveErr == nil {
+			go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, llmCfg)
+		}
 	}
 	if streamErr != nil {
 		// 客户端断连属于正常情况，仅在非 context canceled 时记录错误

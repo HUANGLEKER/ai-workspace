@@ -25,7 +25,7 @@ node scripts/check-openapi-contract.mjs
 ## 消费者必须处理的语义
 
 - code/message/data 包装与业务 status 分开判断。Team 的 status/errorMsg 决定执行结果。
-- Chat/RAG 新发送使用 content/question，重新生成使用 sessionId + regenerateMessageId。服务端回退目标回合和后续历史并保存一次原问题。
+- Chat/RAG 新发送使用 content/question，重新生成使用 sessionId + regenerateMessageId。完整成功且历史未变时服务端才原子替换目标回合及后续历史。收到 message_ids 后更新本地分支，缺失确认时重新拉取。
 - SSE message_ids 包含持久化 userId/assistantId，前者是消息 ID；部分回答可先保存并下发 ID 再报告错误。客户端需自行实现流增量解析和 metadata 处理。
 - 单条删除走所属 session/message DELETE，不是本地隐藏。
 - Workflow 接受幂等键并返回异步 run；按持久化事件游标重放，不自动重跑 UNKNOWN 副作用。
@@ -46,3 +46,5 @@ node scripts/check-openapi-contract.mjs
 Webhook 请求使用 `X-AI-Workspace-Signature` 或 `X-Webhook-Signature`，只传其中一个且不得重复。两个 OpenAPI 安全方案都需要逐次计算签名。将 `v1\n{timestamp}\n{eventId}\n` 与原始请求体字节拼接，用端点密钥计算 HMAC-SHA256，发送 `sha256=` 加小写十六进制摘要。时间戳使用 Unix 秒，允许前后五分钟偏差。重试沿用事件 ID，重复事件返回业务码 409。
 
 成本汇总新增 `promptTokens`、`completionTokens`、`avgLatencyMs`、`failedCalls`，原有 `avgLatency` 和 `errorCalls` 仍可用。若 `unknownCalls` 大于零，展示已采集部分时要标明存在缺失。
+
+Agent 流必须有唯一非空 answer 和 [DONE]。手动停止、业务错误和传输截断均不能报告成功。各用量字段分别累计，保留 null。unknownCalls 包含缺价调用，Team 按已执行步骤记录调用。

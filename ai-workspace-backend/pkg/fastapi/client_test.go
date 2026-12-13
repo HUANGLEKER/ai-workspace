@@ -412,3 +412,18 @@ func TestServerCertificateCoversProxyName(t *testing.T) {
 		t.Fatalf("server name = %q", cfg.TLS.ServerName)
 	}
 }
+func TestEmbeddingBuildDoesNotRetryTransientHTTPError(t *testing.T) {
+	var calls atomic.Int32
+	client := newTestClient(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+
+	_, err := client.PostForDataWithTimeout(context.Background(), "/embedding/build", nil, time.Minute)
+	if err == nil {
+		t.Fatal("PostForDataOnce returned nil error")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d want=1", calls.Load())
+	}
+}

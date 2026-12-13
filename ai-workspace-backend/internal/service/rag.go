@@ -129,8 +129,14 @@ func (s *RagService) AutoTitleFromFirstMessage(sess *model.RagSession, content s
 	return title
 }
 
-func (s *RagService) BeginTurn(sid, uid, target int64, content string) (*model.ChatMessage, error) {
+func (s *RagService) BeginTurn(sid, uid, target int64, content string) (*repository.ConversationTurn, error) {
 	return s.conversation.Begin(sid, uid, target, content)
+}
+func (s *RagService) TurnContext(turn *repository.ConversationTurn, upto int64) ([]model.ChatMessage, error) {
+	return s.conversation.Context(turn, upto, ragContextMessages+1)
+}
+func (s *RagService) CommitTurn(sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
+	return s.conversation.Commit(sid, uid, turn, content, sources, tokens)
 }
 func (s *RagService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)

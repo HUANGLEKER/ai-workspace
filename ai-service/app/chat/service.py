@@ -2,6 +2,7 @@
 import json
 from typing import AsyncIterator
 from langchain_core.messages import HumanMessage, SystemMessage
+from app.llm.content import display_text
 from app.llm.provider import get_chat_llm
 from app.models.chat import ChatRequest, SummarizeRequest
 from app.memory.context_builder import format_memory_context, to_lc_message
@@ -36,7 +37,7 @@ async def summarize(req: SummarizeRequest) -> str:
         timer.fail(e)
         raise
     timer.done()
-    return resp.content if isinstance(resp.content, str) else str(resp.content)
+    return display_text(resp.content)
 
 
 def _inject_memory(messages, memory_context):
@@ -91,6 +92,7 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
     stream_kwargs = {"max_tokens": req.max_tokens} if req.max_tokens else {}
 
     for turn in range(max_turns):
+        has_text = False
         full_message = None
         round_usage = None
         async for chunk in llm_runnable.astream(lc_messages, stream_usage=True, **stream_kwargs):
@@ -99,8 +101,9 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
             else:
                 full_message += chunk
                 
-            token = chunk.content
-            if token and isinstance(token, str):
+            token = display_text(chunk.content)
+            if token:
+                has_text |= bool(token.strip())
                 data = json.dumps({"session_id": req.session_id, "token": token}, ensure_ascii=False)
                 yield f"data: {data}\n\n"
 
@@ -137,4 +140,8 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
                     lc_messages.append(ToolMessage(content=fence(safe), tool_call_id=tc["id"]))
             # 进入下一轮循环，将搜索结果发给 LLM 生成最终回答
         else:
+            if not has_text:
+                raise ValueError("模型未生成有效回答")
             break  # 无工具调用或已完成回答，退出循环
+    else:
+        raise ValueError("模型未在工具调用上限内生成回答")

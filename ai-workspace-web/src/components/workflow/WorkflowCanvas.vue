@@ -91,6 +91,11 @@
           <div class="text-xs text-zinc-400">起点/终点节点无需配置。</div>
         </template>
 
+        <template v-if="selected.kind === 'condition' || selected.kind === 'switch'">
+          <AppFormItem v-for="edge in edges.filter(e => e.source === selectedId)" :key="edge.id" :label="'分支 → ' + edge.target">
+            <AppInput :model-value="edgeBranch(edge)" placeholder="填写分支值，默认分支填 default" @update:model-value="setBranch(edge, $event)" />
+          </AppFormItem>
+        </template>
         <div class="text-xs text-zinc-400">节点 ID：<code>{{ selectedId }}</code></div>
       </div>
     </div>
@@ -109,6 +114,7 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { VueFlow, type Connection, addEdge } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Plus, Trash2 } from 'lucide-vue-next'
+import { edgeBranch } from './branches'
 import { AppButton, AppFormItem, AppInput, AppTextarea, AppSelect } from '@/components/ui'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
@@ -336,6 +342,20 @@ function loadFromDefinition(def: string) {
 }
 
 /** 序列化为 definition JSON（engine 契约 + 位置持久化 + 保留边路由字段） */
+function setBranch(edge: any, value: string) {
+  edge.branch = value
+  if (!value.trim()) delete edge.sourceHandle
+  edge.label = value
+  delete edge.case
+  delete edge.condition
+  if (edge.data) {
+    delete edge.data.branch
+    delete edge.data.condition
+    delete edge.data.case
+  }
+  emitChange()
+}
+
 function serialize(): string {
   return JSON.stringify({
     nodes: nodes.value.map((n) => ({ id: n.id, type: n.data?.kind, data: n.data, position: n.position })),

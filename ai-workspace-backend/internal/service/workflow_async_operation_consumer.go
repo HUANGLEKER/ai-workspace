@@ -150,6 +150,29 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 		return
 	}
 
+	var steps []model.WorkflowRunStep
+	if run.Checkpoint != "" && run.Checkpoint != "{}" {
+		steps, err = c.runs.ListRunSteps(workCtx, run.ID, run.UserID)
+		if err != nil {
+			close(stopHeartbeat)
+			<-heartbeatDone
+			if !ownershipLost(lostOwnership) {
+				c.deferAfterSideEffectLookupError(ctx, op, err)
+			}
+			return
+		}
+		for _, step := range steps {
+			if step.Capability == "NON_IDEMPOTENT_WRITE" && step.SideEffectStatus == model.WorkflowStepSideEffectExecuting {
+				_, err = c.runs.CommitSideEffectUnknown(workCtx, lease, step.NodeID, step.Attempt, step.ActionKey, run.Checkpoint, "SIDE_EFFECT_RESULT_UNKNOWN", "非幂等写已开始执行，禁止自动重放")
+				close(stopHeartbeat)
+				<-heartbeatDone
+				if err != nil && !ownershipLost(lostOwnership) {
+					c.deferAfterSideEffectLookupError(ctx, op, err)
+				}
+				return
+			}
+		}
+	}
 	request := workflowRuntimeRequestFrom(run, op)
 	request.LlmConfig, request.Resources, err = c.resources.resolve(workCtx, run.DefinitionSnapshot, request.Model, run.UserID, fmt.Sprint(run.ID))
 	if err != nil {
@@ -159,7 +182,7 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 		return
 	}
 
-	proceed, err := c.prepareRuntimeSideEffect(workCtx, run, lease)
+	proceed, err := c.prepareRuntimeSideEffect(workCtx, run, lease, steps)
 	if err != nil {
 		close(stopHeartbeat)
 		<-heartbeatDone
@@ -480,7 +503,7 @@ func validateWorkflowRuntimeStep(runtimeStatus string, step workflowRuntimeStep)
 	return nil
 }
 
-func (c *WorkflowAsyncOperationConsumer) prepareRuntimeSideEffect(ctx context.Context, run *model.WorkflowRun, lease repository.WorkflowOperationLease) (bool, error) {
+func (c *WorkflowAsyncOperationConsumer) prepareRuntimeSideEffect(ctx context.Context, run *model.WorkflowRun, lease repository.WorkflowOperationLease, steps []model.WorkflowRunStep) (bool, error) {
 	var checkpoint struct {
 		NextNodeID      string   `json:"next_node_id"`
 		PreparedActions []string `json:"prepared_actions"`
@@ -494,20 +517,9 @@ func (c *WorkflowAsyncOperationConsumer) prepareRuntimeSideEffect(ctx context.Co
 	if checkpoint.NextNodeID == "" || len(checkpoint.PreparedActions) == 0 {
 		return true, nil
 	}
-	steps, err := c.runs.ListRunSteps(ctx, run.ID, run.UserID)
-	if err != nil {
-		return false, err
-	}
 	for _, step := range steps {
 		if step.NodeID != checkpoint.NextNodeID || !containsString(checkpoint.PreparedActions, step.ActionKey) {
 			continue
-		}
-		if step.Capability == "NON_IDEMPOTENT_WRITE" && step.SideEffectStatus == model.WorkflowStepSideEffectExecuting {
-			_, err := c.runs.CommitSideEffectUnknown(
-				ctx, lease, step.NodeID, step.Attempt, step.ActionKey, run.Checkpoint,
-				"SIDE_EFFECT_RESULT_UNKNOWN", "非幂等写已开始执行，禁止自动重放",
-			)
-			return false, err
 		}
 		if err := c.runs.MarkSideEffectExecuting(ctx, lease, step.NodeID, step.Attempt, step.ActionKey); err != nil {
 			return false, err

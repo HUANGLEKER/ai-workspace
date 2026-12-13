@@ -4,16 +4,11 @@ import type { ChatMessage, TokenUsage } from '@/types'
 /** A missing provider round makes the total for this reply unknown. */
 export function mergeUsage(prev: TokenUsage | null, next: TokenUsage): TokenUsage {
   if (!prev) return next
-  if (
-    prev.promptTokens === null || prev.completionTokens === null || prev.totalTokens === null ||
-    next.promptTokens === null || next.completionTokens === null || next.totalTokens === null
-  ) {
-    return { promptTokens: null, completionTokens: null, totalTokens: null }
-  }
+  const add = (a: number | null, b: number | null) => a === null || b === null ? null : a + b
   return {
-    promptTokens: prev.promptTokens + next.promptTokens,
-    completionTokens: prev.completionTokens + next.completionTokens,
-    totalTokens: prev.totalTokens + next.totalTokens
+    promptTokens: add(prev.promptTokens, next.promptTokens),
+    completionTokens: add(prev.completionTokens, next.completionTokens),
+    totalTokens: add(prev.totalTokens, next.totalTokens)
   }
 }
 
@@ -42,7 +37,7 @@ export interface RewindRecovery {
 // without duplicating a reply that has already appeared in the history.
 export function recoveredHistory(history: ChatMessage[], recovery?: RewindRecovery) {
   const partial = recovery?.partial
-  if (!recovery || !partial || history.some(m => m.role === 'assistant' &&
+  if (!recovery || !partial || history.some(m => m.id === recovery.targetId) || history.some(m => m.role === 'assistant' &&
     (m.replyToMessageId ?? 0) > recovery.targetId && m.content.startsWith(partial.content))) return history
   return [...history, partial]
 }

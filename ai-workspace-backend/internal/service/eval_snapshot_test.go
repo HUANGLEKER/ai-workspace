@@ -16,10 +16,13 @@ import (
 func TestEvalWorkflowChecksModelsAndRunsSameAuthorizedSnapshot(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
-	ai := &fakeAI{postData: json.RawMessage(`{"summary":{},"results":[]}`)}
+	ai := &fakeAI{postData: json.RawMessage(`{"summary":{},"results":[{"caseId":1}]}`)}
 	svc := NewEvalService(db, ai)
 	dataset := &model.EvalDataset{Name: "workflow", DatasetType: "workflow"}
 	if err := svc.CreateDataset(dataset, userA); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CreateCase(&model.EvalCase{DatasetID: dataset.ID, ReferenceAnswer: "ref"}, userA); err != nil {
 		t.Fatal(err)
 	}
 	w := &model.Workflow{UserOwnedModel: model.UserOwnedModel{CreateBy: userA}, Model: "original", Enabled: 1, Definition: `{"nodes":[]}`}
@@ -112,5 +115,18 @@ func TestExpiredEvaluationCannotBeCompletedByLateWorker(t *testing.T) {
 	loaded, err := repo.FindExperimentOwned(exp.ID, 7)
 	if err != nil || loaded.Status != "FAILED" {
 		t.Fatalf("%+v %v", loaded, err)
+	}
+}
+
+func TestEvalLimitIncludesNestedAndOnlyActiveJudge(t *testing.T) {
+	cfg := map[string]any{"model": "parent", "resources": map[string]any{"agent": map[string]any{"model": "child"}, "rag": map[string]any{"model": "parent"}}}
+	cases := []model.EvalCase{{ReferenceAnswer: "ref"}}
+	if got := experimentModels(cfg, cases); !slices.Equal(got, []string{"parent", "child", ""}) {
+		t.Fatal(got)
+	}
+	cfg["judge_model"] = "other"
+	cases[0].ReferenceAnswer = ""
+	if got := experimentModels(cfg, cases); !slices.Equal(got, []string{"parent", "child"}) {
+		t.Fatal(got)
 	}
 }

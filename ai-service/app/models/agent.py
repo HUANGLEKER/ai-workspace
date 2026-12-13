@@ -44,7 +44,7 @@ class AgentRunResponse(BaseModel):
     session_id: str
     output: str                             # 最终答案
     steps: list[dict[str, Any]] = []        # 执行轨迹（思考/工具调用/结果）
-    token_usage: Optional[dict[str, int]] = None
+    token_usage: Optional[dict[str, int | None]] = None
 
 
 class AgentTeamRunRequest(BaseModel):

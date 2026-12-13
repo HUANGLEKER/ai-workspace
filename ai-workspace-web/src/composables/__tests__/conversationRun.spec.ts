@@ -9,6 +9,7 @@ it('sums provider rounds, preserves a real zero and never hides an unknown round
   expect(mergeUsage(null, zero)).toEqual(zero)
   const first = mergeUsage(null, known)
   expect(mergeUsage(first, known)).toEqual({ promptTokens: 8, completionTokens: 4, totalTokens: 12 })
+  expect(mergeUsage(first, { ...unknown, promptTokens: 5 })).toEqual({ ...unknown, promptTokens: 9 })
   const missing = mergeUsage(first, unknown)
   expect(missing).toEqual(unknown)
   expect(mergeUsage(missing, known)).toEqual(unknown)

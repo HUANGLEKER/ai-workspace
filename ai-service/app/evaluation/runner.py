@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Tuple
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from app.llm.content import display_text
 from app.agent.service import run_agent
 from app.evaluation.judge import judge_answer
 from app.evaluation.metrics import calculate_contains_match, calculate_exact_match
@@ -87,7 +88,9 @@ async def _invoke_prompt(case_input: Any, config: Dict[str, Any]) -> tuple[Any, 
         api_base=llm_config.get("api_base"),
     )
     resp = await llm.ainvoke(messages)
-    content = resp.content if isinstance(resp.content, str) else str(resp.content)
+    content = display_text(resp.content)
+    if not content.strip():
+        raise ValueError("模型未生成有效回答")
     return _loads(content, {"text": content}), {"prompt": prompt}, normalize_usage(resp)
 
 
@@ -118,24 +121,23 @@ async def _invoke_rag(target_id: int, case_input: Any, config: Dict[str, Any]) -
         if not isinstance(data, dict):
             continue
         if data.get("type") == "token":
-            answer_parts.append(str(data.get("token") or ""))
+            answer_parts.append(display_text(data.get("token")))
         elif data.get("type") == "sources":
             sources = data.get("sources") or []
         elif data.get("type") == "usage":
             # SSE 已使用外部字段名，不能按 LangChain 的 usage_metadata 解析。
-            complete = all(
-                type(data.get(key)) is int and data[key] >= 0
-                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-            )
-            usages.append(data if complete else None)
+            usages.append({key: data.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens")})
     answer = "".join(answer_parts)
+    if not answer.strip():
+        raise ValueError("检索问答未生成有效回答")
     cited = [s for s in sources if s.get("cited")]
     meta = {
         "sources": sources,
         "context_precision": len(cited) / len(sources) if sources else 0.0,
         "citation_accuracy": 1.0 if cited else (0.0 if sources else None),
     }
-    return {"answer": answer, "sources": sources}, meta, sum_usage(usages) if usages else None
+    usage = sum_usage(usages) if usages else None
+    return {"answer": answer, "sources": sources}, meta, usage if usage and any(v is not None for v in usage.values()) else None
 
 
 async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any]) -> tuple[Any, dict[str, Any], dict[str, int] | None]:
@@ -149,6 +151,8 @@ async def _invoke_agent(target_id: int, case_input: Any, config: Dict[str, Any])
         llm_config=config.get("llm_config"),
     )
     res = await run_agent(req)
+    if not res.output.strip():
+        raise ValueError("Agent 未生成有效答案")
     tool_steps = [s for s in res.steps if s.get("type") == "tool_call"]
     return res.model_dump(), {
         "success_rate": 1.0 if res.output else 0.0,
@@ -272,15 +276,16 @@ async def run_evaluation_experiment(
             "judgeTokenUsage": judge_usage
         })
 
-    # Calculate summary
+    target_totals = sum_usage(all_usage)
+    judge_totals = sum_usage(all_judge_usage)
     summary = {
         "total_cases": len(cases),
         "successful_cases": successful_cases,
         "average_score": total_score / len(cases) if cases else 0,
         "average_latency_ms": total_latency / len(cases) if len(cases) > 0 else 0,
-        "total_tokens": sum_usage(all_usage)["total_tokens"] if sum_usage(all_usage) is not None else None,
-        "judge_total_tokens": sum_usage(all_judge_usage)["total_tokens"] if sum_usage(all_judge_usage) is not None else None,
-        "usage_complete": sum_usage(all_usage) is not None,
+        "total_tokens": target_totals["total_tokens"] if target_totals is not None else None,
+        "judge_total_tokens": judge_totals["total_tokens"] if judge_totals is not None else None,
+        "usage_complete": all(u and None not in u.values() for u in (target_totals, judge_totals)),
         "target_type": target_type,
         "target_id": target_id,
     }

@@ -148,6 +148,24 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["result"], 2)
         self.assertEqual(result["vars"]["retry"]["retry_count"], 1)
 
+    async def test_canvas_cases_in_both_execution_modes(self):
+        from app.workflow.engine import run_definition
+        from app.workflow.service import run_workflow
+
+        graph = {
+            "nodes": [{"id": "route", "type": "switch"},
+                      {"id": "a", "type": "transform", "data": {"template": "wrong"}},
+                      {"id": "b", "type": "transform", "data": {"template": "right"}}],
+            "edges": [{"source": "route", "target": "a", "branch": "red"},
+                      {"source": "route", "target": "b", "case": "hello"}],
+        }
+        for _ in range(2):
+            result = await run_definition(json.dumps(graph), {"input": "hello"}, None)
+            self.assertEqual(result["result"], "right")
+            response = await run_workflow(self._reliable_request(graph))
+            self.assertEqual(response.output, "right", response)
+            graph["edges"].reverse()
+
     def _reliable_request(self, definition, checkpoint=None, definition_hash=None):
         from app.models.workflow import WorkflowRunRequest
 

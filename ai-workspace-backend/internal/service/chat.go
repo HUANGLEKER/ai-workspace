@@ -355,8 +355,14 @@ func (s *ChatService) DeleteModel(id int64) error {
 	return s.repo.DeleteModel(id)
 }
 
-func (s *ChatService) BeginTurn(sid, uid, target int64, content string) (*model.ChatMessage, error) {
+func (s *ChatService) BeginTurn(sid, uid, target int64, content string) (*repository.ConversationTurn, error) {
 	return s.conversation.Begin(sid, uid, target, content)
+}
+func (s *ChatService) TurnContext(turn *repository.ConversationTurn, upto int64) ([]model.ChatMessage, error) {
+	return s.conversation.Context(turn, upto, maxContextMessages)
+}
+func (s *ChatService) CommitTurn(sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
+	return s.conversation.Commit(sid, uid, turn, content, sources, tokens)
 }
 func (s *ChatService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)

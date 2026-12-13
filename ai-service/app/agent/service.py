@@ -6,7 +6,8 @@
 import json
 import re
 import time
-from app.llm.run_context import sum_usage
+from app.llm.content import display_text
+from app.llm.run_context import normalize_usage, sum_usage
 from typing import Any, Optional
 from pydantic import create_model
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -145,7 +146,7 @@ async def _agent_events(req: AgentRunRequest):
     tool_map = {t.name: t for t in tools}
 
     cfg = req.llm_config
-    llm = get_chat_llm(model=req.model, api_key=cfg.api_key if cfg else None, api_base=cfg.api_base if cfg else None)
+    llm = get_chat_llm(model=req.model, api_key=cfg.api_key if cfg else None, api_base=cfg.api_base if cfg else None, inherit_config=False)
     runnable = llm.bind_tools(tools) if tools else llm
 
     messages: list = []
@@ -163,17 +164,10 @@ async def _agent_events(req: AgentRunRequest):
     for _ in range(MAX_ITERATIONS):
         ai = await runnable.ainvoke(messages)
         messages.append(ai)
-        usage = getattr(ai, "usage_metadata", None) or {}
-        if not all(isinstance(usage.get(key), int) and usage[key] >= 0 for key in ("input_tokens", "output_tokens")):
-            yield ("usage_missing", None)
-        else:
-            yield ("usage", {
-                "prompt_tokens": int(usage.get("input_tokens") or 0),
-                "completion_tokens": int(usage.get("output_tokens") or 0),
-                "total_tokens": usage["input_tokens"] + usage["output_tokens"],
-            })
-        if ai.content:
-            output = ai.content if isinstance(ai.content, str) else str(ai.content)
+        usage = normalize_usage(ai)
+        yield ("usage" if usage else "usage_missing", usage)
+        output = display_text(ai.content)
+        if output:
             yield ("step", {"type": "llm", "content": output})
 
         tool_calls = getattr(ai, "tool_calls", None) or []
@@ -198,6 +192,8 @@ async def _agent_events(req: AgentRunRequest):
             yield ("step", {"type": "tool_result", "tool": name, "content": result_str})
             messages.append(ToolMessage(content=fence(result_str), tool_call_id=tc.get("id", name)))
 
+    if tool_calls or not output.strip():
+        raise ValueError("Agent 未生成有效答案")
     yield ("answer", output)
 
 
@@ -213,6 +209,8 @@ async def run_agent(req: AgentRunRequest) -> AgentRunResponse:
             usages.append(payload)
         elif kind == "answer":
             output = payload
+    if not output.strip():
+        raise ValueError("Agent 未生成有效答案")
     return AgentRunResponse(session_id=req.session_id, output=output, steps=steps, token_usage=sum_usage(usages))
 
 

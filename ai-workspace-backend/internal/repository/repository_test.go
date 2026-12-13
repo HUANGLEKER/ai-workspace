@@ -467,6 +467,9 @@ func TestKBRepositoryCompletesCurrentEmbeddingBuildAtomically(t *testing.T) {
 	if err := repo.StartEmbeddingBuildOperation(context.Background(), claimed.ID, "worker", claimed.FenceToken, doc.ID, kb.ID, 2, doc.FilePath, doc.FileName, task); err != nil {
 		t.Fatalf("start embedding build: %v", err)
 	}
+	if err := repo.StartEmbeddingBuildOperation(context.Background(), claimed.ID, "worker", claimed.FenceToken, doc.ID, kb.ID, 2, doc.FilePath, doc.FileName, &model.KbChunkTask{DocumentID: doc.ID}); err == nil {
+		t.Fatal("duplicate dispatch accepted")
+	}
 	if err := db.Create(&model.KbChunkMetadata{KbID: kb.ID, DocumentID: doc.ID, ChunkID: "old"}).Error; err != nil {
 		t.Fatalf("create old metadata: %v", err)
 	}

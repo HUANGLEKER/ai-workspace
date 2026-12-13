@@ -47,7 +47,7 @@ class ReviewRuntimeRegressionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(chunks[-1], "data: [DONE]\n\n")
         self.assertEqual(calls, [{"stream_usage": True, "max_tokens": 32}, {"stream_usage": True}])
 
-    async def test_rag_evaluation_accumulates_only_complete_usage(self):
+    async def test_rag_evaluation_accumulates_each_known_field(self):
         import json
         from app.evaluation.runner import EvalCase, run_evaluation_experiment
 
@@ -68,7 +68,7 @@ class ReviewRuntimeRegressionTest(unittest.IsolatedAsyncioTestCase):
                 ]
             )
         self.assertEqual(rows[0]["tokenUsage"], {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9})
-        self.assertIsNone(rows[1]["tokenUsage"])
+        self.assertEqual(rows[1]["tokenUsage"], {"prompt_tokens": 7, "completion_tokens": None, "total_tokens": 9})
         self.assertFalse(summary["usage_complete"])
 
     async def test_supervisor_executes_selected_member_then_returns_final_answer(self):

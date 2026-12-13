@@ -215,6 +215,7 @@ func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int
 	}
 	body["llm_config"] = cfg
 	body["resources"] = resources
+	var steps []model.WorkflowRunStep
 	data, err := s.ai.PostForDataOnce(ctx, "/workflow/run", body)
 	finished := time.Now()
 	run.EndTime = &finished
@@ -232,12 +233,12 @@ func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int
 		run.ErrorMsg = err.Error()
 	} else {
 		run.Output = string(data)
-		if err = s.persistRunSteps(run, data); err != nil {
+		if err = decodeRunSteps(run, data, &steps); err != nil {
 			run.Status = model.WorkflowRunStatusFailed
 			run.ErrorMsg = err.Error()
 		}
 	}
-	if saveErr := s.repo.SaveRun(run); saveErr != nil {
+	if saveErr := s.repo.SaveRun(run, steps...); saveErr != nil {
 		return run, saveErr
 	}
 	return run, err
@@ -284,7 +285,7 @@ func (s *WorkflowService) updateApproval(approvalID, userID int64, approved bool
 	return err
 }
 
-func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) error {
+func decodeRunSteps(run *model.WorkflowRun, data []byte, steps *[]model.WorkflowRunStep) error {
 	var response struct {
 		Status  string `json:"status"`
 		Outputs struct {
@@ -312,15 +313,13 @@ func (s *WorkflowService) persistRunSteps(run *model.WorkflowRun, data []byte) e
 		if outputMap, ok := output.(map[string]any); ok {
 			retryCount = int(workflowInt64FromAny(outputMap["retry_count"]))
 		}
-		if err := s.repo.CreateRunStep(&model.WorkflowRunStep{
+		*steps = append(*steps, model.WorkflowRunStep{
 			RunID: run.ID, NodeID: nodeID, NodeType: nodeType, Status: status,
 			Output: workflowMustJSON(output), RetryCount: retryCount,
-		}); err != nil {
-			return err
-		}
+		})
 	}
 	if len(response.Outputs.Vars) == 0 {
-		return s.repo.CreateRunStep(&model.WorkflowRunStep{
+		*steps = append(*steps, model.WorkflowRunStep{
 			RunID: run.ID, NodeID: "workflow", NodeType: "runtime", Status: run.Status,
 			Input: run.Input, Output: string(data),
 		})

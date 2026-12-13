@@ -59,7 +59,7 @@ paths:
         - { $ref: '#/components/parameters/ObservabilityTo' }
       responses:
         '200':
-          description: Totals include only known values; unknownCalls identifies missing usage
+          description: Totals include only known values; unknownCalls counts calls with missing usage or price
           content:
             application/json:
               schema:
@@ -155,7 +155,7 @@ paths:
   /api/chat/send:
     post:
       summary: Stream a reply or regenerate from an owned assistant message
-      description: Regeneration requires a live question explicitly linked to the answer. Missing or ambiguous links and overlapping turns that would remove an earlier reply are rejected. Rewind replaces the linked question and all later history, submitting that question exactly once. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
+      description: Regeneration requires a live question explicitly linked to the answer. Missing or ambiguous links and overlapping turns that would remove an earlier reply are rejected. Only a complete nonempty answer with unchanged history commits the replacement. Failed or cancelled regeneration preserves the old branch. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
       tags: [Conversation]
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -216,7 +216,7 @@ paths:
   /api/rag/chat:
     post:
       summary: Stream a reply or regenerate from an owned assistant message
-      description: Regeneration requires a live question explicitly linked to the answer. Missing or ambiguous links and overlapping turns that would remove an earlier reply are rejected. Rewind replaces the linked question and all later history, submitting that question exactly once. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
+      description: Regeneration requires a live question explicitly linked to the answer. Missing or ambiguous links and overlapping turns that would remove an earlier reply are rejected. Only a complete nonempty answer with unchanged history commits the replacement. Failed or cancelled regeneration preserves the old branch. The model is bound to the session. message_ids metadata precedes DONE after persistence. Token, sources, usage, title, status, memory and error frames remain supported.
       tags: [Conversation]
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -244,7 +244,7 @@ paths:
   /api/agent/{id}/run/stream:
     post:
       summary: Stream one Agent execution
-      description: Step and usage frames precede the persisted answer or error and [DONE]. Missing usage is null. A failed or interrupted run may retain partial output. Do not replay accepted executions.
+      description: Success requires exactly one nonempty persisted answer followed by [DONE]. An error, cancellation or premature EOF cannot signal success. Missing usage is null. A failed or interrupted run may retain partial output. Do not replay accepted executions.
       tags: [Agent]
       security: [{ bearerAuth: [] }]
       parameters:
@@ -762,7 +762,7 @@ components:
         errorMsg: { type: string }
     KnownCostSummary:
       type: object
-      description: Known totals only; missing usage is counted separately, never inferred as zero usage.
+      description: Totals include known components. Calls with missing usage or price count once toward unknownCalls.
       properties:
         unknownCalls: { type: integer, format: int64 }
         totalCalls: { type: integer, format: int64 }
@@ -788,7 +788,7 @@ components:
             replyToMessageId: { type: integer, format: int64, minimum: 1, description: Original question ID. Absent on legacy rows and user messages. }
     ConversationMessageUsage:
       type: object
-      description: Chat and RAG message completion usage; null means not collected. SSE usage frames describe individual provider rounds and must be added, with null propagating unknown usage.
+      description: Chat and RAG message completion usage; null means not collected. SSE usage frames describe individual provider rounds and must be added, with null propagating independently for each usage field.
       properties:
         tokenCount: { type: integer, nullable: true }
     ConversationResult:

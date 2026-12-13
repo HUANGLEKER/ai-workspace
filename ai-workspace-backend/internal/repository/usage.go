@@ -26,12 +26,12 @@ type UsageRepository interface {
 
 func (r *gormUsageRepo) SystemTokens(start, end time.Time) (total int64, today int64, err error) {
 	if err = r.db.Model(&model.LLMCallLog{}).
-		Select("COALESCE(SUM(prompt_tokens + completion_tokens), 0)").Scan(&total).Error; err != nil {
+		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0)").Scan(&total).Error; err != nil {
 		return 0, 0, err
 	}
 	err = r.db.Model(&model.LLMCallLog{}).
 		Where("create_time >= ? AND create_time < ?", start, end).
-		Select("COALESCE(SUM(prompt_tokens + completion_tokens), 0)").Scan(&today).Error
+		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0)").Scan(&today).Error
 	return total, today, err
 }
 

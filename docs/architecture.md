@@ -17,7 +17,7 @@
 
 ## 关键调用链
 
-**Chat/RAG**：Web 选择所属会话 → Gateway 校验会话和绑定模型 → repository 保存问题/回退分支 → Runtime 流输出 → Gateway 保存完整或部分回答 → message_ids → DONE/错误。Web 用用户版本、会话和生成版本过滤迟到回调。message_ids.userId 指用户消息的 ID。
+**Chat/RAG**：Web 选择所属会话 → Gateway 校验会话和绑定模型 → 普通发送先保存问题，重新生成只读取原问题和此前上下文 → Runtime 流输出 → 普通发送可保存部分回答，重新生成须完整成功才提交 → message_ids → DONE/错误。Web 用用户版本、会话和生成版本过滤迟到回调。message_ids.userId 指用户消息的 ID。
 
 **知识库**：上传到对象存储并保存文档元数据 → Gateway 异步构建任务 → Runtime 下载、解析、切片与写索引 → Go 保存结果与活动版本。检索带 active_versions，删除同时清理向量和关键词索引。文档状态和索引任务状态分别维护。
 
@@ -59,3 +59,12 @@ Redis 限流故障可 fail-open；MeiliSearch、rerank、Neo4j、OCR 等可选�
 - Agent、Team、Evaluation、Webhook 和可靠 Workflow 统一使用单次执行客户端 PostForDataOnce。禁止因重定向、传输异常或 502/503/504 重发整轮执行。此限制不替代外部系统自身的幂等机制。
 - Agent 流必须收到非空 answer 和 DONE 才能成功。流内错误、取消和截断均保留已有输出并记 FAILED。用量有缺失时计为未知。Chat/RAG 回答保存 replyToMessageId，回退前在会话锁内核对原问题及受影响范围，避免误删更早回合的迟到回答。
 - 图片识别无结果、零切片或响应中版本与切片引用不一致时构建失败，旧 active_version 继续服务。Meilisearch 使用独立主键，引用和 RRF 保留原 chunk_id。Chroma 查询按命中项自身的版本过滤，只有实际缺少字段的旧切片可作为 v1。阻塞查询在线程池执行。
+
+## 并发与失败处理
+
+- 重新生成时，Gateway 在会话锁内记录有效消息 ID 序列。模型请求在事务外执行。收到非空答案和结束帧后重新加锁，历史未变才在同一事务内替换原问题及后续消息、清空旧摘要并保存新回复。并发新增或删除导致提交冲突，客户端应重新读取历史。
+- Webhook 按运行 ID、generation 和 RUNNING 条件写入终态，步骤与终态共同提交。恢复可靠工作流时先处理处于 EXECUTING 的非幂等写入，保留检查点并标为 UNKNOWN，禁止重放。
+- 工作流边优先读取顶层 branch、condition、case，其次为 data 中的同名字段，最后兼容 sourceHandle 和 label。条件支持 true/yes/1 与 false/no/0。默认分支支持 default、else、*。重复、空值或无匹配且无默认分支都会阻止选路。嵌套 Agent 使用自己的模型配置，未覆盖时使用全局默认。
+- 评测在创建实验前读取一次用例和授权快照，按顶层及嵌套模型去重限流。存在参考答案才计入评审模型，包括默认模型。
+- 构建开始时在操作记录中预留任务、版本和租约代次。Runtime 不预删目标版本。Gateway 在发布事务内核对租约、任务和目标版本。失败版本在后续重建推进版本时进入清理队列。逐文档删除后，整库索引清理成功才删除知识库记录。Neo4j 按可选依赖处理。Meilisearch 使用跨批次排名分数合并结果。
+- Agent 流在唯一非空答案和结束帧齐备后完成。Team 每个执行步骤按派发时的模型和供应商记录。输入、输出用量分别保留，未知价格的成本为 null。unknownCalls 统计用量或费用缺失的调用，汇总只累计已知部分。

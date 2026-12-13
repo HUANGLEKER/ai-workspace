@@ -44,7 +44,7 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 ## Runtime 调用
 
 - 统一经 `pkg/fastapi/client.go`，传播 X-Request-ID、traceparent；保持结构化 fastapi.Error 与分级超时。
-- PostForData 普通 JSON 仅对传输错误及 502/503/504 自动重试一次；可靠 Workflow operation 经 PostForDataOnce，禁止传输层重放副作用。
+- PostForData 普通 JSON 仅对传输错误及 502/503/504 自动重试一次；Embedding 构建经单次 PostForDataWithTimeout，可靠 Workflow operation 经 PostForDataOnce，禁止传输层重放副作用。
 - 使用已有 mTLS 客户端证书和 CA 验证，禁止跳过 TLS 或新增散落客户端绕过统一行为。
 - 模型注册表解密后的 llm_config 只传 Runtime，不进入浏览器、日志或持久化公共配置。API key 沿用 AES-256-GCM。
 
@@ -55,7 +55,7 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 - Finish 校验生成所依附用户消息仍存在；不允许迟到回答复活已删除分支。异步摘要写回前核对旧摘要、游标和历史快照。
 - 单条消息 DELETE 必须持久化；Chat/RAG 使用独立表，RAG 会话绑定 KB，保留 sources JSON。
 - 显式绑定模型不存在/禁用时拒绝 Chat/RAG 发送。历史、摘要和本轮输入不能重复拼接。
-- 流结束或出错先保存部分内容，再发送 message_ids，再 DONE/错误；客户端断连仍做持久化与 usage 收尾。message_ids.userId 指用户消息 ID。
+- 普通发送出错或断连时保留部分内容。重新生成仅在完整成功且历史未变时原子替换。持久化后发送 message_ids，再发送 DONE。message_ids.userId 指用户消息 ID。
 
 ## Knowledge 与 Memory
 

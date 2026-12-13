@@ -11,6 +11,7 @@ import json
 import re
 from typing import AsyncIterator
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, BaseMessage
+from app.llm.content import display_text
 from app.llm.provider import get_chat_llm
 from app.models.rag import RagChatRequest, SourceDocument
 from app.memory.context_builder import format_memory_context
@@ -93,11 +94,13 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
             if usage:
                 timer.set_usage(usage)
                 last_usage = usage
-            token = chunk.content
-            if token and isinstance(token, str):
+            token = display_text(chunk.content)
+            if token:
                 answer_parts.append(token)
                 data = json.dumps({"type": "token", "session_id": req.session_id, "token": token}, ensure_ascii=False)
                 yield f"data: {data}\n\n"
+        if not "".join(answer_parts).strip():
+            raise ValueError("模型未生成有效回答")
     except Exception as e:
         timer.fail(e)
         raise

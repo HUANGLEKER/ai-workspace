@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { streamSSE } from '../sse'
+vi.mock('../request', () => ({ default: {} }))
 
 /** 把若干 Uint8Array 块包装成 fetch Response（SSE content-type） */
 function sseResponse(chunks: Uint8Array[]): Response {
@@ -154,4 +155,29 @@ describe('streamSSE 错误与取消', () => {
     expect(out.errors).toEqual(['connection refused'])
     expect(out.done).toBe(0)
   })
+})
+
+it.each([
+  'data: {"type":"step"}\n',
+  'data: {"type":"answer","output":"ok"}\n',
+  'data: [DONE]\n',
+  'data: {"type":"answer","output":"ok"}\ndata: {"type":"answer","output":"again"}\ndata: [DONE]\n'
+])('rejects incomplete or duplicate Agent output %s', async (body) => {
+  const { runAgentStream } = await import('../agent')
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([enc(body)])))
+  const handlers = { onStep: vi.fn(), onAnswer: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+  await runAgentStream(1, 'q', handlers)
+  expect(handlers.onError).toHaveBeenCalledOnce()
+  expect(handlers.onDone).not.toHaveBeenCalled()
+})
+
+it('publishes one answer only after Agent DONE', async () => {
+  const { runAgentStream } = await import('../agent')
+  const body = 'data: {"type":"answer","output":"ok"}\ndata: [DONE]\n'
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([enc(body)])))
+  const handlers = { onStep: vi.fn(), onAnswer: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+  await runAgentStream(1, 'q', handlers)
+  expect(handlers.onAnswer).toHaveBeenCalledWith('ok')
+  expect(handlers.onDone).toHaveBeenCalledOnce()
+  expect(handlers.onError).not.toHaveBeenCalled()
 })

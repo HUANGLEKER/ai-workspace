@@ -22,11 +22,12 @@ type AgentTeamService struct {
 }
 
 type AgentTeamRunResult struct {
-	Status   string               `json:"status"`
-	ErrorMsg string               `json:"errorMsg"`
-	RunID    int64                `json:"runId"`
-	Output   string               `json:"output"`
-	Steps    []model.AgentRunStep `json:"steps"`
+	MemberModels map[int64]AgentModelSnapshot `json:"-"`
+	Status       string                       `json:"status"`
+	ErrorMsg     string                       `json:"errorMsg"`
+	RunID        int64                        `json:"runId"`
+	Output       string                       `json:"output"`
+	Steps        []model.AgentRunStep         `json:"steps"`
 }
 
 type agentTeamRunResponse struct {
@@ -192,6 +193,7 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 	if !ok || len(rawMembers) == 0 {
 		return nil, common.NewBizError(common.CodeBadRequest, "团队至少需要一个成员")
 	}
+	memberModels := make(map[int64]AgentModelSnapshot)
 	members := make([]map[string]any, 0, len(rawMembers))
 	for _, raw := range rawMembers {
 		var id int64
@@ -210,10 +212,12 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 		if id <= 0 {
 			return nil, common.NewBizError(common.CodeBadRequest, "团队成员 ID 无效")
 		}
-		body, err := s.agents.BuildRunBody(id, userID, input, "team", false, nil)
+		var snapshot AgentModelSnapshot
+		body, err := s.agents.buildRunBody(id, userID, input, "team", false, nil, &snapshot)
 		if err != nil {
 			return nil, err
 		}
+		memberModels[id] = snapshot
 		body["id"] = id
 		members = append(members, body)
 	}
@@ -294,7 +298,7 @@ func (s *AgentTeamService) RunTeam(ctx context.Context, teamID, userID int64, in
 		_ = s.repo.SaveRun(run)
 		return nil, err
 	}
-	return &AgentTeamRunResult{RunID: run.ID, Output: resp.Output, Steps: steps, Status: run.Status, ErrorMsg: resp.ErrorMsg}, nil
+	return &AgentTeamRunResult{MemberModels: memberModels, RunID: run.ID, Output: resp.Output, Steps: steps, Status: run.Status, ErrorMsg: resp.ErrorMsg}, nil
 }
 
 func (s *AgentTeamService) ListRunSteps(runID, userID int64) ([]model.AgentRunStep, error) {

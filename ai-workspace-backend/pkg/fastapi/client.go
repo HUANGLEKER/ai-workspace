@@ -167,13 +167,17 @@ func (c *fastapiClient) PostForData(ctx context.Context, path string, body any) 
 	return c.decodeDataResponse(path, resp, err)
 }
 
-// PostForDataWithTimeout 与 PostForData 相同，但允许调用方为长耗时任务设置独立超时。
+// PostForDataWithTimeout 与 PostForDataOnce 相同，但允许调用方为长耗时任务设置独立超时。
 func (c *fastapiClient) PostForDataWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error) {
 	client := &http.Client{
 		Transport: c.httpClient.Transport,
 		Timeout:   timeout,
 	}
-	resp, err := c.doPost(ctx, client, path, body)
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.executeOnce(ctx, client, path, data)
 	return c.decodeDataResponse(path, resp, err)
 }
 

@@ -106,4 +106,4 @@ class LegacyWorkflowRunResponse(BaseModel):
     workflow_id: str
     outputs: dict[str, Any] = Field(default_factory=dict)
     status: str
-    token_usage: dict[str, int] | None = None
+    token_usage: dict[str, int | None] | None = None

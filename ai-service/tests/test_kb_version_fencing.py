@@ -83,8 +83,8 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.embedding.service.get_embeddings"),
                 patch("app.embedding.service._load_document", return_value=loaded),
                 patch("app.embedding.service.get_or_create_collection") as collection,
-                patch("app.embedding.service.delete_by_document_version") as delete_vector,
-                patch("app.embedding.service.delete_keyword_by_document_version") as delete_keyword,
+                patch("app.vectorstore.chroma_client.delete_by_document_version") as delete_vector,
+                patch("app.vectorstore.meili_client.delete_by_document_version") as delete_keyword,
                 patch("app.embedding.service.build_graph_store_from_settings") as graph_store,
             ):
                 with self.assertRaisesRegex(ValueError, "切片"):
@@ -189,9 +189,9 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
                 return_value=[LoadedSegment(content="versioned content", metadata={})],
             ),
             patch("app.embedding.service.get_or_create_collection", return_value=collection),
-            patch("app.embedding.service.delete_by_document_version"),
+            patch("app.vectorstore.chroma_client.delete_by_document_version"),
             patch(
-                "app.embedding.service.delete_keyword_by_document_version",
+                "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(),
             ),
             patch("app.embedding.service.upsert_chunks", new=keyword_upsert),
@@ -214,7 +214,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(graph_kwargs["content_version"], 2)
         self.assertEqual(graph_kwargs["operation_id"], "123")
         self.assertEqual(graph_kwargs["fencing_token"], 4)
-    async def test_retry_cleans_only_target_version_before_writing(self):
+    async def test_retry_never_deletes_a_published_version(self):
         req = EmbeddingBuildRequest(
             kb_id="7",
             document_id="42",
@@ -242,11 +242,11 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch("app.embedding.service.get_or_create_collection", return_value=collection),
             patch(
-                "app.embedding.service.delete_by_document_version",
+                "app.vectorstore.chroma_client.delete_by_document_version",
                 side_effect=lambda *_args: call_order.append("chroma-delete-v2"),
             ) as chroma_delete,
             patch(
-                "app.embedding.service.delete_keyword_by_document_version",
+                "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(side_effect=lambda *_args: call_order.append("meili-delete-v2")),
             ) as meili_delete,
             patch("app.embedding.service.upsert_chunks", new=AsyncMock()),
@@ -254,22 +254,10 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         ):
             await build_embedding(req)
 
-        chroma_delete.assert_called_once_with("7", "42", 2)
-        meili_delete.assert_awaited_once_with("7", "42", 2)
-        graph_store.delete_document_versions.assert_called_once_with(
-            kb_id="7",
-            document_id="42",
-            content_version=2,
-        )
-        self.assertEqual(
-            call_order[:4],
-            [
-                "chroma-delete-v2",
-                "meili-delete-v2",
-                "neo4j-delete-v2",
-                "upsert",
-            ],
-        )
+        chroma_delete.assert_not_called()
+        meili_delete.assert_not_awaited()
+        graph_store.delete_document_versions.assert_not_called()
+        self.assertEqual(call_order, ["upsert"])
 
 
 if __name__ == "__main__":

@@ -59,3 +59,18 @@ func TestWorkflowWritesValidJSONForUninitializedResults(t *testing.T) {
 	}
 
 }
+
+func TestLateWebhookCannotOverwriteCancellation(t *testing.T) {
+	_, db := newReliableWorkflowRepository(t)
+	repo := NewWorkflowRepository(db)
+	run := &model.WorkflowRun{WorkflowID: 1, UserID: 7, Status: "RUNNING"}
+	if err := repo.CreateRun(run); err != nil {
+		t.Fatal(err)
+	}
+	db.Model(run).Updates(map[string]any{"status": "CANCELLED", "generation": 1})
+	run.Generation = 0
+	run.Status = "SUCCEEDED"
+	if err := repo.SaveRun(run); err == nil {
+		t.Fatal("late result committed")
+	}
+}

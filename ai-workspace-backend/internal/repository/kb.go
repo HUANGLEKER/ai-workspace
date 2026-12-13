@@ -234,6 +234,17 @@ func (r *gormKBRepo) AdvanceDocumentVersionWithBuildIntent(ctx context.Context, 
 				Updates(map[string]any{"desired_version": gorm.Expr("desired_version + 1"), "status": model.DocStatusPending}).Error; err != nil {
 				return err
 			}
+			// Once superseded, an abandoned build cannot publish. Retire
+			// its partial writes without touching the current active version.
+			if doc.DesiredVersion > 0 && doc.DesiredVersion != doc.ActiveVersion && doc.Status == model.DocStatusFailed {
+				gc, err := newKBIndexGCOperation(doc.ID, doc.KbID, doc.DesiredVersion)
+				if err != nil {
+					return err
+				}
+				if _, err = CreateOrGetAsyncOperation(ctx, tx, gc); err != nil {
+					return err
+				}
+			}
 			doc.DesiredVersion++
 			doc.Status = model.DocStatusPending
 			op, err := buildDocumentOperation(doc)
@@ -464,6 +475,14 @@ func (r *gormKBRepo) CreateEmbeddingTask(task *model.KbChunkTask) error {
 	return r.db.Create(task).Error
 }
 
+var ErrBuildAlreadyDispatched = errors.New("embedding build already dispatched")
+
+type buildReservation struct {
+	Fence   int64 `json:"fence"`
+	Task    int64 `json:"task"`
+	Version int64 `json:"version"`
+}
+
 func (r *gormKBRepo) StartEmbeddingBuildOperation(ctx context.Context, operationID int64, owner string, fenceToken int64, documentID, kbID, version int64, filePath, fileName string, task *model.KbChunkTask) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
@@ -476,6 +495,18 @@ func (r *gormKBRepo) StartEmbeddingBuildOperation(ctx context.Context, operation
 			}
 			return err
 		}
+		// Reserve once per operation under the lease lock. A new build must
+		// advance desired_version instead of reusing a possibly live namespace.
+		if operation.AggregateID != documentID || operation.OperationType != model.KBOperationDocumentBuild {
+			return common.ErrConflict("构建意图不匹配")
+		}
+		if operation.Result != "" && operation.Result != "{}" {
+			var prior buildReservation
+			if json.Unmarshal([]byte(operation.Result), &prior) == nil && prior.Fence == fenceToken {
+				return ErrBuildAlreadyDispatched
+			}
+			return common.ErrConflict("构建已投递，请使用新版本重建")
+		}
 		documentResult := tx.Model(&model.KbDocument{}).
 			Where("id = ? AND kb_id = ? AND desired_version = ? AND active_version <> ? AND status <> ? AND file_path = ? AND file_name = ?", documentID, kbID, version, version, model.DocStatusDeleting, filePath, fileName).
 			Update("status", model.DocStatusProcessing)
@@ -485,7 +516,14 @@ func (r *gormKBRepo) StartEmbeddingBuildOperation(ctx context.Context, operation
 		if documentResult.RowsAffected != 1 {
 			return common.ErrConflict("文档构建状态已变更")
 		}
-		return tx.Create(task).Error
+		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		marker, err := json.Marshal(buildReservation{Fence: fenceToken, Task: task.ID, Version: version})
+		if err != nil {
+			return err
+		}
+		return tx.Model(&operation).Update("result", string(marker)).Error
 	})
 }
 
@@ -589,6 +627,12 @@ func (r *gormKBRepo) completeEmbeddingBuild(ctx context.Context, operationID int
 					return common.ErrConflict("异步操作 lease 已失效")
 				}
 				return err
+			}
+			if operation.Result != "" && operation.Result != "{}" {
+				var marker buildReservation
+				if json.Unmarshal([]byte(operation.Result), &marker) != nil || marker != (buildReservation{Fence: fenceToken, Task: taskID, Version: version}) || operation.AggregateID != documentID {
+					return common.ErrConflict("构建代次不匹配")
+				}
 			}
 		}
 		var document model.KbDocument

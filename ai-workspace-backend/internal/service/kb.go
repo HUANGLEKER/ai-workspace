@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -336,6 +337,12 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 		return err
 	}
 	if len(docs) == 0 {
+		// The lifecycle task remains retryable until collection cleanup succeeds.
+		body := map[string]any{"kb_id": strconv.FormatInt(task.KbID, 10), "delete_all_versions": true}
+		if err := s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
+			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
+			return err
+		}
 		if err := s.repo.DeleteKBCascade(task.KbID, nil); err != nil {
 			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 			return err

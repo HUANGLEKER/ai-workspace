@@ -96,7 +96,11 @@ func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {
 	db := newTestDB(t)
 	svc := NewAgentTeamService(db, ai)
 	for _, id := range []int64{11, 12} {
-		agent := model.Agent{UserOwnedModel: model.UserOwnedModel{BaseModel: model.BaseModel{ID: id}, CreateBy: 5}, Name: fmt.Sprint(id), Enabled: 1}
+		name := fmt.Sprint(id)
+		if err := db.Create(&model.ChatModel{ModelName: name, Provider: "provider" + name, Enabled: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+		agent := model.Agent{UserOwnedModel: model.UserOwnedModel{BaseModel: model.BaseModel{ID: id}, CreateBy: 5}, Name: name, Model: name, Enabled: 1}
 		if err := db.Create(&agent).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +113,9 @@ func TestAgentTeamServiceRunPersistsStepsFromFastAPI(t *testing.T) {
 	result, err := svc.RunTeam(context.Background(), team.ID, 5, "build")
 	if err != nil {
 		t.Fatalf("run team: %v", err)
+	}
+	if result.MemberModels[11].Provider != "provider11" || result.MemberModels[12].Name != "12" {
+		t.Fatal(result.MemberModels)
 	}
 	if result.Output != "done" || result.RunID == 0 {
 		t.Fatalf("run result mismatch: %+v", result)

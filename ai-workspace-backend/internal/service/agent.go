@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -73,6 +75,12 @@ func (s *AgentService) GetOwned(id, userID int64) (*model.Agent, error) {
 // BuildRunBody 校验归属、解析工具与 MCP 服务器，组装发给 FastAPI 的请求体。
 // 一次性运行（Run）与流式运行（handler 直连 FastAPI Stream）共用此方法，保证规格一致。
 func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID string, isAdmin bool, memoryContext []MemoryReference) (map[string]any, error) {
+	return s.buildRunBody(agentID, userID, input, sessionID, isAdmin, memoryContext, nil)
+}
+
+type AgentModelSnapshot struct{ Name, Provider string }
+
+func (s *AgentService) buildRunBody(agentID, userID int64, input, sessionID string, isAdmin bool, memoryContext []MemoryReference, snapshot *AgentModelSnapshot) (map[string]any, error) {
 	agent, err := s.GetOwned(agentID, userID)
 	if err != nil {
 		return nil, err
@@ -110,6 +118,10 @@ func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID stri
 			return nil, common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
 		}
 		llmConfig = cfg
+		if snapshot != nil {
+			snapshot.Name = agent.Model
+			snapshot.Provider = m.Provider
+		}
 	}
 	if memoryContext == nil {
 		memoryContext = []MemoryReference{}
@@ -136,6 +148,12 @@ func (s *AgentService) Run(ctx context.Context, agentID, userID int64, input, se
 	data, err := s.ai.PostForDataOnce(ctx, "/agent/run", body)
 	if err != nil {
 		return nil, err
+	}
+	var result struct {
+		Output string `json:"output"`
+	}
+	if json.Unmarshal(data, &result) != nil || strings.TrimSpace(result.Output) == "" {
+		return nil, common.NewBizError(common.CodeBadRequest, "Agent 未返回有效答案")
 	}
 	return data, nil
 }

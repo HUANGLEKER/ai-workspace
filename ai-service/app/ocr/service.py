@@ -57,6 +57,12 @@ def _call_deepseek_ocr(image_data_url: str) -> str:
         timeout=settings.ocr_timeout,
         max_retries=1,
     )
+    # DeepSeek-OCR can return empty content for generic instructions on scene photos.
+    prompt = (
+        "Free OCR."
+        if settings.ocr_model == "deepseek-ai/DeepSeek-OCR"
+        else "请识别图中的所有文字内容，按从上到下、从左到右的顺序完整输出，保持原始排版格式。"
+    )
     response = client.chat.completions.create(
         model=settings.ocr_model,
         messages=[
@@ -69,7 +75,7 @@ def _call_deepseek_ocr(image_data_url: str) -> str:
                     },
                     {
                         "type": "text",
-                        "text": "请识别图中的所有文字内容，按从上到下、从左到右的顺序完整输出，保持原始排版格式。",
+                        "text": prompt,
                     },
                 ],
             }

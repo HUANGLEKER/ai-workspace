@@ -4,25 +4,32 @@ import "math"
 
 // Each usage frame describes one provider round, not a cumulative conversation.
 type conversationUsage struct {
-	prompt, completion int64
-	rounds             int
-	unknown            bool
+	prompt, completion               int64
+	rounds                           int
+	missingPrompt, missingCompletion bool
 }
 
 func (u *conversationUsage) add(frame map[string]any) {
 	p, okP := frame["prompt_tokens"].(float64)
 	c, okC := frame["completion_tokens"].(float64)
-	if !okP || !okC || p < 0 || c < 0 || p > 1e12 || c > 1e12 || math.Trunc(p) != p || math.Trunc(c) != c {
-		u.unknown = true
-		return
+	valid := func(n float64) bool { return n >= 0 && n <= 1e12 && math.Trunc(n) == n }
+	if okP && valid(p) {
+		u.prompt += int64(p)
+	} else {
+		u.missingPrompt = true
 	}
-	u.prompt += int64(p)
-	u.completion += int64(c)
+	if okC && valid(c) {
+		u.completion += int64(c)
+	} else {
+		u.missingCompletion = true
+	}
 	u.rounds++
 }
-func (u *conversationUsage) known() bool { return u.rounds > 0 && !u.unknown }
+func (u *conversationUsage) known() bool {
+	return u.rounds > 0 && !u.missingPrompt && !u.missingCompletion
+}
 func (u *conversationUsage) messageTokens() int {
-	if !u.known() {
+	if u.rounds == 0 || u.missingCompletion {
 		return -1
 	}
 	return int(u.completion)

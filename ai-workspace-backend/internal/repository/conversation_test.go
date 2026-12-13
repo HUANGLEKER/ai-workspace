@@ -101,9 +101,39 @@ func TestConversationRewindAndDeleteAreOwnedAndPersistent(t *testing.T) {
 		if _, err = repo.Begin(sid, 8, a1, ""); err == nil {
 			t.Fatal("foreign rewind allowed")
 		}
+		for _, change := range []string{"append", "delete"} {
+			pending, err := repo.Begin(sid, 7, a1, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "append" {
+				if _, err = repo.Begin(sid, 7, 0, "concurrent"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err = repo.Delete(sid, 7, u2.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = repo.Commit(sid, 7, pending, "late", "[]", 1); err == nil {
+				t.Fatalf("missed concurrent %s", change)
+			}
+		}
+		u2, err = repo.Begin(sid, 7, 0, "another")
+		if err != nil {
+			t.Fatal(err)
+		}
 		replacement, err := repo.Begin(sid, 7, a1, "")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if replacement.ID != u1.ID {
+			t.Fatal("premature rewind")
+		}
+		stale := *replacement
+		if _, err = repo.Commit(sid, 7, replacement, "new", "[]", 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = repo.Commit(sid, 7, &stale, "late", "[]", 1); err == nil {
+			t.Fatal("stale replacement committed")
 		}
 		if replacement.Content != "first" || replacement.ID == u1.ID {
 			t.Fatalf("bad replacement: %+v", replacement)

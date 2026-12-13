@@ -92,3 +92,9 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 4. 检查 Webhook 不同事件的 runId 和业务状态。若出现 UNKNOWN 或接收后未收尾的事件，先对账再处理，不能通过更换 event ID 自动重放。
 
 已有数据库若为 000016、dirty=false 且两张消息表均存在关联列，合并本轮修复可直接更新四个应用容器。无需重跑迁移或初始化 SQL。发布后用独立测试端点按 [SDK 签名约定](../../sdk/README.md) 分别验证两种签名头，同一事件跨头重发也应返回 409。核对成本页的失败调用数、未知用量和输入输出合计。
+
+## 2026-12 执行一致性更新
+
+沿用 000016 数据库版本和现有私密配置。先排空旧的索引构建与工作流执行，再一起更新 backend、ai-service、ai-runtime-proxy 和 web。构建请求仅投递一次，Gateway 超时 300 秒，代理对 /embedding/build 的读取超时 310 秒。失败后通过新版本重建，避免重放旧操作。升级前检查现有 condition 和 switch 节点的出边，补全以前依赖边顺序的分支值。
+
+部署后验证 mTLS、重新生成中断时的历史、取消后迟到的 Webhook、旧索引在重建失败时的检索，以及空知识库删除后的集合清理。检查缺价模型的费用为空，零价模型的费用为零。

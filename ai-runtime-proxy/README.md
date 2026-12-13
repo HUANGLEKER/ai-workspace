@@ -13,7 +13,7 @@ Gateway → HTTPS ai-runtime-proxy:8443 → 客户端证书校验 → HTTP 127.0
 | TLS | TLS 1.2/1.3，ssl_verify_client on，verify_depth 2 |
 | 证书 | /run/secrets 下的 CA、server cert/key；由 Compose 只读挂载 |
 | SSE | proxy_buffering off、proxy_request_buffering off |
-| 超时 | 常规代理 read/send 180s |
+| 超时 | 常规代理 read/send 180s，/embedding/build 读取 310s 且禁止切换上游重试 |
 | 请求大小 | 64m；完整链路还受 Web nginx 50m 与业务上传校验限制 |
 | 上下文 | 转发 X-Request-ID、traceparent 与代理头 |
 | /health/live | 代理返回 404，本地 Runtime 存活探测仍可用 |

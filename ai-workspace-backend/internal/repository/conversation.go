@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/aiworkspace/backend/internal/common"
@@ -43,8 +44,28 @@ func (r *ConversationRepository) resetSummary(tx *gorm.DB, sid int64) error {
 	}
 	return tx.Model(&model.ChatSession{}).Where("id = ?", sid).Updates(map[string]any{"summary": "", "summary_upto_id": 0}).Error
 }
-func (r *ConversationRepository) Begin(sid, uid, target int64, content string) (*model.ChatMessage, error) {
-	var user model.ChatMessage
+
+type ConversationTurn struct {
+	model.ChatMessage
+	snapshot []int64
+}
+
+func (r *ConversationRepository) historyIDs(tx *gorm.DB, sid int64) ([]int64, error) {
+	var ids []int64
+	err := tx.Model(&model.ChatMessage{}).Table(r.messages()).Where("session_id = ?", sid).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
+func (r *ConversationRepository) Context(turn *ConversationTurn, upto int64, limit int) ([]model.ChatMessage, error) {
+	var rows []model.ChatMessage
+	err := r.db.Table(r.messages()).Where("session_id = ? AND id > ? AND id <= ?", turn.SessionID, upto, turn.ID).Order("id DESC").Limit(limit).Find(&rows).Error
+	slices.Reverse(rows)
+	return rows, err
+}
+
+func (r *ConversationRepository) Begin(sid, uid, target int64, content string) (*ConversationTurn, error) {
+	var turn ConversationTurn
+	user := &turn.ChatMessage
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := r.owned(tx, sid, uid); err != nil {
 			return err
@@ -58,7 +79,7 @@ func (r *ConversationRepository) Begin(sid, uid, target int64, content string) (
 			if assistant.ReplyToMessageID == nil || *assistant.ReplyToMessageID >= target {
 				return common.ErrConflict("无法确定原问题，请新建一轮对话")
 			}
-			if err := tx.Table(r.messages()).Where("session_id = ? AND id = ? AND role = ?", sid, *assistant.ReplyToMessageID, "user").First(&user).Error; err != nil {
+			if err := tx.Table(r.messages()).Where("session_id = ? AND id = ? AND role = ?", sid, *assistant.ReplyToMessageID, "user").First(user).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return common.ErrConflict("原问题已删除，无法重新生成")
 				}
@@ -74,23 +95,23 @@ func (r *ConversationRepository) Begin(sid, uid, target int64, content string) (
 			if crossing > 0 {
 				return common.ErrConflict("回合交错或缺少原问题关联，无法安全回退")
 			}
-			content = user.Content
-			if err := tx.Table(r.messages()).Where("session_id = ? AND id >= ?", sid, user.ID).Delete(&model.ChatMessage{}).Error; err != nil {
-				return err
-			}
-			if err := r.resetSummary(tx, sid); err != nil {
-				return err
-			}
+			ids, err := r.historyIDs(tx, sid)
+			turn.snapshot = ids
+			return err
 		}
 		if strings.TrimSpace(content) == "" {
 			return common.NewBizError(common.CodeBadRequest, "消息不能为空")
 		}
-		user = model.ChatMessage{SessionID: sid, Role: "user", Content: content}
-		return tx.Table(r.messages()).Create(&user).Error
+		*user = model.ChatMessage{SessionID: sid, Role: "user", Content: content}
+		return tx.Table(r.messages()).Create(user).Error
 	})
-	return &user, err
+	return &turn, err
 }
 func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
+	return r.Commit(sid, uid, &ConversationTurn{ChatMessage: model.ChatMessage{BaseModel: model.BaseModel{ID: userID}}}, content, sources, tokens)
+}
+func (r *ConversationRepository) Commit(sid, uid int64, turn *ConversationTurn, content, sources string, tokens int) (int64, error) {
+	userID := turn.ID
 	var id int64
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := r.owned(tx, sid, uid); err != nil {
@@ -100,8 +121,28 @@ func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources
 		if err := tx.Table(r.messages()).Where("id = ? AND session_id = ? AND role = ?", userID, sid, "user").First(&user).Error; err != nil {
 			return common.ErrConflict("生成所属分支已删除")
 		}
-		if content == "" {
-			return nil
+		if strings.TrimSpace(content) == "" {
+			return common.ErrConflict("回复为空")
+		}
+		if turn.snapshot != nil {
+			ids, err := r.historyIDs(tx, sid)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(ids, turn.snapshot) {
+				return common.ErrConflict("会话已变更，请重新加载")
+			}
+			if err := tx.Table(r.messages()).Where("session_id = ? AND id >= ?", sid, userID).Delete(&model.ChatMessage{}).Error; err != nil {
+				return err
+			}
+			if err := r.resetSummary(tx, sid); err != nil {
+				return err
+			}
+			replacement := model.ChatMessage{SessionID: sid, Role: "user", Content: user.Content}
+			if err := tx.Table(r.messages()).Create(&replacement).Error; err != nil {
+				return err
+			}
+			userID = replacement.ID
 		}
 		if r.rag {
 			msg := model.RagMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, Sources: sources, TokenCount: model.NullableTokenCount(tokens)}
@@ -114,6 +155,9 @@ func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources
 		id = msg.ID
 		return err
 	})
+	if err == nil {
+		turn.ID = userID
+	}
 	return id, err
 }
 func (r *ConversationRepository) Delete(sid, uid, id int64) error {

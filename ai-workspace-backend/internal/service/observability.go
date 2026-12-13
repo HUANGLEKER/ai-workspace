@@ -26,21 +26,22 @@ func NewObservabilityService(db *gorm.DB) *ObservabilityService {
 }
 
 type LLMCallInput struct {
-	UsageUnknown     bool
-	UserID           int64
-	RequestID        string
-	TraceID          string
-	Module           string
-	ModelName        string
-	Provider         string
-	PromptTokens     int64
-	CompletionTokens int64
-	LatencyMS        int64
-	Cost             float64
-	Currency         string
-	Status           string
-	ErrorMsg         string
-	CreatedAt        time.Time
+	PromptKnown, CompletionKnown bool
+	UsageUnknown                 bool
+	UserID                       int64
+	RequestID                    string
+	TraceID                      string
+	Module                       string
+	ModelName                    string
+	Provider                     string
+	PromptTokens                 int64
+	CompletionTokens             int64
+	LatencyMS                    int64
+	Cost                         float64
+	Currency                     string
+	Status                       string
+	ErrorMsg                     string
+	CreatedAt                    time.Time
 }
 
 type ObservabilityCallQuery struct {
@@ -165,11 +166,13 @@ func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInpu
 	if currency == "" {
 		currency = "USD"
 	}
-	if cost == 0 && !input.UsageUnknown {
+	priceKnown := cost != 0
+	if !priceKnown && !input.UsageUnknown {
 		if price, ok := s.findPrice(ctx, input.Provider, input.ModelName); ok {
 			cost = float64(input.PromptTokens)/1000*price.InputPricePer1K +
 				float64(input.CompletionTokens)/1000*price.OutputPricePer1K
 			currency = price.Currency
+			priceKnown = true
 		}
 	}
 	if input.Status == "" {
@@ -191,13 +194,17 @@ func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInpu
 		Status:           input.Status,
 		ErrorMsg:         input.ErrorMsg,
 	}
-	if !input.UsageUnknown {
+	if input.UsageUnknown {
+		if !input.PromptKnown {
+			log.PromptTokens = nil
+		}
+		if !input.CompletionKnown {
+			log.CompletionTokens = nil
+		}
+		log.TotalTokens = nil
+	} else if priceKnown {
 		v := round6(cost)
 		log.Cost = &v
-	} else {
-		log.PromptTokens = nil
-		log.CompletionTokens = nil
-		log.TotalTokens = nil
 	}
 	if !input.CreatedAt.IsZero() {
 		log.CreatedAt = input.CreatedAt

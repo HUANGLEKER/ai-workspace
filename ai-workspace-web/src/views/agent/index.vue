@@ -38,7 +38,7 @@
     <AppDialog v-model="teamDialogVisible" :title="editingTeam ? '编辑 Agent Team' : '新建 Agent Team'" width="560px" @close="resetTeamForm">
       <AppFormItem label="名称" required><AppInput v-model="teamForm.name" /></AppFormItem>
       <AppFormItem label="描述"><AppInput v-model="teamForm.description" /></AppFormItem>
-      <AppFormItem label="成员 Agent"><AppMultiSelect v-model="selectedTeamAgents" :options="agents.map(a => a.name)" /></AppFormItem>
+      <AppFormItem label="成员 Agent"><AppMultiSelect v-model="selectedTeamAgents" :options="Object.keys(agentLabels)" :labels="agentLabels" /></AppFormItem>
       <AppFormItem label="最大步骤"><AppInput v-model="teamMaxSteps" /></AppFormItem>
       <template #footer><AppButton @click="teamDialogVisible = false">取消</AppButton><AppButton variant="primary" :loading="teamSubmitting" @click="handleTeamSubmit">保存</AppButton></template>
     </AppDialog>
@@ -64,6 +64,7 @@
 </template>
 
 <script setup lang="ts">
+import { teamMembers } from './teamMembers'
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Bot, Pencil, Play, Plus, Trash2 } from 'lucide-vue-next'
 import ContextPanel from '@/layout/components/ContextPanel.vue'
@@ -124,10 +125,39 @@ function resetForm() { editing.value = null; selectedTools.value = []; selectedM
 async function handleSubmit() { if (!form.name.trim()) return toast.warning('请输入名称'); submitting.value = true; try { const payload: Agent = { name: form.name, description: form.description, systemPrompt: form.systemPrompt, model: form.model, enabled: form.enabled, tools: JSON.stringify(selectedTools.value), mcpServers: JSON.stringify(selectedMcp.value) }; editing.value ? await updateAgent({ ...payload, id: editing.value.id }) : await addAgent(payload); toast.success(editing.value ? '修改成功' : '创建成功'); dialogVisible.value = false; await loadResources() } catch { toast.error('Agent 保存失败') } finally { submitting.value = false } }
 async function handleDelete(id: number) { if (await confirm({ title: '删除确认', message: '确定删除该 Agent 吗？', danger: true })) { try { await deleteAgent(id); selectedAgentId.value = null; toast.success('删除成功'); await loadResources() } catch { toast.error('Agent 删除失败') } } }
 async function handleImportTemplate(id: number) { try { await importAgentTemplate(id); toast.success('模板已导入'); await loadResources() } catch { toast.error('模板导入失败') } }
-function parseTeamConfig(config?: AgentTeam['config']): { agents?: number[]; max_steps?: number } { if (!config) return {}; if (typeof config === 'string') { try { return JSON.parse(config) } catch { return {} } } return config as { agents?: number[]; max_steps?: number } }
-function openTeamDialog(row?: AgentTeam) { editingTeam.value = row ?? null; Object.assign(teamForm, row ?? { name: '', description: '', routingMode: 'supervisor', config: {} }); const config = parseTeamConfig(row?.config); selectedTeamAgents.value = (config.agents ?? []).map(id => agents.value.find(a => a.id === id)?.name).filter(Boolean) as string[]; teamMaxSteps.value = String(config.max_steps ?? 20); teamDialogVisible.value = true }
+const agentLabels = computed(() => Object.fromEntries(agents.value.filter(a => a.id).map(a => [String(a.id), a.name + ' #' + a.id])))
+const newTeamConfig = { agents: [], max_steps: 20, stop_condition: 'final_answer' }
+function readMembers(row?: AgentTeam | null) {
+  if (agentLoader.loading.value || agentLoader.error.value) throw new Error('请先加载成员')
+  return teamMembers(row ? row.config : newTeamConfig, Object.keys(agentLabels.value))
+}
+function openTeamDialog(row?: AgentTeam) {
+  try {
+    const members = readMembers(row)
+    editingTeam.value = row ?? null
+    Object.assign(teamForm, row ?? { name: '', description: '', routingMode: 'supervisor', config: newTeamConfig })
+    selectedTeamAgents.value = members.ids
+    teamMaxSteps.value = members.maxSteps
+    teamDialogVisible.value = true
+  } catch { toast.warning('团队配置无效或成员未加载完整，请刷新后重试') }
+}
 function resetTeamForm() { editingTeam.value = null; selectedTeamAgents.value = [] }
-async function handleTeamSubmit() { if (!teamForm.name.trim()) return toast.warning('请输入团队名称'); teamSubmitting.value = true; try { const ids = selectedTeamAgents.value.map(name => agents.value.find(a => a.name === name)?.id).filter((id): id is number => Boolean(id)); const payload: AgentTeam = { name: teamForm.name, description: teamForm.description, routingMode: teamForm.routingMode, config: { agents: ids, max_steps: Number(teamMaxSteps.value) || 20, stop_condition: 'final_answer' } }; editingTeam.value?.id ? await updateAgentTeam(editingTeam.value.id, payload) : await addAgentTeam(payload); toast.success('Team 已保存'); teamDialogVisible.value = false; await loadResources() } catch { toast.error('Team 保存失败') } finally { teamSubmitting.value = false } }
+async function handleTeamSubmit() {
+  if (!teamForm.name.trim()) return toast.warning('请输入团队名称')
+  if (!selectedTeamAgents.value.length) return toast.warning('请至少选择一个成员')
+  teamSubmitting.value = true
+  try {
+    const config = readMembers(editingTeam.value).save(selectedTeamAgents.value, teamMaxSteps.value)
+    const { name, description, routingMode } = teamForm
+    const payload = { name, description, routingMode, config }
+    if (editingTeam.value?.id) await updateAgentTeam(editingTeam.value.id, payload)
+    else await addAgentTeam(payload)
+    toast.success('团队已保存')
+    teamDialogVisible.value = false
+    await loadResources()
+  } catch { toast.error('团队保存失败，请检查成员和配置') }
+  finally { teamSubmitting.value = false }
+}
 async function handleDeleteTeam(id: number) { if (await confirm({ title: '删除确认', message: '确定删除该 Team 吗？', danger: true })) { try { await deleteAgentTeam(id); selectedTeamId.value = null; toast.success('删除成功'); await loadResources() } catch { toast.error('Team 删除失败') } } }
 function openRun(type: 'agent' | 'team', id: number) { if (!runWorkspace.running.value) { runInput.value = ''; runUseMemory.value = false } runWorkspace.open(type, id) }
 function selectRunTab(tab: string) { runWorkspace.selectTab(tab as RunWorkspaceTab) }

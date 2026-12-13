@@ -34,6 +34,21 @@ class EmbeddingConfigTests(unittest.IsolatedAsyncioTestCase):
 
         load_document.assert_not_called()
 
+    async def test_siliconflow_accepts_text_without_openai_tokenizer(self):
+        with (
+            patch.object(provider.settings, "embedding_api_base", "https://api.siliconflow.cn/v1/"),
+            patch.object(provider.settings, "embedding_api_key", "test-only"),
+            patch.object(provider.settings, "embedding_model", "test-embedding"),
+            patch("tiktoken.get_encoding", side_effect=AssertionError("unexpected tokenizer")),
+        ):
+            provider.get_embeddings.cache_clear()
+            embeddings = provider.get_embeddings()
+            response = {"data": [{"embedding": [0.1, 0.2]}]}
+            with patch.object(embeddings.async_client, "create", new=AsyncMock(return_value=response)) as send:
+                self.assertEqual(await embeddings.aembed_query("测试"), [0.1, 0.2])
+                self.assertEqual(send.call_args.kwargs["input"], ["测试"])
+                self.assertEqual(send.call_args.kwargs["encoding_format"], "float")
+
     def test_embedding_key_falls_back_to_llm_key(self):
         with (
             patch.object(provider.settings, "embedding_api_key", ""),

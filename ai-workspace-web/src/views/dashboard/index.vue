@@ -183,7 +183,7 @@ const knownValue = (value?: number | null) => value == null ? '—' : value
 const stats = computed<{ label: string; value: string | number; hint: string; icon: Component }[]>(() => [
   { label: '今日对话', value: knownValue(dashboardStats.value?.todaySessions), hint: '当天创建的会话', icon: MessageSquare },
   { label: '知识库', value: knownValue(dashboardStats.value?.kbCount), hint: authStore.isAdmin ? '全系统知识库' : '个人可用知识库', icon: BookOpen },
-  { label: '今日 Token', value: dashboardStats.value ? fmtTokens(dashboardStats.value.todayTokens) : '—', hint: '当天真实消耗', icon: Zap },
+  { label: '今日 Token', value: dashboardStats.value ? fmtTokens(dashboardStats.value.todayTokens) : '—', hint: '当天已采集用量', icon: Zap },
   { label: 'Agent', value: knownValue(agentCount.value), hint: '可运行的智能体', icon: Bot }
 ])
 const usageItems = computed(() => [

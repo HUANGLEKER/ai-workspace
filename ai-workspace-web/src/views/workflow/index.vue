@@ -111,6 +111,7 @@ import { addWorkflow, approveWorkflowApproval, cancelWorkflowRun, deleteWorkflow
 import { listModels } from '@/api/chat'
 import { localizeStatus } from '@/locales/zh-CN'
 import { createWorkflowRunTracker } from './run-tracker'
+import { branchError } from '@/components/workflow/branches'
 import { createImmersiveDialogController, createWorkflowWorkspaceState, immersiveCanvasViewportClass, settleWorkflowMutation, submitWorkflowMutation, toWorkflowMutationPayload } from './workspace'
 
 const route = useRoute(), router = useRouter()
@@ -160,7 +161,11 @@ async function openDefinition(row?: WorkflowType) { if (row) { editing.value = r
 async function closeCanvas() { panel.close(); canvasController.close(); if (returnToEditDialog) { dialogVisible.value = true; await nextTick(); document.querySelector<HTMLElement>('[data-workflow-canvas-trigger]')?.focus() } returnToEditDialog = false }
 function openRun(row: WorkflowType) { invalidateVisibleLoads(); runTarget.value = row; runPrompt.value = ''; runUseMemory.value = false; panel.open('run', row.id ?? null) }
 function openApproval(approval: WorkflowApproval) { invalidateVisibleLoads(); selectedApproval.value = approval; panel.open('approval', approval.id) }
-async function handleSubmit() { if (!form.name.trim()) return toast.warning('请输入名称'); submitting.value = true; try { const saved = await settleWorkflowMutation(() => submitWorkflowMutation({ add: addWorkflow, update: updateWorkflow }, form, editing.value?.id ?? null)); if (!saved) return; toast.success(editing.value ? '修改成功' : '创建成功'); dialogVisible.value = false; await load() } finally { submitting.value = false } }
+async function handleSubmit() {
+  if (!form.name.trim()) return toast.warning('请输入名称')
+  const error = branchError(form.definition || '')
+  if (error) return toast.warning(error)
+  submitting.value = true; try { const saved = await settleWorkflowMutation(() => submitWorkflowMutation({ add: addWorkflow, update: updateWorkflow }, form, editing.value?.id ?? null)); if (!saved) return; toast.success(editing.value ? '修改成功' : '创建成功'); dialogVisible.value = false; await load() } finally { submitting.value = false } }
 async function handleDelete(id: number) { if (!await confirm({ title: '删除确认', message: '确定删除该工作流吗？', confirmText: '确定删除', danger: true })) return; if (!await settleWorkflowMutation(() => deleteWorkflow(id))) return; toast.success('删除成功'); await load() }
 async function doRun() {
   if (!runTarget.value?.id || panel.running.value) return

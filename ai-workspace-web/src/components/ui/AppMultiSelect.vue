@@ -12,7 +12,7 @@
             :key="v"
             class="inline-flex items-center gap-1 rounded-xl border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-700 dark:text-zinc-100"
           >
-            {{ v }}
+            {{ labels?.[v] ?? v }}
             <X class="h-3 w-3 cursor-pointer text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100" @click.stop="toggle(v)" />
           </span>
         </div>
@@ -32,7 +32,7 @@
           class="flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-sm text-zinc-800 outline-none transition-all duration-200 ease-out data-[highlighted]:bg-zinc-100/50 dark:text-zinc-100 dark:data-[highlighted]:bg-zinc-800"
           @select.prevent="toggle(opt)"
         >
-          <span class="truncate">{{ opt }}</span>
+          <span class="truncate">{{ labels?.[opt] ?? opt }}</span>
           <Check v-if="modelValue.includes(opt)" class="h-4 w-4 text-zinc-800 dark:text-zinc-100" />
         </DropdownMenuCheckboxItem>
         <div v-if="options.length === 0" class="px-3 py-2 text-sm text-zinc-400 dark:text-zinc-500">暂无选项</div>
@@ -45,7 +45,7 @@
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuCheckboxItem } from 'radix-vue'
 import { ChevronDown, Check, X } from 'lucide-vue-next'
 
-const props = withDefaults(defineProps<{ modelValue: string[]; options: string[]; placeholder?: string }>(), {
+const props = withDefaults(defineProps<{ modelValue: string[]; options: string[]; labels?: Record<string, string>; placeholder?: string }>(), {
   placeholder: '请选择'
 })
 

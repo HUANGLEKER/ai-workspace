@@ -234,7 +234,7 @@ async def search_chunks(
     """按关键词检索 MySQL 指定的 active document versions。"""
     if top_k <= 0 or not active_versions:
         return []
-    pairs = list(active_versions.items())
+    pairs = sorted(active_versions.items())
     hits = []
     async with httpx.AsyncClient(
         headers=_headers(),
@@ -245,6 +245,7 @@ async def search_chunks(
             payload = {
                 "q": query,
                 "limit": top_k,
+                "showRankingScore": True,
                 "filter": _active_filter(
                     kb_id,
                     pairs[start:start + batch_size],
@@ -263,6 +264,8 @@ async def search_chunks(
 
     sources: list[SourceDocument] = []
     seen = set()
+    hits.sort(key=lambda hit: (-float(hit.get("_rankingScore") or 0),
+                               str(hit.get("document_id")), str(hit.get("chunk_id"))))
     for hit in hits:
         document_id = str(hit.get("document_id", ""))
         stored_version = hit.get("content_version")
@@ -278,7 +281,7 @@ async def search_chunks(
                 document_id=document_id,
                 file_name=str(hit.get("file_name", "")),
                 content=str(hit.get("content", "")),
-                score=round(1.0 / (len(sources) + 1), 4),
+                score=float(hit.get("_rankingScore", round(1.0 / (len(sources) + 1), 4))),
                 chunk_id=chunk_id,
                 page_no=hit.get("page_no"),
                 sheet_name=hit.get("sheet_name"),

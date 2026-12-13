@@ -135,30 +135,34 @@ func RunAgentTeam(c *gin.Context) {
 	}
 	start := time.Now()
 	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, userID, req.Input)
-	usage := service.TokenUsage{UsageUnknown: true}
-	if result != nil {
-		usage = service.TokenUsageFromAgentSteps(result.Steps)
+	// Price each executed step with the model from its authorized dispatch snapshot.
+	if result != nil && len(result.Steps) > 0 {
+		for _, step := range result.Steps {
+			snapshot := service.AgentModelSnapshot{Name: "unknown"}
+			if step.AgentID != nil {
+				if member, ok := result.MemberModels[*step.AgentID]; ok {
+					snapshot = member
+				}
+			}
+			var frame map[string]any
+			_ = json.Unmarshal([]byte(step.TokenUsage), &frame)
+			var usage conversationUsage
+			usage.add(frame)
+			recordLLMCall(c.Request.Context(), service.LLMCallInput{
+				UserID: userID, Module: "agent_team", ModelName: snapshot.Name, Provider: snapshot.Provider,
+				PromptTokens: usage.prompt, CompletionTokens: usage.completion, UsageUnknown: !usage.known(),
+				PromptKnown: !usage.missingPrompt, CompletionKnown: !usage.missingCompletion,
+				LatencyMS: int64(step.LatencyMS), Status: step.Status, ErrorMsg: step.ErrorMsg,
+			})
+		}
+	} else {
+		callErr := err
+		if result != nil && result.Status == model.AgentRunStatusFailed {
+			callErr = errors.New(result.ErrorMsg)
+		}
+		recordLLMCall(c.Request.Context(), service.LLMCallInput{UserID: userID, Module: "agent_team", ModelName: "unknown", UsageUnknown: true,
+			LatencyMS: time.Since(start).Milliseconds(), Status: observabilityStatus(callErr, c.Request.Context()), ErrorMsg: observabilityError(callErr, c.Request.Context())})
 	}
-	modelName := ""
-	if len(models) == 1 {
-		modelName = models[0]
-	}
-	callErr := err
-	if result != nil && result.Status == model.AgentRunStatusFailed {
-		callErr = errors.New(result.ErrorMsg)
-	}
-	recordLLMCall(c.Request.Context(), service.LLMCallInput{
-		UserID:           userID,
-		Module:           "agent_team",
-		ModelName:        modelName,
-		Provider:         service.ChatSvc.ResolveProvider(modelName),
-		PromptTokens:     usage.PromptTokens,
-		CompletionTokens: usage.CompletionTokens,
-		UsageUnknown:     usage.UsageUnknown,
-		LatencyMS:        time.Since(start).Milliseconds(),
-		Status:           observabilityStatus(callErr, c.Request.Context()),
-		ErrorMsg:         observabilityError(callErr, c.Request.Context()),
-	})
 	if err != nil {
 		handleBizError(c, err)
 		return

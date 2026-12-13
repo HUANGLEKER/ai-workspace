@@ -3,6 +3,7 @@ from typing import Tuple
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.llm.content import display_text
 from app.llm.provider import get_chat_llm
 from app.llm.run_context import normalize_usage
 
@@ -31,7 +32,9 @@ async def judge_answer(
     resp = await llm.ainvoke([SystemMessage(content=_JUDGE_SYSTEM), HumanMessage(content=prompt)])
     def result(score, reason):
         return (score, reason, normalize_usage(resp)) if with_usage else (score, reason)
-    content = resp.content if isinstance(resp.content, str) else str(resp.content)
+    content = display_text(resp.content)
+    if not content.strip():
+        raise ValueError("评审模型未生成有效回答")
     try:
         data = json.loads(content)
         score = float(data.get("score", 0))

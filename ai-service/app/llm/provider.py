@@ -4,6 +4,7 @@
 缓存，避免每次请求重复创建连接；对话与嵌入可指向不同提供商（见 settings）。
 """
 from functools import lru_cache
+from urllib.parse import urlsplit
 from pydantic import SecretStr
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from app.config.settings import settings
@@ -49,14 +50,16 @@ def _build_chat_llm(model: str, api_key: str, base_url: str, temperature: float)
 
 
 def get_chat_llm(model: str | None = None, temperature: float = 0.7,
-                 api_key: str | None = None, api_base: str | None = None) -> ChatOpenAI:
+                 api_key: str | None = None, api_base: str | None = None, *, inherit_config: bool = True) -> ChatOpenAI:
     """获取对话 LLM 客户端。
 
     api_key/api_base 由请求级 llm_config 提供（多模型路由），必须成对提供。
     两者均未提供时使用 .env 全局配置，禁止混用外部地址与默认密钥。
     """
     from app.llm.run_context import config_context
-    config = config_context.get() or {}
+    config = {}
+    if inherit_config and api_key is None and api_base is None:
+        config = config_context.get() or {}
     override_key = api_key or config.get("api_key")
     override_base = api_base or config.get("api_base")
     if bool(override_key) != bool(override_base):
@@ -73,7 +76,12 @@ def get_chat_llm(model: str | None = None, temperature: float = 0.7,
 def get_embeddings() -> OpenAIEmbeddings:
     """获取嵌入模型客户端（缓存）；使用 resolved_* 配置以支持独立的嵌入提供商。"""
     api_key, api_base, model = _resolved_embedding_config()
+    # SiliconFlow accepts raw text. OpenAI token IDs use a different vocabulary
+    # and would require downloading the OpenAI tokenizer on a cold start.
+    siliconflow = urlsplit(api_base).hostname in {"api.siliconflow.cn", "api.siliconflow.com"}
     return OpenAIEmbeddings(
+        check_embedding_ctx_length=not siliconflow,
+        model_kwargs={"encoding_format": "float"} if siliconflow else {},
         model=model,
         api_key=SecretStr(api_key),
         base_url=api_base,

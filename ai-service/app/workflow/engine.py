@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 from langchain_core.messages import HumanMessage
 
+from app.llm.content import display_text
 from app.llm.provider import get_chat_llm
 from app.llm.run_context import record_usage, record_external_usage
 from app.memory.context_builder import format_memory_context
@@ -204,8 +205,14 @@ def _node_type(node: dict) -> str:
 
 def _edge_branch(edge: dict) -> str:
     data = edge.get("data") or {}
-    raw = edge.get("sourceHandle") or edge.get("label") or data.get("branch") or data.get("condition") or ""
-    return str(raw).strip().lower()
+    for source, keys in ((edge, ("branch", "condition", "case")),
+                         (data, ("branch", "condition", "case")),
+                         (edge, ("sourceHandle", "label"))):
+        for key in keys:
+            raw = source.get(key)
+            if raw is not None and str(raw).strip():
+                return str(raw).strip().lower()
+    return ""
 
 
 def _safe_eval(expr: str) -> Any:
@@ -313,7 +320,7 @@ async def _run_node(
         llm = get_chat_llm(model=model)
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
         record_usage(resp)
-        return resp.content if isinstance(resp.content, str) else str(resp.content)
+        return display_text(resp.content)
 
     if ntype == "http":
         method = str(data.get("method", "GET")).upper()
@@ -363,7 +370,10 @@ async def _run_node(
         return bool(_safe_eval(expr))
 
     if ntype == "switch":
-        return _render(str(data.get("value") or data.get("expression") or "{{input}}"), vars)
+        value = data.get("value")
+        if value is None or value == "":
+            value = data.get("expression") or "{{input}}"
+        return _render(str(value), vars)
 
     if ntype == "transform":
         rendered = _render(str(data.get("template") or data.get("output") or data.get("value") or ""), vars)
@@ -522,28 +532,26 @@ def _entry_node_id(nodes: list[dict], edges: list[dict]) -> str:
 
 
 def _next_node_id(node: dict, output: Any, outgoing: list[dict]) -> str | None:
+    ntype = _node_type(node)
+    if ntype in ("switch", "condition"):
+        routes = {}
+        for edge in outgoing:
+            key = _edge_branch(edge)
+            if key in ("else", "*"):
+                key = "default"
+            if ntype == "condition":
+                key = {"yes": "true", "1": "true", "no": "false", "0": "false"}.get(key, key)
+                if key not in ("true", "false", "default"):
+                    raise ValueError("条件分支必须指定 true、false 或 default")
+            if not key or key in routes or not edge.get("target"):
+                raise ValueError("分支为空、重复或缺少目标")
+            routes[key] = edge["target"]
+        value = str(output).strip().lower()
+        if value not in routes and "default" not in routes:
+            raise ValueError("没有匹配的分支或默认分支")
+        return routes.get(value, routes.get("default"))
     if not outgoing:
         return None
-
-    ntype = _node_type(node)
-    if ntype == "condition":
-        wanted = {"true", "yes", "1"} if bool(output) else {"false", "no", "0"}
-        for edge in outgoing:
-            if _edge_branch(edge) in wanted:
-                return edge.get("target")
-        return outgoing[0 if bool(output) else min(1, len(outgoing) - 1)].get("target")
-
-    if ntype == "switch":
-        value = str(output).strip().lower()
-        default_target: str | None = None
-        for edge in outgoing:
-            branch = _edge_branch(edge)
-            if branch == value:
-                return edge.get("target")
-            if branch in ("default", "else", "*"):
-                default_target = edge.get("target")
-        return default_target or outgoing[0].get("target")
-
     return outgoing[0].get("target")
 
 
@@ -648,7 +656,8 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
         node = node_map[current]
         node_id = current
         node_type = _node_type(node)
-        next_node_id = _next_node_id(node, None, outgoing.get(node_id, []))
+        if node_type in ("wait", "approval"):
+            next_node_id = _next_node_id(node, None, outgoing.get(node_id, []))
         capability = node_capability(node)
         node_action_key = (
             action_key(req.run_id, node_id, 1)
@@ -848,7 +857,7 @@ async def run_definition(
             prompt = memory_prompt + "\n\n" + prompt
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
         record_usage(resp)
-        return {"result": resp.content if isinstance(resp.content, str) else str(resp.content)}
+        return {"result": display_text(resp.content)}
 
     if len(nodes) > MAX_NODES:
         raise ValueError(f"节点数超过上限 {MAX_NODES}")

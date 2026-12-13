@@ -13,6 +13,8 @@ import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/us
 import { localizeRequestError } from '@/locales/zh-CN'
 
 export interface StreamSSEOptions {
+  requireDone?: boolean
+  onCancel?: () => void
   isActive?: () => boolean
   /** 每收到一个解码后的文本片段时触发 */
   onChunk: (text: string) => void
@@ -246,11 +248,16 @@ export async function streamSSE(url: string, body: unknown, opts: StreamSSEOptio
         return
       }
     }
-    finish()
+    if (signal.aborted && opts.onCancel) {
+      if (active()) opts.onCancel()
+    } else if (opts.requireDone) fail('连接中断，未收到结束标志')
+    else finish()
   } catch (e) {
     // 用户主动中止不视为错误，正常完结已接收到的内容
-    if ((e as Error).name === 'AbortError') {
-      finish()
+    if ((e as Error).name === 'AbortError' && (signal.aborted || !opts.requireDone)) {
+      if (opts.onCancel) {
+        if (active()) opts.onCancel()
+      } else finish()
       return
     }
     fail(localizeRequestError((e as Error).message || '连接失败'))

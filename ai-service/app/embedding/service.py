@@ -22,13 +22,9 @@ from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation
 from app.ocr.service import build_ocr_segments
-from app.vectorstore.chroma_client import (
-    delete_by_document_version,
-    get_or_create_collection,
-)
+from app.vectorstore.chroma_client import get_or_create_collection
 from app.vectorstore.meili_client import (
     MeiliChunk,
-    delete_by_document_version as delete_keyword_by_document_version,
     upsert_chunks,
 )
 
@@ -248,27 +244,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         raise ValueError("文档未生成可用切片，请检查文件内容和 OCR 结果")
 
     collection = get_or_create_collection(req.kb_id)
-    graph_store = build_graph_store_from_settings(settings)
-    try:
-        delete_by_document_version(
-            req.kb_id,
-            req.document_id,
-            req.content_version,
-        )
-        await delete_keyword_by_document_version(
-            req.kb_id,
-            req.document_id,
-            req.content_version,
-        )
-        graph_store.delete_document_versions(
-            kb_id=req.kb_id,
-            document_id=req.document_id,
-            content_version=req.content_version,
-        )
-    except Exception:
-        graph_store.close()
-        raise
-
+    # A build never deletes a version. Only fenced Gateway GC can retire it.
     fencing_meta = {
         "kb_id": req.kb_id,
         "document_id": req.document_id,
@@ -384,6 +360,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         entities=list(all_entities.values()),
         relations=list(all_relations.values()),
     )
+    graph_store = build_graph_store_from_settings(settings)
     try:
         graph_store.upsert_document_graph(
             kb_id=req.kb_id,

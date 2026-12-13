@@ -115,6 +115,8 @@ func (s *WebhookService) Trigger(ctx context.Context, path, eventType, eventID s
 		event.ErrorMsg = run.ErrorMsg
 	}
 	switch {
+	case run != nil && run.Status == model.WorkflowRunStatusCancelled:
+		event.ErrorMsg = "工作流已取消 (CANCELLED)"
 	case runErr != nil:
 		event.ErrorMsg = runErr.Error()
 	case run == nil:

@@ -252,9 +252,9 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
             patch("app.embedding.service.get_embeddings", return_value=fake_embeddings),
             patch("app.embedding.service._load_document", side_effect=slow_load_document),
             patch("app.embedding.service.get_or_create_collection", return_value=fake_collection),
-            patch("app.embedding.service.delete_by_document_version"),
+            patch("app.vectorstore.chroma_client.delete_by_document_version"),
             patch(
-                "app.embedding.service.delete_keyword_by_document_version",
+                "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(),
             ),
             patch("app.embedding.service.upsert_chunks", new=AsyncMock()),

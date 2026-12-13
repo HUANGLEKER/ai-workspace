@@ -96,7 +96,9 @@ it.each(['chat', 'rag'])('reconciles an interrupted %s regeneration without drop
   const savedUser = { role: 'user', content: 'Q', id: 3 }
   const savedReply = { role: 'assistant', content: 'partial', id: 4, replyToMessageId: 3 }
   store.messages = [{ role: 'assistant', content: 'old', id: 2 }]
-  request.mockResolvedValueOnce([savedUser]).mockResolvedValueOnce([savedUser, savedReply])
+  request.mockResolvedValueOnce([...store.messages]).mockResolvedValueOnce([savedUser]).mockResolvedValueOnce([savedUser, savedReply])
+  await store.selectSession(session, recovery)
+  expect(store.messages.map(m => m.content)).toEqual(['old'])
   await store.selectSession(session, recovery)
   expect(store.messages.map(m => m.content)).toEqual(['Q', 'part'])
   await store.selectSession(session, recovery)

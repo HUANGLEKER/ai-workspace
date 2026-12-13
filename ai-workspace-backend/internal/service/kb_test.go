@@ -136,7 +136,7 @@ func TestKBServiceDeleteLifecycleFinishesAfterDocumentOperationsRemoveAllDocumen
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if ai.callCount() != 1 || ai.calls[0] != "/embedding/delete" {
+	if ai.callCount() != 2 || ai.calls[0] != "/embedding/delete" {
 		t.Fatalf("index calls=%v", ai.calls)
 	}
 	if len(store.deleted) != 1 || store.deleted[0] != doc.FilePath {
@@ -661,5 +661,32 @@ func TestUploadDocumentUsesBytesReaderAndCreatesBuildIntent(t *testing.T) {
 	var operation model.AsyncOperation
 	if err := kbDB(s).Where("aggregate_id = ? AND operation_type = ?", doc.ID, model.KBOperationDocumentBuild).First(&operation).Error; err != nil {
 		t.Fatalf("build intent missing: %v", err)
+	}
+}
+
+func TestEmptyKBDeleteRetriesCollectionFailure(t *testing.T) {
+	svc, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, svc, userA)
+	ai.sendErr = errors.New("unavailable")
+	if err := svc.Delete(kb.ID, userA); err == nil {
+		t.Fatal("collection failure ignored")
+	}
+	var stored model.KbKnowledgeBase
+	if err := kbDB(svc).First(&stored, kb.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	ai.sendErr = nil
+	if err := svc.RetryLifecycleTasks(); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RetryLifecycleTasks(); err != nil {
+		t.Fatal(err)
+	}
+	if ai.callCount() != 2 {
+		t.Fatal(ai.calls)
+	}
+	body := ai.lastRequest(t).Body.(map[string]any)
+	if body["document_id"] != nil || body["kb_id"] != strconv.FormatInt(kb.ID, 10) {
+		t.Fatal(body)
 	}
 }

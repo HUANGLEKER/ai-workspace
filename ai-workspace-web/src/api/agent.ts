@@ -110,30 +110,42 @@ export function runAgentStream(
     onAnswer: (output: string) => void
     onMemory?: (memories: unknown[]) => void
     onUsage?: (usage: TokenUsage) => void
+    onCancel?: () => void
     onDone: () => void
     onError: (err: string) => void
   },
   signal?: AbortSignal,
   useMemory = false
 ): Promise<void> {
+  let answer: string | undefined
+  let invalid = false
   return streamSSE(`/api/agent/${id}/run/stream`, { input, useMemory }, {
     signal,
+    requireDone: true,
+    onCancel: handlers.onCancel ?? (() => handlers.onError('运行已取消')),
     // step/answer/error 帧不是展示文本，统一走 onMeta 分拣
     extract: () => undefined,
     onMeta: (data) => {
       try {
         const frame = JSON.parse(data)
         if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
-        else if (frame.type === 'answer') handlers.onAnswer(frame.output ?? '')
+        else if (frame.type === 'answer') {
+          if (answer !== undefined || typeof frame.output !== 'string' || !frame.output.trim()) invalid = true
+          else answer = frame.output
+        }
         else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
         else if (frame.type === 'usage') handlers.onUsage?.({ promptTokens: frame.prompt_tokens ?? null, completionTokens: frame.completion_tokens ?? null, totalTokens: frame.total_tokens ?? null })
-        else if (frame.type === 'error') handlers.onError(frame.error ?? '运行出错')
+        else if (frame.type === 'error') invalid = true
       } catch {
-        /* 忽略无法解析的帧 */
+        invalid = true
       }
     },
     onChunk: () => {},
-    onDone: handlers.onDone,
+    onDone: () => {
+      if (!answer || invalid) return handlers.onError('Agent 未返回唯一有效答案')
+      handlers.onAnswer(answer)
+      handlers.onDone()
+    },
     onError: handlers.onError
   })
 }

@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
 })
+import { branchError } from '../branches'
 import WorkflowCanvas from '../WorkflowCanvas.vue'
 
 // Exercise the editor's actual load, toolbar and v-model round trip without a layout engine.
@@ -38,4 +39,14 @@ it('keeps branch routing and generates distinct node IDs after editing a saved w
   } finally {
     app.unmount()
   }
+})
+
+it('accepts false and 0 as switch values and rejects duplicate defaults', () => {
+  const graph = {
+    nodes: [{ id: 's', type: 'switch' }, { id: 'end', type: 'end' }],
+    edges: [false, 0, '*'].map(branch => ({ source: 's', target: 'end', branch }))
+  }
+  expect(branchError(JSON.stringify(graph))).toBeUndefined()
+  graph.edges.push({ source: 's', target: 'end', branch: 'else' })
+  expect(branchError(JSON.stringify(graph))).toBeTruthy()
 })

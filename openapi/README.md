@@ -8,7 +8,7 @@
 
 - JSON 通常包装为 code/message/data；HTTP 200 不等于 Team/Workflow/评测执行成功。
 - Workflow 受理返回 202，并要求 Idempotency-Key；事件流保持 Last-Event-ID，UNKNOWN 与 FAILED 不能合并处理。
-- Chat/RAG 重新生成带 regenerateMessageId；普通发送带 content/question。message_ids.userId 是用户消息 ID，assistantId 是回复 ID。删除通过所属 session/message 路径。
+- Chat/RAG 重新生成带 regenerateMessageId；普通发送带 content/question。重新生成仅在完整成功且历史未变时提交，失败时保留旧分支。message_ids.userId 是用户消息 ID，assistantId 是回复 ID。删除通过所属 session/message 路径。
 - SSE 有 token 与 metadata，客户端不能把 sources/usage/title/status/memory/message_ids 当正文。标准生成 SDK 不自动实现应用特定 SSE 消费逻辑。
 - 评测 summary/metrics/tokenUsage 是 JSON 编码字符串；用量未知为 null，比较 tokenDelta 可为空，judge 单独记录。
 - 常规 Webhook 响应不得包含 Secret；provider llm_config 和 API key 不属于公开契约。
@@ -33,3 +33,5 @@ node scripts/check-openapi-contract.mjs
 ## 2026-12 契约
 
 新增 Chat/RAG 历史列表与 Agent 流定义。replyToMessageId 是可选的原问题 ID，省略时禁止回退。Agent 的 error 帧表示失败，DONE 仅结束传输。Webhook 要求签名、Unix 秒时间戳和事件 ID，调用方需检查业务状态。
+
+Agent 流成功需要唯一非空答案和结束帧。Team 调用日志按步骤记录。用量字段可独立为 null，缺价时 cost 为 null，unknownCalls 统计用量或成本不完整的调用。
