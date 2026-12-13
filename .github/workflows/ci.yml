@@ -44,7 +44,7 @@ jobs:
           cache-dependency-path: ai-workspace-web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run openapi:check
-      - run: pnpm exec vue-tsc --noEmit
+      - run: pnpm run typecheck
       - run: pnpm exec vitest run
       - run: pnpm exec vite build
 
