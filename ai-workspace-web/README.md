@@ -2,7 +2,7 @@
 
 [项目目录](../docs/README.md) · [编码约束](AGENTS.md)
 
-Vue/TypeScript 提供页面和客户端状态。目录职责：`src/views` 为产品页，`src/layout` 为工作台壳层，`src/components` 为复用控件，`src/api` 为 REST/SSE，`src/stores` 为 Pinia，`src/composables` 为交互逻辑，`src/router` 为权限与路由。
+React 19 / TypeScript 提供页面和客户端状态。目录职责：`src/pages` 为产品页，`src/layout` 为工作台壳层与 `Cmd/Ctrl+K` 命令面板，`src/components` 为 Radix UI + TanStack Table 复用控件，`src/api` 为 REST/SSE，`src/stores` 为 Zustand 认证/主题与 `userScope`，`src/lib/queryClient.ts` 为 TanStack Query 客户端，`src/composables` 为对话轮次控制，`src/router` 为 TanStack Router 路由与 RBAC 守卫，`e2e/` 为 Playwright 端到端测试。
 
 ## 开发
 
@@ -19,21 +19,23 @@ Node 22、pnpm 11.5.0；精确依赖见 [package.json](package.json)。[vite.con
 
 ## 状态与操作
 
-- 导航唯一入口为 [navigation.ts](src/layout/navigation.ts)，新增页同步 router/权限；布局偏好统一处理默认值和无效存储。
-- 普通请求用 request.ts，流用 sse.ts；authSession.ts 共用刷新，userScope.ts 隔离注销前在途结果。
-- conversationRun.ts 将流绑定会话/轮次；切换、卸载先失效再 abort，手动停止保留部分回答。
+- 导航唯一入口为 [navigation.ts](src/layout/navigation.ts)，新增页同步 TanStack Router 与管理员守卫。
+- 普通请求用 `request.ts`，流用 `sse.ts`；`authSession.ts` 共用刷新，`userScope.ts` 在注销或跨标签页切号时同步清理 Zustand 与 `queryClient`。
+- `conversationRun.ts` 将流绑定会话/轮次；切换、卸载先失效再 abort，手动停止保留部分回答。
 - 重生成传服务端消息 ID，删除请求成功才更新界面；已有会话模型显示绑定值。消息 ID metadata 与账户 ID 不同。
-- Team 列表读取分页响应中的 `records`，兼容旧 `list` 字段。运行结果以 `status` 为准。Evaluation 先解析 JSON 编码字符串，未知 usage 显示未采集。
-- Workflow 保持幂等键与事件重放游标。编辑已保存的画布时，新增节点会避开已有 ID，保存会保留连线的端点、标签、分支条件和 `data`。改动后可通过[画布回归测试](src/components/workflow/__tests__/WorkflowCanvas.spec.ts)核对。
-- Markdown 走现有清理管道；图标按钮应有可访问名称，抽屉/弹窗保持焦点与键盘语义。
+- Team 运行结果以 `status`/`errorMsg` 为准。Evaluation 先解析 JSON 编码字符串，未知 usage 显示“未采集”。
+- Workflow 基于 `@xyflow/react` 编排，保持幂等键与事件重放游标。
+- Markdown 走 `DOMPurify` 清理管道；图标按钮应有可访问名称，抽屉/弹窗基于 Radix 原语保持焦点与键盘语义。
 
 ## 检查与排查
 
 ```bash
 pnpm run openapi:check
-pnpm exec vue-tsc --noEmit
+pnpm run typecheck
+pnpm run lint
 pnpm test
-pnpm build
+pnpm run test:e2e
+pnpm run build
 ```
 
 空白页先看浏览器控制台与资源响应，再查路由；401 看刷新/用户版本与 Gateway；流无增量检查 fetch parser 及两层 nginx 缓冲。重新构建后刷新浏览器，不能用开发服务结果替代 Docker 验证。

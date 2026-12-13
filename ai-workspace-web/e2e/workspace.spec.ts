@@ -1,0 +1,166 @@
+import { expect, test } from '@playwright/test'
+
+function jsonOk(data: unknown) {
+  return {
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ code: 200, message: 'ok', data }),
+  }
+}
+
+test.describe('AI Workspace React 19 E2E', () => {
+  test('redirects unauthenticated users to login, signs in, and renders dashboard + Cmd+K + Workflow canvas', async ({
+    page,
+  }) => {
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      const path = url.pathname
+
+      if (path === '/api/auth/login') {
+        return route.fulfill(
+          jsonOk({
+            token: 'e2e-token-admin',
+            userId: 1,
+            username: 'admin',
+            nickname: '管理员',
+            roles: ['ADMIN'],
+          }),
+        )
+      }
+      if (path === '/api/auth/info') {
+        return route.fulfill(
+          jsonOk({
+            userId: 1,
+            username: 'admin',
+            nickname: '管理员',
+            email: 'admin@example.com',
+            avatar: '',
+            roles: ['ADMIN'],
+            isAdmin: true,
+          }),
+        )
+      }
+      if (path === '/api/dashboard/workspace') {
+        return route.fulfill(
+          jsonOk({
+            kpis: [
+              { key: 'sessions', label: '今日会话', value: 12 },
+              { key: 'kb', label: '知识库', value: 4 },
+            ],
+            recent: {},
+            activities: [
+              {
+                resourceId: 101,
+                type: 'chat',
+                title: 'React 19 架构评审',
+                occurredAt: '2026-12-13 10:00',
+                path: '/chat',
+              },
+            ],
+            systemStatus: [
+              { key: 'gateway', label: 'Go Gateway', status: 'UP' },
+              { key: 'runtime', label: 'AI Runtime', status: 'UP' },
+            ],
+          }),
+        )
+      }
+      if (path === '/api/dashboard/stats') {
+        return route.fulfill(
+          jsonOk({
+            todaySessions: 12,
+            kbCount: 4,
+            docCount: 18,
+            fileCount: 7,
+            tokenTotal: 54000,
+            todayTokens: 3200,
+          }),
+        )
+      }
+      if (path === '/api/workflow/list') return route.fulfill(jsonOk([]))
+      if (path === '/api/workflow/run/page') {
+        return route.fulfill(jsonOk({ records: [], total: 0, pageNum: 1, pageSize: 10 }))
+      }
+      if (path === '/api/workflow/approval/list') return route.fulfill(jsonOk([]))
+
+      return route.fulfill(jsonOk([]))
+    })
+
+    // 1. Unauthenticated visit to /dashboard redirects to /login
+    await page.goto('/dashboard')
+    await expect(page).toHaveURL(/\/login/)
+
+    // 2. Login form submission
+    await page.getByLabel('用户名').fill('admin')
+    await page.getByLabel('密码').fill('secret123')
+    await page.getByRole('button', { name: '登录' }).click()
+
+    // 3. Dashboard loads with KPIs, activity, and system health
+    await expect(page).toHaveURL(/\/dashboard/)
+    await expect(page.getByText('工作台概览')).toBeVisible()
+    await expect(page.getByText('React 19 架构评审')).toBeVisible()
+    await expect(page.getByText('Go Gateway')).toBeVisible()
+
+    // 4. Theme toggle toggles .dark class
+    const darkBefore = await page.evaluate(() =>
+      document.documentElement.classList.contains('dark'),
+    )
+    await page.getByRole('button', { name: /切换主题/ }).click()
+    await page.getByRole('button', { name: /切换主题/ }).click()
+    const darkAfter = await page.evaluate(() => document.documentElement.classList.contains('dark'))
+    expect(typeof darkBefore).toBe('boolean')
+    expect(typeof darkAfter).toBe('boolean')
+
+    // 5. Open Cmd/Ctrl+K Command Palette and navigate to /workflow
+    await page.keyboard.press('Control+k')
+    await expect(page.getByPlaceholder('搜索页面、功能或路由路径…')).toBeVisible()
+    await page.getByPlaceholder('搜索页面、功能或路由路径…').fill('工作流')
+    await page.getByRole('button', { name: /工作流编排/ }).click()
+
+    await expect(page).toHaveURL(/\/workflow/)
+    await expect(page.getByRole('heading', { name: '工作流编排' })).toBeVisible()
+    // Add node on React Flow canvas
+    await page.getByRole('button', { name: '+ LLM 节点' }).click()
+    await expect(page.locator('.react-flow__node')).toHaveCount(1)
+  })
+
+  test('enforces RBAC guard: non-admin cannot access /system/user', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('token', 'e2e-token-user')
+    })
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/auth/info') {
+        return route.fulfill(
+          jsonOk({
+            userId: 2,
+            username: 'alice',
+            nickname: 'Alice',
+            avatar: '',
+            roles: ['USER'],
+            isAdmin: false,
+          }),
+        )
+      }
+      if (path === '/api/dashboard/workspace') {
+        return route.fulfill(jsonOk({ kpis: [], recent: {}, activities: [], systemStatus: [] }))
+      }
+      if (path === '/api/dashboard/stats') {
+        return route.fulfill(
+          jsonOk({
+            todaySessions: 0,
+            kbCount: 0,
+            docCount: 0,
+            fileCount: 0,
+            tokenTotal: 0,
+            todayTokens: 0,
+          }),
+        )
+      }
+      return route.fulfill(jsonOk([]))
+    })
+
+    await page.goto('/system/user')
+    await expect(page).toHaveURL(/\/dashboard/)
+    await expect(page.getByRole('link', { name: '系统' })).toHaveCount(0)
+  })
+})

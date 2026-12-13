@@ -36,3 +36,7 @@ logs/
 .worktrees/
 .claude/worktrees/
 certs/
+
+# Playwright
+test-results/
+playwright-report/
