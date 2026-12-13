@@ -118,9 +118,10 @@ test.describe('AI Workspace React 19 E2E', () => {
 
     await expect(page).toHaveURL(/\/workflow/)
     await expect(page.getByRole('heading', { name: '工作流编排' })).toBeVisible()
-    // Add node on React Flow canvas
-    await page.getByRole('button', { name: '+ LLM 节点' }).click()
+    // Add node on React Flow canvas and verify Node Property Inspector opens
+    await page.getByRole('button', { name: '+ LLM' }).click()
     await expect(page.locator('.react-flow__node')).toHaveCount(1)
+    await expect(page.getByLabel('节点名称')).toHaveValue('LLM 节点')
   })
 
   test('enforces RBAC guard: non-admin cannot access /system/user', async ({ page }) => {

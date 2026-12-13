@@ -1,17 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import {
-  Background,
-  Controls,
-  type Edge,
-  MiniMap,
-  type Node,
-  ReactFlow,
-  addEdge,
-  useEdgesState,
-  useNodesState,
-} from '@xyflow/react'
-import '@xyflow/react/dist/style.css'
 import { streamEventSSE } from '@/api/sse'
 import {
   type Workflow,
@@ -24,6 +10,7 @@ import {
   deleteWorkflow,
   isWorkflowTerminal,
   listWorkflowApprovals,
+  listWorkflowRunSteps,
   listWorkflows,
   pageWorkflowRuns,
   rejectWorkflowApproval,
@@ -38,16 +25,36 @@ import {
   CardHeader,
   CardTitle,
   DataTable,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
   Input,
   PageHeader,
   PageShell,
+  Select,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  Textarea,
   toast,
 } from '@/components/ui'
-import { Check, Play, Plus, Save, Trash2, X, XCircle } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import {
+  Background,
+  Controls,
+  type Edge,
+  MiniMap,
+  type Node,
+  ReactFlow,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { Check, Eye, Play, Plus, Save, Trash2, X, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface RawWorkflowDef {
@@ -65,7 +72,11 @@ function parseDefinition(def?: string): { nodes: Node[]; edges: Edge[] } {
     return {
       nodes: [
         { id: 'start', position: { x: 80, y: 120 }, data: { label: 'Start', nodeType: 'start' } },
-        { id: 'llm-1', position: { x: 320, y: 120 }, data: { label: 'LLM 节点', nodeType: 'llm' } },
+        {
+          id: 'llm-1',
+          position: { x: 320, y: 120 },
+          data: { label: 'LLM 节点', nodeType: 'llm', prompt: '', model: '' },
+        },
       ],
       edges: [{ id: 'e-start-llm-1', source: 'start', target: 'llm-1' }],
     }
@@ -119,6 +130,8 @@ export function WorkflowPage() {
   const [runPage, setRunPage] = useState(1)
   const [liveEvents, setLiveEvents] = useState<WorkflowRunEvent[]>([])
   const [activeRunId, setActiveRunId] = useState<number | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [inspectRunId, setInspectRunId] = useState<number | null>(null)
   const streamAbortRef = useRef<AbortController | null>(null)
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
@@ -140,11 +153,35 @@ export function WorkflowPage() {
     queryKey: ['workflow-approvals'],
     queryFn: () => listWorkflowApprovals('PENDING'),
   })
+  const runStepsQuery = useQuery({
+    queryKey: ['workflow-run-steps', inspectRunId],
+    queryFn: () => listWorkflowRunSteps(inspectRunId!),
+    enabled: inspectRunId !== null,
+  })
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null
+
+  function updateSelectedNodeData(patch: Record<string, unknown>) {
+    if (!selectedNodeId) return
+    setNodes((prev) =>
+      prev.map((n) => (n.id === selectedNodeId ? { ...n, data: { ...n.data, ...patch } } : n)),
+    )
+  }
+
+  function deleteSelectedNode() {
+    if (!selectedNodeId) return
+    setNodes((prev) => prev.filter((n) => n.id !== selectedNodeId))
+    setEdges((prev) =>
+      prev.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId),
+    )
+    setSelectedNodeId(null)
+  }
 
   function loadWorkflow(wf: Workflow) {
     setSelectedId(wf.id)
     setWfName(wf.name)
     setWfDesc(wf.description || '')
+    setSelectedNodeId(null)
     const { nodes: n, edges: e } = parseDefinition(wf.definition)
     setNodes(n)
     setEdges(e)
@@ -154,6 +191,7 @@ export function WorkflowPage() {
     setSelectedId(undefined)
     setWfName('新建工作流')
     setWfDesc('')
+    setSelectedNodeId(null)
     const { nodes: n, edges: e } = parseDefinition()
     setNodes(n)
     setEdges(e)
@@ -166,9 +204,10 @@ export function WorkflowPage() {
       {
         id,
         position: { x: 140 + prev.length * 60, y: 120 + (prev.length % 3) * 70 },
-        data: { label, nodeType },
+        data: { label, nodeType, maxRetries: 0 },
       },
     ])
+    setSelectedNodeId(id)
   }
 
   const saveMutation = useMutation({
@@ -192,7 +231,10 @@ export function WorkflowPage() {
   const deleteMutation = useMutation({
     mutationFn: deleteWorkflow,
     onSuccess: (_, id) => {
-      if (selectedId === id) setSelectedId(undefined)
+      if (selectedId === id) {
+        setSelectedId(undefined)
+        setSelectedNodeId(null)
+      }
       toast.success('工作流已删除')
       void qc.invalidateQueries({ queryKey: ['workflows'] })
     },
@@ -288,13 +330,24 @@ export function WorkflowPage() {
       id: 'actions',
       header: '操作',
       enableSorting: false,
-      cell: ({ row }) =>
-        !isWorkflowTerminal(row.original.status) ? (
-          <Button variant="ghost" size="sm" onClick={() => cancelMutation.mutate(row.original.id)}>
-            <XCircle className="h-3.5 w-3.5" />
-            取消
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setInspectRunId(row.original.id)}>
+            <Eye className="h-3.5 w-3.5" />
+            步骤
           </Button>
-        ) : null,
+          {!isWorkflowTerminal(row.original.status) ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => cancelMutation.mutate(row.original.id)}
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              取消
+            </Button>
+          ) : null}
+        </div>
+      ),
     },
   ]
 
@@ -333,11 +386,13 @@ export function WorkflowPage() {
     },
   ]
 
+  const nodeType = String(selectedNode?.data?.nodeType ?? 'llm')
+
   return (
     <PageShell>
       <PageHeader
         title="工作流编排"
-        description="基于原版 React Flow (@xyflow/react) 的 DAG 可视化编排、幂等异步运行与人工审批"
+        description="基于原版 React Flow (@xyflow/react) 的 DAG 可视化编排、节点属性检查器、幂等异步运行与人工审批"
         actions={
           <Button onClick={startNewWorkflow}>
             <Plus className="h-4 w-4" />
@@ -354,8 +409,9 @@ export function WorkflowPage() {
         </TabsList>
 
         <TabsContent value="editor" className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-            <Card className="lg:col-span-1">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {/* Workflow list */}
+            <Card className="lg:col-span-3">
               <CardHeader>
                 <CardTitle>工作流列表</CardTitle>
               </CardHeader>
@@ -395,19 +451,20 @@ export function WorkflowPage() {
               </CardContent>
             </Card>
 
-            <div className="space-y-3 lg:col-span-3">
+            {/* Canvas */}
+            <div className="space-y-3 lg:col-span-6">
               <div className="flex flex-wrap items-center gap-2">
                 <Input
                   value={wfName}
                   onChange={(e) => setWfName(e.target.value)}
                   placeholder="工作流名称"
-                  className="w-56"
+                  className="w-48"
                 />
                 <Input
                   value={wfDesc}
                   onChange={(e) => setWfDesc(e.target.value)}
                   placeholder="描述（可选）"
-                  className="flex-1 min-w-[180px]"
+                  className="flex-1 min-w-[140px]"
                 />
                 <Button
                   variant="outline"
@@ -416,38 +473,41 @@ export function WorkflowPage() {
                   onClick={() => saveMutation.mutate()}
                 >
                   <Save className="h-3.5 w-3.5" />
-                  保存定义
+                  保存
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-ink-muted mr-1">添加节点：</span>
+                <span className="text-xs text-ink-muted mr-1">节点：</span>
                 {[
-                  ['llm', 'LLM 节点'],
-                  ['rag', 'RAG 检索'],
+                  ['llm', 'LLM'],
+                  ['rag', 'RAG'],
+                  ['agent', 'Agent'],
                   ['code', 'AST 表达式'],
-                  ['condition', '条件分支'],
-                  ['approval', '人工审批'],
-                  ['http', 'HTTP 请求'],
+                  ['condition', '条件'],
+                  ['approval', '审批'],
+                  ['http', 'HTTP'],
                 ].map(([type, label]) => (
                   <Button
                     key={type}
                     variant="secondary"
                     size="sm"
-                    onClick={() => addNode(type, label)}
+                    onClick={() => addNode(type, `${label} 节点`)}
                   >
                     + {label}
                   </Button>
                 ))}
               </div>
 
-              <div className="h-[420px] w-full overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface">
+              <div className="h-[440px] w-full overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface">
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   onConnect={onConnect}
+                  onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+                  onPaneClick={() => setSelectedNodeId(null)}
                   fitView
                 >
                   <Background />
@@ -473,7 +533,7 @@ export function WorkflowPage() {
                   <CardHeader>
                     <CardTitle>实时事件流 (Run #{activeRunId})</CardTitle>
                   </CardHeader>
-                  <CardContent className="max-h-48 overflow-y-auto space-y-1 font-mono text-xs">
+                  <CardContent className="max-h-44 overflow-y-auto space-y-1 font-mono text-xs">
                     {liveEvents.length === 0 ? (
                       <div className="text-ink-muted">等待事件推送…</div>
                     ) : (
@@ -489,6 +549,173 @@ export function WorkflowPage() {
                 </Card>
               ) : null}
             </div>
+
+            {/* Right-hand Node Property Inspector */}
+            <Card className="lg:col-span-3">
+              <CardHeader>
+                <CardTitle>节点属性</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {selectedNode ? (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-ink-muted">{selectedNode.id}</span>
+                      <Badge variant="outline">{nodeType}</Badge>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="wf-node-label" className="font-medium text-ink">
+                        节点名称
+                      </label>
+                      <Input
+                        id="wf-node-label"
+                        value={String(selectedNode.data?.label ?? '')}
+                        onChange={(e) => updateSelectedNodeData({ label: e.target.value })}
+                      />
+                    </div>
+
+                    {nodeType === 'llm' ? (
+                      <>
+                        <div className="space-y-1">
+                          <label htmlFor="wf-node-model" className="font-medium text-ink">
+                            模型名称（可选）
+                          </label>
+                          <Input
+                            id="wf-node-model"
+                            value={String(selectedNode.data?.model ?? '')}
+                            onChange={(e) => updateSelectedNodeData({ model: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="wf-node-prompt" className="font-medium text-ink">
+                            Prompt 模板
+                          </label>
+                          <Textarea
+                            id="wf-node-prompt"
+                            rows={4}
+                            value={String(selectedNode.data?.prompt ?? '')}
+                            onChange={(e) => updateSelectedNodeData({ prompt: e.target.value })}
+                          />
+                        </div>
+                      </>
+                    ) : null}
+
+                    {nodeType === 'rag' ? (
+                      <div className="space-y-1">
+                        <label htmlFor="wf-node-kb" className="font-medium text-ink">
+                          知识库 ID
+                        </label>
+                        <Input
+                          id="wf-node-kb"
+                          type="number"
+                          value={String(selectedNode.data?.kbId ?? '')}
+                          onChange={(e) =>
+                            updateSelectedNodeData({
+                              kbId: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </div>
+                    ) : null}
+
+                    {nodeType === 'agent' ? (
+                      <div className="space-y-1">
+                        <label htmlFor="wf-node-agent" className="font-medium text-ink">
+                          Agent ID
+                        </label>
+                        <Input
+                          id="wf-node-agent"
+                          type="number"
+                          value={String(selectedNode.data?.agentId ?? '')}
+                          onChange={(e) =>
+                            updateSelectedNodeData({
+                              agentId: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </div>
+                    ) : null}
+
+                    {nodeType === 'code' || nodeType === 'condition' ? (
+                      <div className="space-y-1">
+                        <label htmlFor="wf-node-expr" className="font-medium text-ink">
+                          有界 AST 表达式
+                        </label>
+                        <Textarea
+                          id="wf-node-expr"
+                          rows={3}
+                          className="font-mono text-xs"
+                          value={String(selectedNode.data?.expression ?? '')}
+                          onChange={(e) => updateSelectedNodeData({ expression: e.target.value })}
+                        />
+                      </div>
+                    ) : null}
+
+                    {nodeType === 'http' ? (
+                      <>
+                        <div className="space-y-1">
+                          <label htmlFor="wf-node-method" className="font-medium text-ink">
+                            HTTP 方法
+                          </label>
+                          <Select
+                            id="wf-node-method"
+                            value={String(selectedNode.data?.method ?? 'GET')}
+                            onChange={(e) => updateSelectedNodeData({ method: e.target.value })}
+                          >
+                            <option value="GET">GET</option>
+                            <option value="POST">POST</option>
+                            <option value="PUT">PUT</option>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="wf-node-url" className="font-medium text-ink">
+                            公网 URL
+                          </label>
+                          <Input
+                            id="wf-node-url"
+                            value={String(selectedNode.data?.url ?? '')}
+                            onChange={(e) => updateSelectedNodeData({ url: e.target.value })}
+                            placeholder="https://api.example.com/..."
+                          />
+                        </div>
+                      </>
+                    ) : null}
+
+                    <div className="space-y-1">
+                      <label htmlFor="wf-node-retry" className="font-medium text-ink">
+                        最大重试次数（0–10）
+                      </label>
+                      <Input
+                        id="wf-node-retry"
+                        type="number"
+                        min={0}
+                        max={10}
+                        value={Number(selectedNode.data?.maxRetries ?? 0)}
+                        onChange={(e) =>
+                          updateSelectedNodeData({
+                            maxRetries: Math.min(10, Math.max(0, Number(e.target.value) || 0)),
+                          })
+                        }
+                      />
+                    </div>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full text-danger hover:text-danger"
+                      onClick={deleteSelectedNode}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除此节点
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-muted">
+                    点击画布中的任意节点以查看和编辑其属性参数。
+                  </p>
+                )}
+              </CardContent>
+            </Card>
           </div>
         </TabsContent>
 
@@ -515,6 +742,60 @@ export function WorkflowPage() {
           />
         </TabsContent>
       </Tabs>
+
+      {/* Run Steps Detail Modal */}
+      <Dialog open={inspectRunId !== null} onOpenChange={(o) => !o && setInspectRunId(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>运行步骤明细（Run #{inspectRunId}）</DialogTitle>
+          </DialogHeader>
+          {runStepsQuery.isLoading ? (
+            <div className="py-8 text-center text-sm text-ink-muted">正在加载步骤…</div>
+          ) : (runStepsQuery.data?.length ?? 0) === 0 ? (
+            <div className="py-8 text-center text-sm text-ink-muted">暂无步骤记录</div>
+          ) : (
+            <div className="space-y-2.5 max-h-[60vh] overflow-y-auto">
+              {runStepsQuery.data!.map((step) => (
+                <div
+                  key={step.id}
+                  className="rounded-xl border border-line bg-surface-sunken/50 p-3 text-xs space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-ink">
+                      {step.nodeId} ({step.nodeType})
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {step.sideEffectStatus ? (
+                        <Badge variant="warning">副作用: {step.sideEffectStatus}</Badge>
+                      ) : null}
+                      {step.attempt != null ? (
+                        <Badge variant="outline">Attempt #{step.attempt}</Badge>
+                      ) : null}
+                      <Badge
+                        variant={
+                          step.status === 'SUCCEEDED' || step.status === 'SUCCESS'
+                            ? 'success'
+                            : step.status === 'FAILED'
+                              ? 'danger'
+                              : 'secondary'
+                        }
+                      >
+                        {step.status}
+                      </Badge>
+                    </div>
+                  </div>
+                  {step.output ? (
+                    <pre className="max-h-32 overflow-auto rounded bg-surface p-2 font-mono text-[11px] text-ink-muted">
+                      {step.output}
+                    </pre>
+                  ) : null}
+                  {step.errorMsg ? <p className="text-danger">{step.errorMsg}</p> : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </PageShell>
   )
 }

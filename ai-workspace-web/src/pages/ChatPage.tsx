@@ -5,10 +5,24 @@ import {
   listMessages,
   listModels,
   listSessions,
+  renameSession,
   sendMessageStream,
+  updateSessionPreferences,
+  updateSessionPrompt,
 } from '@/api/chat'
 import { MarkdownView } from '@/components/MarkdownView'
-import { Badge, Button, Select, Textarea, toast } from '@/components/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Select,
+  Textarea,
+  toast,
+} from '@/components/ui'
 import {
   bindTurnIds,
   createConversationRun,
@@ -18,8 +32,20 @@ import {
 import { cn } from '@/lib/cn'
 import type { ChatMessage, ChatSession, MemoryReference, TokenUsage } from '@/types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, Globe, MessageSquarePlus, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import {
+  Brain,
+  Globe,
+  MessageSquarePlus,
+  Pencil,
+  Pin,
+  RotateCcw,
+  Send,
+  Settings2,
+  Square,
+  Star,
+  Trash2,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 type UiChatMessage = ChatMessage & { usage?: TokenUsage | null }
 
@@ -35,6 +61,8 @@ export function ChatPage() {
   const [webSearch, setWebSearch] = useState(false)
   const [useMemory, setUseMemory] = useState(false)
   const [lastMemories, setLastMemories] = useState<MemoryReference[]>([])
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const [promptDraft, setPromptDraft] = useState('')
 
   const activeSessionRef = useRef<number | undefined>(activeSessionId)
   activeSessionRef.current = activeSessionId
@@ -55,7 +83,12 @@ export function ChatPage() {
   const modelsQuery = useQuery({ queryKey: ['chat', 'models'], queryFn: listModels })
   const sessionsQuery = useQuery({ queryKey: ['chat', 'sessions'], queryFn: listSessions })
 
-  const activeSession: ChatSession | undefined = sessionsQuery.data?.find(
+  const sortedSessions = useMemo(() => {
+    const list = [...(sessionsQuery.data ?? [])]
+    return list.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+  }, [sessionsQuery.data])
+
+  const activeSession: ChatSession | undefined = sortedSessions.find(
     (s) => s.id === activeSessionId,
   )
 
@@ -104,6 +137,29 @@ export function ChatPage() {
         setActiveSessionId(undefined)
         setMessages([])
       }
+      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+    },
+  })
+
+  const renameMutation = useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) => renameSession(id, title),
+    onSuccess: () => {
+      toast.success('会话名称已更新')
+      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+    },
+  })
+
+  const prefMutation = useMutation({
+    mutationFn: ({ id, pinned, favorite }: { id: number; pinned: boolean; favorite: boolean }) =>
+      updateSessionPreferences(id, { pinned, favorite }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+  })
+
+  const promptMutation = useMutation({
+    mutationFn: () => updateSessionPrompt(activeSessionId!, promptDraft),
+    onSuccess: () => {
+      setPromptDialogOpen(false)
+      toast.success('会话系统提示词已保存')
       void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     },
   })
@@ -253,7 +309,7 @@ export function ChatPage() {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
+      <aside className="flex w-68 shrink-0 flex-col border-r border-line bg-surface">
         <div className="border-b border-line p-3">
           <Button
             className="w-full"
@@ -265,7 +321,7 @@ export function ChatPage() {
           </Button>
         </div>
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {(sessionsQuery.data ?? []).map((s) => (
+          {sortedSessions.map((s) => (
             <div
               key={s.id}
               className={cn(
@@ -277,23 +333,60 @@ export function ChatPage() {
             >
               <button
                 type="button"
-                className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left cursor-pointer"
                 onClick={() => void selectSession(s.id)}
               >
-                {s.title || '未命名对话'}
+                {s.pinned ? <Pin className="h-3 w-3 shrink-0 text-primary" /> : null}
+                {s.favorite ? (
+                  <Star className="h-3 w-3 shrink-0 text-warning fill-warning" />
+                ) : null}
+                <span className="truncate">{s.title || '未命名对话'}</span>
               </button>
-              <button
-                type="button"
-                aria-label="删除会话"
-                className="opacity-0 transition-opacity group-hover:opacity-100 text-ink-muted hover:text-danger cursor-pointer"
-                onClick={() => {
-                  if (window.confirm(`确认删除会话「${s.title}」？`)) {
-                    deleteSessionMutation.mutate(s.id)
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <button
+                  type="button"
+                  aria-label={s.pinned ? '取消置顶' : '置顶会话'}
+                  className="p-0.5 hover:text-ink cursor-pointer"
+                  onClick={() =>
+                    prefMutation.mutate({ id: s.id, pinned: !s.pinned, favorite: s.favorite })
                   }
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+                >
+                  <Pin className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={s.favorite ? '取消收藏' : '收藏会话'}
+                  className="p-0.5 hover:text-warning cursor-pointer"
+                  onClick={() =>
+                    prefMutation.mutate({ id: s.id, pinned: s.pinned, favorite: !s.favorite })
+                  }
+                >
+                  <Star className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="重命名会话"
+                  className="p-0.5 hover:text-ink cursor-pointer"
+                  onClick={() => {
+                    const next = window.prompt('输入新会话名称', s.title)
+                    if (next?.trim()) renameMutation.mutate({ id: s.id, title: next.trim() })
+                  }}
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除会话"
+                  className="p-0.5 hover:text-danger cursor-pointer"
+                  onClick={() => {
+                    if (window.confirm(`确认删除会话「${s.title}」？`)) {
+                      deleteSessionMutation.mutate(s.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -322,6 +415,19 @@ export function ChatPage() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {activeSession ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setPromptDraft(activeSession.systemPrompt ?? '')
+                  setPromptDialogOpen(true)
+                }}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                系统提示词
+              </Button>
+            ) : null}
             <Button
               variant={webSearch ? 'default' : 'outline'}
               size="sm"
@@ -347,7 +453,7 @@ export function ChatPage() {
               <div className="py-12 text-center text-sm text-ink-muted">正在加载历史消息…</div>
             ) : messages.length === 0 ? (
               <div className="py-16 text-center text-sm text-ink-muted">
-                输入问题开始对话，支持流式输出、联网检索与长期记忆增强
+                输入问题开始对话，支持流式输出、Mermaid 图表、联网检索与长期记忆增强
               </div>
             ) : (
               messages.map((msg, idx) => {
@@ -469,6 +575,28 @@ export function ChatPage() {
           </div>
         </div>
       </section>
+
+      <Dialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>会话系统提示词</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            rows={6}
+            value={promptDraft}
+            onChange={(e) => setPromptDraft(e.target.value)}
+            placeholder="为当前会话设定角色或输出规范（留空则使用默认行为）…"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPromptDialogOpen(false)}>
+              取消
+            </Button>
+            <Button disabled={promptMutation.isPending} onClick={() => promptMutation.mutate()}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

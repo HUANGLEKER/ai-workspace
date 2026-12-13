@@ -1,4 +1,5 @@
 import { login } from '@/api/auth'
+import { SlideCaptcha } from '@/components/SlideCaptcha'
 import {
   Button,
   Card,
@@ -12,7 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Loader2, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 
@@ -29,6 +30,8 @@ export function LoginPage() {
   const setToken = useAuthStore((s) => s.setToken)
   const fetchUserInfo = useAuthStore((s) => s.fetchUserInfo)
   const [errorMsg, setErrorMsg] = useState('')
+  const [needCaptcha, setNeedCaptcha] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState('')
 
   const {
     register,
@@ -39,16 +42,37 @@ export function LoginPage() {
     defaultValues: { username: '', password: '' },
   })
 
+  const handleCaptchaVerified = useCallback((token: string) => {
+    setCaptchaToken(token)
+    setErrorMsg('')
+  }, [])
+
+  const handleCaptchaReset = useCallback(() => {
+    setCaptchaToken('')
+  }, [])
+
   async function onSubmit(values: LoginFormValues) {
     setErrorMsg('')
+    if (needCaptcha && !captchaToken) {
+      setErrorMsg('请先完成滑块安全验证')
+      return
+    }
     try {
-      const res = await login(values)
+      const res = await login({
+        ...values,
+        ...(captchaToken ? { captchaToken } : {}),
+      })
       setToken(res.token)
       await fetchUserInfo()
       const target = search.redirect?.startsWith('/') ? search.redirect : '/dashboard'
       void navigate({ to: target, replace: true })
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '登录失败，请检查账号和密码')
+      const msg = err instanceof Error ? err.message : '登录失败，请检查账号和密码'
+      if (/captcha|验证/i.test(msg)) {
+        setNeedCaptcha(true)
+        setCaptchaToken('')
+      }
+      setErrorMsg(msg)
     }
   }
 
@@ -103,6 +127,10 @@ export function LoginPage() {
                 <p className="text-xs text-danger">{errors.password.message}</p>
               ) : null}
             </div>
+
+            {needCaptcha ? (
+              <SlideCaptcha onVerified={handleCaptchaVerified} onReset={handleCaptchaReset} />
+            ) : null}
 
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

@@ -8,6 +8,7 @@ import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-route
 import { LogOut, Menu, Monitor, Moon, Search, Sparkles, Sun, User, X } from 'lucide-react'
 import { useState } from 'react'
 import { CommandPalette } from './CommandPalette'
+import { ForcePasswordChangeModal } from './ForcePasswordChangeModal'
 import { getActiveDomain, getVisibleDomains, isNavItemActive } from './navigation'
 
 export function AppLayout() {
@@ -264,6 +265,7 @@ export function AppLayout() {
       ) : null}
 
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      <ForcePasswordChangeModal />
     </div>
   )
 }

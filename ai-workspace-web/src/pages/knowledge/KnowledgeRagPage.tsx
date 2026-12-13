@@ -1,5 +1,6 @@
 import { listModels } from '@/api/chat'
 import {
+  clearRagMessages,
   createRagSession,
   deleteRagMessage,
   deleteRagSession,
@@ -7,9 +8,23 @@ import {
   listRagMessages,
   listRagSessions,
   ragChatStream,
+  renameRagSession,
+  updateRagSessionPreferences,
+  updateRagSessionPrompt,
 } from '@/api/kb'
 import { MarkdownView } from '@/components/MarkdownView'
-import { Badge, Button, Select, Textarea, toast } from '@/components/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Select,
+  Textarea,
+  toast,
+} from '@/components/ui'
 import {
   bindTurnIds,
   createConversationRun,
@@ -19,8 +34,19 @@ import {
 import { cn } from '@/lib/cn'
 import type { ChatMessage, RagSession, RagSource, TokenUsage } from '@/types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageSquarePlus, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import {
+  Eraser,
+  MessageSquarePlus,
+  Pencil,
+  Pin,
+  RotateCcw,
+  Send,
+  Settings2,
+  Square,
+  Star,
+  Trash2,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 type UiRagMessage = ChatMessage & { usage?: TokenUsage | null }
 
@@ -33,6 +59,8 @@ export function KnowledgeRagPage() {
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const [promptDraft, setPromptDraft] = useState('')
 
   const activeSessionRef = useRef<number | undefined>(activeSessionId)
   activeSessionRef.current = activeSessionId
@@ -56,9 +84,12 @@ export function KnowledgeRagPage() {
     enabled: !!effectiveKbId,
   })
 
-  const activeSession: RagSession | undefined = sessionsQuery.data?.find(
-    (s) => s.id === activeSessionId,
-  )
+  const sortedSessions = useMemo(() => {
+    const list = [...(sessionsQuery.data ?? [])]
+    return list.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+  }, [sessionsQuery.data])
+
+  const activeSession: RagSession | undefined = sortedSessions.find((s) => s.id === activeSessionId)
 
   function handleKbChange(nextKbId: number) {
     runRef.current?.invalidate()
@@ -117,6 +148,37 @@ export function KnowledgeRagPage() {
         setMessages([])
       }
       void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+    },
+  })
+
+  const renameMutation = useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) => renameRagSession(id, title),
+    onSuccess: () => {
+      toast.success('会话名称已更新')
+      void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+    },
+  })
+
+  const prefMutation = useMutation({
+    mutationFn: ({ id, pinned, favorite }: { id: number; pinned: boolean; favorite: boolean }) =>
+      updateRagSessionPreferences(id, { pinned, favorite }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] }),
+  })
+
+  const promptMutation = useMutation({
+    mutationFn: () => updateRagSessionPrompt(activeSessionId!, promptDraft),
+    onSuccess: () => {
+      setPromptDialogOpen(false)
+      toast.success('问答系统提示词已保存')
+      void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+    },
+  })
+
+  const clearMutation = useMutation({
+    mutationFn: () => clearRagMessages(activeSessionId!),
+    onSuccess: () => {
+      setMessages([])
+      toast.success('已清空当前问答记录')
     },
   })
 
@@ -245,7 +307,7 @@ export function KnowledgeRagPage() {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
+      <aside className="flex w-68 shrink-0 flex-col border-r border-line bg-surface">
         <div className="space-y-2 border-b border-line p-3">
           <Select
             aria-label="选择知识库"
@@ -268,7 +330,7 @@ export function KnowledgeRagPage() {
           </Button>
         </div>
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {(sessionsQuery.data ?? []).map((s) => (
+          {sortedSessions.map((s) => (
             <div
               key={s.id}
               className={cn(
@@ -280,50 +342,115 @@ export function KnowledgeRagPage() {
             >
               <button
                 type="button"
-                className="min-w-0 flex-1 truncate text-left cursor-pointer"
+                className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left cursor-pointer"
                 onClick={() => void selectSession(s)}
               >
-                {s.title || '未命名问答'}
+                {s.pinned ? <Pin className="h-3 w-3 shrink-0 text-primary" /> : null}
+                {s.favorite ? (
+                  <Star className="h-3 w-3 shrink-0 text-warning fill-warning" />
+                ) : null}
+                <span className="truncate">{s.title || '未命名问答'}</span>
               </button>
-              <button
-                type="button"
-                aria-label="删除问答会话"
-                className="opacity-0 group-hover:opacity-100 hover:text-danger cursor-pointer"
-                onClick={() => {
-                  if (window.confirm(`确认删除会话「${s.title}」？`)) {
-                    deleteSessionMutation.mutate(s.id)
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <button
+                  type="button"
+                  aria-label={s.pinned ? '取消置顶' : '置顶会话'}
+                  className="p-0.5 hover:text-ink cursor-pointer"
+                  onClick={() =>
+                    prefMutation.mutate({ id: s.id, pinned: !s.pinned, favorite: s.favorite })
                   }
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+                >
+                  <Pin className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={s.favorite ? '取消收藏' : '收藏会话'}
+                  className="p-0.5 hover:text-warning cursor-pointer"
+                  onClick={() =>
+                    prefMutation.mutate({ id: s.id, pinned: s.pinned, favorite: !s.favorite })
+                  }
+                >
+                  <Star className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="重命名问答会话"
+                  className="p-0.5 hover:text-ink cursor-pointer"
+                  onClick={() => {
+                    const next = window.prompt('输入新会话名称', s.title)
+                    if (next?.trim()) renameMutation.mutate({ id: s.id, title: next.trim() })
+                  }}
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除问答会话"
+                  className="p-0.5 hover:text-danger cursor-pointer"
+                  onClick={() => {
+                    if (window.confirm(`确认删除会话「${s.title}」？`)) {
+                      deleteSessionMutation.mutate(s.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col bg-canvas">
-        <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-2.5">
-          <span className="text-sm font-medium text-ink">
-            {activeSession?.title || '知识库问答'}
-          </span>
-          {activeSession?.modelName ? (
-            <Badge variant="outline">绑定模型：{activeSession.modelName}</Badge>
-          ) : (
-            <Select
-              aria-label="选择模型"
-              className="h-8 w-48 text-xs"
-              value={newSessionModel}
-              onChange={(e) => setNewSessionModel(e.target.value)}
-            >
-              <option value="">默认模型</option>
-              {(modelsQuery.data ?? []).map((m) => (
-                <option key={m.modelName} value={m.modelName}>
-                  {m.modelName}
-                </option>
-              ))}
-            </Select>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-ink">
+              {activeSession?.title || '知识库问答'}
+            </span>
+            {activeSession?.modelName ? (
+              <Badge variant="outline">绑定模型：{activeSession.modelName}</Badge>
+            ) : (
+              <Select
+                aria-label="选择模型"
+                className="h-8 w-48 text-xs"
+                value={newSessionModel}
+                onChange={(e) => setNewSessionModel(e.target.value)}
+              >
+                <option value="">默认模型</option>
+                {(modelsQuery.data ?? []).map((m) => (
+                  <option key={m.modelName} value={m.modelName}>
+                    {m.modelName}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </div>
+          {activeSession ? (
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setPromptDraft(activeSession.systemPrompt ?? '')
+                  setPromptDialogOpen(true)
+                }}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                系统提示词
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={streaming || clearMutation.isPending}
+                onClick={() => {
+                  if (window.confirm('确认清空当前问答会话的全部消息？')) clearMutation.mutate()
+                }}
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                清空
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-6">
@@ -483,6 +610,28 @@ export function KnowledgeRagPage() {
           </div>
         </div>
       </section>
+
+      <Dialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>知识库问答系统提示词</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            rows={6}
+            value={promptDraft}
+            onChange={(e) => setPromptDraft(e.target.value)}
+            placeholder="为当前知识库问答会话设定回答规范…"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPromptDialogOpen(false)}>
+              取消
+            </Button>
+            <Button disabled={promptMutation.isPending} onClick={() => promptMutation.mutate()}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

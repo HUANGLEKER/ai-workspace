@@ -12,8 +12,11 @@ import {
   toast,
 } from '@/components/ui'
 import { useAuthStore } from '@/stores/auth'
+import { sessionToken } from '@/stores/userScope'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
+import { Upload } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 
@@ -36,6 +39,8 @@ const passwordSchema = z
 export function ProfilePage() {
   const userInfo = useAuthStore((s) => s.userInfo)
   const refreshUserInfo = useAuthStore((s) => s.refreshUserInfo)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
 
   const profileForm = useForm<z.infer<typeof profileSchema>>({
     resolver: zodResolver(profileSchema),
@@ -61,15 +66,45 @@ export function ProfilePage() {
   const passwordMutation = useMutation({
     mutationFn: ({ oldPassword, newPassword }: { oldPassword: string; newPassword: string }) =>
       updatePassword({ oldPassword, newPassword }),
-    onSuccess: () => {
+    onSuccess: async () => {
       passwordForm.reset()
+      await refreshUserInfo()
       toast.success('密码修改成功')
     },
   })
 
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const token = sessionToken()
+    if (!token) {
+      toast.error('登录上下文已变更，请重新登录')
+      return
+    }
+    setUploadingAvatar(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await fetch('/api/auth/avatar', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      })
+      const json = await res.json()
+      if (json.code !== 200) throw new Error(json.message || '头像上传失败')
+      await refreshUserInfo()
+      toast.success('头像已更新')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '头像上传失败')
+    } finally {
+      setUploadingAvatar(false)
+    }
+  }
+
   return (
     <PageShell>
-      <PageHeader title="个人信息" description="管理账号资料与登录密码" />
+      <PageHeader title="个人信息" description="管理账号头像、基本资料与登录密码" />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
@@ -77,7 +112,41 @@ export function ProfilePage() {
             <CardTitle>基本资料</CardTitle>
             <CardDescription>用户名：{userInfo?.username ?? '—'}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-5">
+            <div className="flex items-center gap-4">
+              {userInfo?.avatar ? (
+                <img
+                  src={userInfo.avatar}
+                  alt="用户头像"
+                  className="h-14 w-14 rounded-full border border-line object-cover"
+                />
+              ) : (
+                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent text-lg font-semibold text-accent-fg">
+                  {(userInfo?.nickname || userInfo?.username || 'U').slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={handleAvatarUpload}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadingAvatar}
+                  onClick={() => avatarInputRef.current?.click()}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploadingAvatar ? '上传中…' : '更换头像'}
+                </Button>
+                <p className="mt-1 text-xs text-ink-muted">支持 PNG / JPG / WebP</p>
+              </div>
+            </div>
+
             <form
               onSubmit={profileForm.handleSubmit((values) => profileMutation.mutate(values))}
               className="space-y-4"
