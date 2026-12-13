@@ -93,14 +93,7 @@ func TestInitWorkflowOperationConsumerBuildsProductionConsumer(t *testing.T) {
 }
 
 func TestKBAndWorkflowConsumersShareLifecycleWithoutClaimingEachOthersOperations(t *testing.T) {
-	db := newTestDB(t)
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The keeper connection retains the shared in-memory database. Leave one
-	// operational connection so SQLite serializes the two consumers' writes.
-	sqlDB.SetMaxOpenConns(2)
+	db := newConsumerTestDB(t)
 	kbAI := &fakeAI{}
 	kbService := NewKBService(db, kbAI, &fakeStore{})
 	kb := mustCreateKB(t, kbService, userA)

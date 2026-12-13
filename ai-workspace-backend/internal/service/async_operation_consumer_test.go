@@ -503,7 +503,7 @@ func TestKBAsyncOperationConsumerDoesNotRetryInvalidDeleteIntent(t *testing.T) {
 }
 
 func TestKBAsyncOperationConsumerStopReturnsAfterCancellation(t *testing.T) {
-	db := newTestDB(t)
+	db := newConsumerTestDB(t)
 	ai := &fakeAI{sendBlock: make(chan struct{}), respectContext: true}
 	svc := NewKBService(db, ai, &fakeStore{})
 	kb := mustCreateKB(t, svc, userA)
@@ -524,14 +524,20 @@ func TestKBAsyncOperationConsumerStopReturnsAfterCancellation(t *testing.T) {
 	consumer := NewKBAsyncOperationConsumer(db, svc)
 	ctx, cancel := context.WithCancel(context.Background())
 	consumer.Start(ctx)
-	if !ai.waitStarted(1, time.Second) {
-		t.Fatal("build did not start")
-	}
+	started := ai.waitInFlight(1, time.Second)
 	cancel()
 	done := make(chan struct{})
 	go func() { consumer.Stop(); close(done) }()
 	select {
 	case <-done:
+		if !started {
+			t.Fatal("build did not start")
+		}
+		ai.mu.Lock()
+		defer ai.mu.Unlock()
+		if ai.inFlight != 0 {
+			t.Fatal("embedding request still running after Stop")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Stop must return after context cancellation")
 	}

@@ -62,6 +62,19 @@ func newTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func newConsumerTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db := newTestDB(t)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The keeper connection retains the shared in-memory database. Leave one
+	// operational connection so SQLite serializes concurrent workers' writes.
+	sqlDB.SetMaxOpenConns(2)
+	return db
+}
+
 type fakeAICall struct {
 	Method string
 	Path   string
