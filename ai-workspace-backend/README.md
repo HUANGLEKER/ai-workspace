@@ -67,3 +67,5 @@ Agent 内部请求的空 memory_context 统一为 `[]`，适用于普通/流式 
 ## 执行可靠性与迁移
 
 先应用 [000016_conversation_reply_link](migrations/000016_conversation_reply_link.up.sql)。Chat/RAG 回复持久化原问题 ID，禁止猜测历史归属。Agent 的 SSE 终态同时决定运行状态和调用日志。Agent、Team、评测与工作流执行均经 ExecutionCaller 单次投递。Webhook 保留同步响应和按 endpoint 去重，运行键与公开运行键分离。构建结果须通过文档 ID、切片计数、版本和引用校验后才可切换索引。详见 [架构说明](../docs/architecture.md#执行结果与索引发布)。
+
+评测按用户分钟、每日额度及授权快照中的目标和 Judge 模型执行限流。已禁用的 Workflow 不允许新启动、Webhook 执行或评测。管理员写请求进入审计日志。Agent 记录 Provider、多轮用量和终态，缺失计数时保留未知状态。成本汇总兼容字段和 Webhook 签名头约定见 [SDK 说明](../sdk/README.md)。

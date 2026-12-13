@@ -2,7 +2,7 @@ package common
 
 import "fmt"
 
-// BusinessError 对应 Spring Boot 的 BusinessException，携带业务错误码
+// BusinessError 携带业务错误码的统一业务异常
 type BusinessError struct {
 	Code    int
 	Message string

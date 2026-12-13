@@ -38,7 +38,7 @@ uv run python -m unittest discover -s tests
 uv run python -c "import main; print('routes:', len(main.app.routes))"
 ```
 
-CI 当前只执行 frozen 同步与导入冒烟，不运行完整 unittest，开发验收仍需显式执行测试。测试应 mock 外部模型/工具/存储，避免产生真实费用或写入用户数据。
+[CI](../.github/workflows/ci.yml) 使用 Python 3.13，依次执行 frozen 同步、完整 unittest 和应用导入检查。测试使用 mock 替代外部模型、工具和存储，避免产生真实费用或写入用户数据。
 
 索引失败先查 embedding 凭据与活动版本；TLS 失败查 [代理运维](../ai-runtime-proxy/README.md)；可选检索增强降级与主 LLM 失败分别处理，不吞掉主流程错误。
 
@@ -51,7 +51,7 @@ CI 当前只执行 frozen 同步与导入冒烟，不运行完整 unittest，开
 
 Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 model 只引用注册模型；llm_config 从浏览器传入会被拒绝。该接口执行用户分钟、每日额度和模型限流。
 
-Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
+Chat 的 `max_tokens` 只作用于当前请求的每轮模型调用，不改变共享客户端。Chat/RAG 每个 provider 轮次发送一帧 usage，未采集的字段保留 null。RAG 评测会累计完整帧，任一轮用量不完整时该用例总量为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。
 
 既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
 
@@ -59,4 +59,8 @@ Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；
 
 审批只允许由可靠运行的顶层节点处理。同步执行预检整张图，retry 内禁用 approval 和 wait。Agent SSE 的缺失 usage 以 null 表达，错误帧不包含 provider 异常详情。
 
+Supervisor 可解析普通 JSON 和 Markdown 代码块内的 JSON。路由仍限于 Gateway 提供的成员，每次协调与执行都计入步骤预算。
+
 空切片在清理索引前失败。Meilisearch 的 id 是 kb_id、NUL 分隔符和原 chunk_id 的 SHA-256 十六进制摘要，业务 chunk_id 保持不变。历史缺失关键词索引的活动文档可经 Gateway 重新构建，可能产生 OCR 和 Embedding 费用。Chroma 优先分批取 top_k 并检查实际命中版本，未发布版本挤占旧版候选时按有效 ID 补查。
+
+Chroma 只从当前有效版本的命中读取实体和关系。RRF 融合相同切片时从另一路补齐缺失字段。Meilisearch 请求使用 `MEILISEARCH_TIMEOUT`。删除整库、文档或文档版本时同步尝试清理 Neo4j 索引，可选图索引清理失败会记录警告。

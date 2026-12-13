@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"go.uber.org/zap"
 	"math"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/repository"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
@@ -24,6 +24,7 @@ type EvalService interface {
 
 	PageExperiment(userID int64, query repository.EvalExperimentQuery) (*common.PageResult[model.EvalExperiment], error)
 	GetExperimentReport(experimentID, userID int64) (*model.EvalExperiment, []model.EvalResult, error)
+	RunExperimentWithModelLimit(ctx context.Context, exp *model.EvalExperiment, userID int64, allow func([]string) bool) (*model.EvalExperiment, error)
 	RunExperiment(ctx context.Context, exp *model.EvalExperiment, userID int64) (*model.EvalExperiment, error)
 	CompareExperiments(experimentID, baselineExperimentID, userID int64) (*EvalCompareResult, error)
 }
@@ -103,7 +104,23 @@ type EvalRunRequest struct {
 	Cases        []model.EvalCase `json:"cases"`
 }
 
+func experimentModels(cfg map[string]any) []string {
+	modelName, _ := cfg["model"].(string)
+	judgeModel, _ := cfg["judge_model"].(string)
+	models := []string{modelName}
+	if judgeModel != "" && judgeModel != modelName {
+		models = append(models, judgeModel)
+	}
+	return models
+}
+
 func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperiment, userID int64) (*model.EvalExperiment, error) {
+	return s.RunExperimentWithModelLimit(ctx, exp, userID, nil)
+}
+
+// RunExperimentWithModelLimit checks the same owned snapshot sent to Runtime,
+// before creating an experiment or launching its worker.
+func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *model.EvalExperiment, userID int64, allow func([]string) bool) (*model.EvalExperiment, error) {
 	if _, err := s.repo.FindDatasetOwned(exp.DatasetID, userID); err != nil {
 		return nil, err
 	}
@@ -113,6 +130,9 @@ func (s *evalService) RunExperiment(ctx context.Context, exp *model.EvalExperime
 	cfg, err := s.targetConfig(ctx, exp, userID)
 	if err != nil {
 		return nil, err
+	}
+	if allow != nil && !allow(experimentModels(cfg)) {
+		return nil, common.NewBizError(common.CodeTooManyRequests, "评测模型请求过于频繁")
 	}
 	configBytes, err := json.Marshal(cfg)
 	if err != nil {
@@ -219,17 +239,6 @@ func (d evalResultDTO) toModel(experimentID int64) model.EvalResult {
 		LatencyMs:    d.LatencyMs,
 		TokenUsage:   persistedJSON(d.TokenUsage),
 	}
-}
-
-func rawJSONToString(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	return string(raw)
 }
 
 type EvalCompareResult struct {

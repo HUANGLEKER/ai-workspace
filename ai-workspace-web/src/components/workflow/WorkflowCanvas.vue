@@ -179,7 +179,12 @@ function labelOf(d: NodeData): string {
 
 let idSeq = 1
 function nextId(kind: NodeKind): string {
-  return `${kind}_${idSeq++}`
+  const existing = new Set(nodes.value.map((n) => String(n.id)))
+  let candidate = `${kind}_${idSeq++}`
+  while (existing.has(candidate)) {
+    candidate = `${kind}_${idSeq++}`
+  }
+  return candidate
 }
 
 function defaultData(kind: NodeKind): NodeData {
@@ -290,6 +295,8 @@ function loadFromDefinition(def: string) {
     const g = defaultGraph()
     nodes.value = g.nodes
     edges.value = g.edges
+    selected.value = null
+    selectedId.value = ''
     return
   }
   try {
@@ -302,39 +309,62 @@ function loadFromDefinition(def: string) {
       return { id: String(n.id), type: vfType, position: pos, data, label: labelOf(data) }
     })
     edges.value = (spec.edges || []).map((e: Record<string, unknown>, i: number) => ({
-      id: `e${i}`,
+      ...e,
+      id: typeof e.id === 'string' && e.id ? e.id : `e${i}`,
       source: String(e.source),
       target: String(e.target)
     }))
     nodes.value = ns.length ? ns : defaultGraph().nodes
+    if (selectedId.value) {
+      const matched = nodes.value.find((n) => n.id === selectedId.value)
+      selected.value = matched?.data ?? null
+      if (!matched) selectedId.value = ''
+    }
     // idSeq 推进到已有最大值之后，避免新增节点 ID 冲突
-    idSeq = ns.length + 1
+    const maxSuffix = ns.reduce((acc, n) => {
+      const m = /_(\d+)$/.exec(n.id)
+      return m ? Math.max(acc, Number(m[1])) : acc
+    }, ns.length)
+    idSeq = maxSuffix + 1
   } catch {
     const g = defaultGraph()
     nodes.value = g.nodes
     edges.value = g.edges
+    selected.value = null
+    selectedId.value = ''
   }
 }
 
-/** 序列化为 definition JSON（engine 契约 + 位置持久化） */
+/** 序列化为 definition JSON（engine 契约 + 位置持久化 + 保留边路由字段） */
 function serialize(): string {
   return JSON.stringify({
     nodes: nodes.value.map((n) => ({ id: n.id, type: n.data?.kind, data: n.data, position: n.position })),
-    edges: edges.value.map((e) => ({ source: e.source, target: e.target }))
+    edges: edges.value.map((e) => {
+      const out: Record<string, unknown> = { source: e.source, target: e.target }
+      for (const k of ['sourceHandle', 'targetHandle', 'label', 'branch', 'condition', 'case', 'data']) {
+        if (e[k] !== undefined) out[k] = e[k]
+      }
+      return out
+    })
   })
 }
 
 // 任意画布变更（增删节点/连线/拖拽/配置）→ 回写 modelValue
 let loading = false
+let lastSerialized = ''
 function emitChange() {
   if (loading) return
-  emit('update:modelValue', serialize())
+  lastSerialized = serialize()
+  emit('update:modelValue', lastSerialized)
 }
 
-// 外部 definition 变更（打开不同工作流）→ 重载画布
+// 外部 definition 变更（打开不同工作流）→ 重载画布；忽略本组件自身 emit 触发的回环
 watch(() => props.modelValue, (v) => {
+  const incoming = v ?? ''
+  if (incoming && incoming === lastSerialized) return
   loading = true
-  loadFromDefinition(v ?? '')
+  lastSerialized = incoming
+  loadFromDefinition(incoming)
   nextTick(() => { loading = false })
 }, { immediate: true })
 </script>

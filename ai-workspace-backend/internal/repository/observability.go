@@ -34,15 +34,17 @@ type AuditLogQuery struct {
 }
 
 type CostSummaryBucket struct {
-	UnknownCalls int64
-	Date         string
-	ModelName    string
-	Module       string
-	TotalCalls   int64
-	ErrorCalls   int64
-	TotalTokens  int64
-	TotalCost    float64
-	AvgLatency   float64
+	PromptTokens     int64
+	CompletionTokens int64
+	UnknownCalls     int64
+	Date             string
+	ModelName        string
+	Module           string
+	TotalCalls       int64
+	ErrorCalls       int64
+	TotalTokens      int64
+	TotalCost        float64
+	AvgLatency       float64
 }
 
 type ObservabilityRepository interface {
@@ -126,7 +128,9 @@ func (r *gormObservabilityRepo) SummaryTotal(userID int64, q ObservabilitySummar
 	var total CostSummaryBucket
 	err := base.Select(`
 		COUNT(*) AS total_calls,
- SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
+		SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
+		COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+		COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(total_tokens), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,

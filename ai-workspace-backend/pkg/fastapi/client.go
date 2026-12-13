@@ -1,6 +1,6 @@
 // Package fastapi 提供与 Python FastAPI AI 服务通信的 HTTP 客户端。
-// 对应 Spring Boot workspace-framework 的 FastApiClient，封装三种调用模式：
-//   - PostForDataOnce: 单次 JSON 执行（Agent/Workflow 等）
+//   - PostForDataOnce: 单次 JSON 执行（Agent、Team、评测和工作流）
+//   - PostForData: 允许重试的普通 JSON 请求
 //   - Send:        带超时的 fire-and-forget（嵌入构建/删除）
 //   - Stream:      SSE 逐行回调（Chat/RAG 流式代理）
 package fastapi
@@ -75,7 +75,7 @@ var Client *fastapiClient
 type fastapiClient struct {
 	baseURL    string
 	httpClient *http.Client
-	// SSE 流使用更长的超时，对应 Spring Boot streamTimeout 180s
+	// SSE 流使用独立的 streamTimeout 超时控制
 	streamClient *http.Client
 }
 

@@ -140,11 +140,6 @@ export const useChatStore = defineStore('chat', () => {
     messages.value.push(msg)
   }
 
-  function clearMessages() {
-    historyVersion++
-    messages.value = []
-  }
-
   return {
     sessions,
     sessionsLoading,
@@ -162,7 +157,6 @@ export const useChatStore = defineStore('chat', () => {
     setSessionPreferences,
     removeSession,
     setSessionTitle,
-    pushMessage,
-    clearMessages
+    pushMessage
   }
 })

@@ -27,6 +27,11 @@ paths:
       summary: Page owned LLM call logs with nullable usage
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 10 } }
+        - { name: module, in: query, schema: { type: string } }
+        - { name: modelName, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/ObservabilityFrom' }
         - { $ref: '#/components/parameters/ObservabilityTo' }
       responses:
@@ -78,6 +83,10 @@ paths:
       summary: Page owned audit logs
       security: [{ bearerAuth: [] }]
       parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, default: 10 } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: resourceType, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/ObservabilityFrom' }
         - { $ref: '#/components/parameters/ObservabilityTo' }
       responses:
@@ -162,7 +171,6 @@ paths:
                 regenerateMessageId: { type: integer, format: int64, minimum: 1 }
                 webSearch: { type: boolean, default: false }
                 useMemory: { type: boolean, default: false }
-                topK: { type: integer, minimum: 1 }
       responses:
         '200':
           description: SSE stream or standard JSON error before stream acceptance
@@ -640,15 +648,19 @@ paths:
   /api/webhook/trigger/{path}:
     post:
       summary: Trigger webhook endpoint
-      description: Signed event ID is unique per endpoint. Repeated delivery is a conflict. Synchronous workflows cannot pause for approval. Check the event status before treating execution as successful.
+      description: |
+        Send exactly one signature header, X-AI-Workspace-Signature or X-Webhook-Signature.
+        Sign the bytes of `v1\n{timestamp}\n{eventId}\n` followed by the raw body with HMAC-SHA256.
+        Send sha256= followed by the lowercase hex digest. Timestamp must be within five minutes.
+        Signed event ID is unique per endpoint. Repeated delivery is a conflict.
+        Synchronous workflows cannot pause for approval. Check event status before treating execution as successful.
+      security:
+        - workspaceSignature: []
+        - webhookSignature: []
       tags: [Webhook]
       parameters:
         - name: path
           in: path
-          required: true
-          schema: { type: string }
-        - name: X-AI-Workspace-Signature
-          in: header
           required: true
           schema: { type: string }
         - name: X-AI-Workspace-Timestamp
@@ -673,6 +685,14 @@ paths:
           description: Trigger result
 components:
   securitySchemes:
+    workspaceSignature:
+      type: apiKey
+      in: header
+      name: X-AI-Workspace-Signature
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: X-Webhook-Signature
     bearerAuth:
       type: http
       scheme: bearer
@@ -746,8 +766,14 @@ components:
       properties:
         unknownCalls: { type: integer, format: int64 }
         totalCalls: { type: integer, format: int64 }
+        promptTokens: { type: integer, format: int64 }
+        completionTokens: { type: integer, format: int64 }
         totalTokens: { type: integer, format: int64 }
         totalCost: { type: number }
+        avgLatencyMs: { type: number }
+        failedCalls: { type: integer, format: int64 }
+        avgLatency: { type: number, description: Same milliseconds as avgLatencyMs }
+        errorCalls: { type: integer, format: int64, description: Same count as failedCalls }
     ConversationMessage:
       allOf:
         - { $ref: '#/components/schemas/ConversationMessageUsage' }

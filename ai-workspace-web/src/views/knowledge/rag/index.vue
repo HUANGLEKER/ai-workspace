@@ -62,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { createConversationRun, regenerationTarget, bindTurnIds } from '@/composables/conversationRun'
+import { createConversationRun, regenerationTarget, bindTurnIds, mergeUsage } from '@/composables/conversationRun'
 import { deleteRagMessage as deletePersistedMessage } from '@/api/kb'
 /**
  * 知识库问答页（RAG）
@@ -77,9 +77,8 @@ import { deleteRagMessage as deletePersistedMessage } from '@/api/kb'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
-import type { RagSession, ChatMessage, RagSource, TokenUsage } from '@/types'
-import { ragChatStream, clearRagMessages, updateRagSessionPrompt } from '@/api/kb'
-import { extractMemory, type MemoryReference } from '@/api/memory'
+import type { RagSession, ChatMessage, RagSource, TokenUsage, MemoryReference } from '@/types'
+import { ragChatStream, updateRagSessionPrompt } from '@/api/kb'
 import MemoryReferencePanel from '@/components/chat/MemoryReferencePanel.vue'
 import ArtifactPanel from '@/components/chat/ArtifactPanel.vue'
 import CitationPanel from '@/components/chat/CitationPanel.vue'
@@ -190,8 +189,6 @@ const displayUsage = computed<TokenUsage | null>(() => {
   return null
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
-const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
-void memoryRefsTitle
 
 onMounted(async () => {
   await Promise.all([ragStore.loadModels(), ragStore.loadKbs()])
@@ -271,26 +268,12 @@ async function handleDeleteSession(id: number) {
   }
 }
 
-async function clearMessages() {
-  if (!currentSession.value) return
-  const ok = await confirm({ title: '清空确认', message: '确定清空当前问答记录吗？', confirmText: '确定清空', danger: true })
-  if (!ok) return
-  try {
-    cancelFade()
-    resetContext()
-    await clearRagMessages(currentSession.value.id)
-    ragStore.clearMessages()
-  } catch {
-    toast.error('清空失败')
-  }
-}
-
 onBeforeUnmount(() => {
   conversationRun.dispose()
   if (fadeTimer) clearTimeout(fadeTimer)
 })
 
-// ── 提示词选择器：输入框以 / 开头唤起，键盘交互在 ConversationComposer 内聚 ──
+// 输入框以 / 开头唤起提示词选择器，键盘交互由 UnifiedComposer 处理。
 const pickerOpen = computed(() => !!currentSession.value && !streaming.value && inputText.value.startsWith('/'))
 const pickerQuery = computed(() => (pickerOpen.value ? inputText.value.slice(1) : ''))
 
@@ -307,17 +290,6 @@ async function handlePromptUse(text: string, asSystem: boolean) {
     toast.success('已设为本会话系统提示词')
   } catch {
     toast.error('设置失败')
-  }
-}
-
-async function clearSystemPrompt() {
-  if (!currentSession.value) return
-  try {
-    await updateRagSessionPrompt(currentSession.value.id, '')
-    currentSession.value.systemPrompt = ''
-    toast.success('已移除系统提示词')
-  } catch {
-    toast.error('移除失败')
   }
 }
 
@@ -393,7 +365,7 @@ function streamReply(user: ChatMessage, regenerateMessageId?: number) {
       onMessageIds: (ids: { userId: number; assistantId: number }) => {
         assistantBinding = bindTurnIds(messages.value, user, ids)
       },
-      onUsage: (u) => { usage.value = u },
+      onUsage: (u) => { usage.value = mergeUsage(usage.value, u) },
       onTitle: (title) => { if (currentSession.value) ragStore.setSessionTitle(currentSession.value.id, title) },
       onStatus: () => thinkingState.addPhase('websearch', '联网搜索中'),
       onMemory: (memories) => {
@@ -404,31 +376,12 @@ function streamReply(user: ChatMessage, regenerateMessageId?: number) {
   )
 }
 
-async function handleExtractMemory() {
-  if (!currentSession.value || messages.value.length === 0) return
-  try {
-    const created = await extractMemory({
-      scopeType: 'rag',
-      scopeId: currentSession.value.id,
-      sourceType: 'rag_session',
-      sourceId: currentSession.value.id,
-      messages: messages.value.map((msg) => ({ role: msg.role, content: msg.content }))
-    })
-    toast.success(created.length ? `已生成 ${created.length} 条记忆` : '没有可生成的记忆')
-  } catch {
-    toast.error('生成记忆失败')
-  }
-}
-
 async function updatePreferences(session: RagSession, preferences: { pinned: boolean; favorite: boolean }) {
   try { await ragStore.setSessionPreferences(session, preferences) } catch { toast.error('更新会话偏好失败') }
 }
 
 async function shareConversation() { if (!currentSession.value) return; try { const url = new URL(window.location.href); url.searchParams.set('kb', String(currentSession.value.kbId)); url.searchParams.set('session', String(currentSession.value.id)); await navigator.clipboard.writeText(url.toString()); toast.success('会话链接已复制') } catch { toast.error('复制失败') } }
 function exportConversation() { if (!currentSession.value) return; const body = messages.value.map((m) => `## ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n'); const url = URL.createObjectURL(new Blob([`# ${currentSession.value.title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${currentSession.value.title}.md`; a.click(); URL.revokeObjectURL(url) }
-void clearMessages
-void clearSystemPrompt
-void handleExtractMemory
 
 function handleStop() {
   conversationRun.stop()

@@ -1,4 +1,6 @@
 import request from './request'
+import type { PageResult } from '@/types'
+export type { PageResult }
 
 export interface LLMCallLog {
   id: number
@@ -49,13 +51,6 @@ export interface ModelPriceInput {
   currency?: string
 }
 
-export interface PageResult<T> {
-  total: number
-  pageNum: number
-  pageSize: number
-  records: T[]
-}
-
 export interface LLMCallLogQuery {
   page?: number
   size?: number
@@ -102,6 +97,10 @@ export interface CostSummaryBucket {
 
 export interface CostSummary {
   unknownCalls?: number
+  promptTokens?: number
+  completionTokens?: number
+  failedCalls?: number
+  avgLatencyMs?: number
   totalCalls: number
   errorCalls: number
   totalTokens: number

@@ -112,13 +112,28 @@ func RunAgent(c *gin.Context) {
 	if agent != nil {
 		modelName = agent.Model
 	}
+	var usage conversationUsage
+	if err == nil {
+		if rawBytes, ok := result.(json.RawMessage); ok && len(rawBytes) > 0 {
+			var payload struct {
+				TokenUsage map[string]any `json:"token_usage"`
+			}
+			if json.Unmarshal(rawBytes, &payload) == nil && payload.TokenUsage != nil {
+				usage.add(payload.TokenUsage)
+			}
+		}
+	}
 	recordLLMCall(c.Request.Context(), service.LLMCallInput{
-		UserID:    userID,
-		Module:    "agent",
-		ModelName: modelName,
-		LatencyMS: time.Since(start).Milliseconds(),
-		Status:    observabilityStatus(err, c.Request.Context()),
-		ErrorMsg:  observabilityError(err, c.Request.Context()),
+		UserID:           userID,
+		Module:           "agent",
+		ModelName:        modelName,
+		Provider:         service.ChatSvc.ResolveProvider(modelName),
+		PromptTokens:     usage.prompt,
+		CompletionTokens: usage.completion,
+		UsageUnknown:     !usage.known(),
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           observabilityStatus(err, c.Request.Context()),
+		ErrorMsg:         observabilityError(err, c.Request.Context()),
 	})
 	if err != nil {
 		handleBizError(c, err)
@@ -249,6 +264,7 @@ func RunAgentStream(c *gin.Context) {
 		UserID:           userID,
 		Module:           "agent",
 		ModelName:        modelName,
+		Provider:         service.ChatSvc.ResolveProvider(modelName),
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),

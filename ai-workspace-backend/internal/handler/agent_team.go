@@ -135,9 +135,13 @@ func RunAgentTeam(c *gin.Context) {
 	}
 	start := time.Now()
 	result, err := service.AgentTeamSvc.RunTeam(c.Request.Context(), id, userID, req.Input)
-	var usage service.TokenUsage
+	usage := service.TokenUsage{UsageUnknown: true}
 	if result != nil {
 		usage = service.TokenUsageFromAgentSteps(result.Steps)
+	}
+	modelName := ""
+	if len(models) == 1 {
+		modelName = models[0]
 	}
 	callErr := err
 	if result != nil && result.Status == model.AgentRunStatusFailed {
@@ -146,8 +150,11 @@ func RunAgentTeam(c *gin.Context) {
 	recordLLMCall(c.Request.Context(), service.LLMCallInput{
 		UserID:           userID,
 		Module:           "agent_team",
+		ModelName:        modelName,
+		Provider:         service.ChatSvc.ResolveProvider(modelName),
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
+		UsageUnknown:     usage.UsageUnknown,
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(callErr, c.Request.Context()),
 		ErrorMsg:         observabilityError(callErr, c.Request.Context()),

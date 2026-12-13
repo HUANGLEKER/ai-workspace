@@ -80,7 +80,10 @@ import { createOptionResourcePresenter } from './optionResources'
 
 const submitting = ref(false), teamSubmitting = ref(false)
 const agentLoader = createResourceLoader(listAgents, [] as Agent[])
-const teamLoader = createResourceLoader(async () => ((await pageAgentTeams({ page: 1, size: 20 }) as unknown as { list?: AgentTeam[] }).list ?? []), [] as AgentTeam[])
+const teamLoader = createResourceLoader(async () => {
+  const res = await pageAgentTeams({ page: 1, size: 20 }) as unknown as { records?: AgentTeam[]; list?: AgentTeam[] }
+  return res.records ?? res.list ?? []
+}, [] as AgentTeam[])
 const templateLoader = createResourceLoader(listAgentTemplates, [] as AgentTemplate[])
 const modelLoader = createResourceLoader(listModels, [] as { modelName?: string }[])
 const toolLoader = createResourceLoader(listTools, [] as Tool[])

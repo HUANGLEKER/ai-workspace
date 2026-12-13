@@ -2,11 +2,31 @@ package handler
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/aiworkspace/backend/internal/model"
 )
+
+func TestWebhookReadsOneUnambiguousSignature(t *testing.T) {
+	const primary = "X-Ai-Workspace-Signature"
+	const alias = "X-Webhook-Signature"
+	for _, tc := range []struct {
+		headers http.Header
+		want    string
+	}{
+		{http.Header{}, ""},
+		{http.Header{primary: {"one"}}, "one"},
+		{http.Header{alias: {"two"}}, "two"},
+		{http.Header{primary: {"bad"}, alias: {"two"}}, ""},
+		{http.Header{alias: {"bad", "two"}}, ""},
+	} {
+		if got := webhookSignatureHeader(tc.headers); got != tc.want {
+			t.Errorf("signature selection got %q want %q", got, tc.want)
+		}
+	}
+}
 
 func TestWebhookEndpointResponseNeverSerializesSecret(t *testing.T) {
 	response := newWebhookEndpointResponse(model.WebhookEndpoint{

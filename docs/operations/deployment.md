@@ -90,3 +90,5 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 2. 重建 backend、ai-service、web。在同一次 Compose 更新中重建 ai-service 容器和共享网络的 ai-runtime-proxy 容器，核对代理上游与 mTLS ready。应用回滚可保留新增列。
 3. 旧回答缺少显式关联时不可回退。若已有活动文档缺少关键词索引，授权用户可在知识库中重建文档，或通过 POST /api/rag/rebuild 提交 kbId。可先验证单个文档的关键词命中及版本切换，再按需批量执行。重建会使用模型额度，不要清空 Chroma、Meilisearch 或业务卷。
 4. 检查 Webhook 不同事件的 runId 和业务状态。若出现 UNKNOWN 或接收后未收尾的事件，先对账再处理，不能通过更换 event ID 自动重放。
+
+已有数据库若为 000016、dirty=false 且两张消息表均存在关联列，合并本轮修复可直接更新四个应用容器。无需重跑迁移或初始化 SQL。发布后用独立测试端点按 [SDK 签名约定](../../sdk/README.md) 分别验证两种签名头，同一事件跨头重发也应返回 409。核对成本页的失败调用数、未知用量和输入输出合计。

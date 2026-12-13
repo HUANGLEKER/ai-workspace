@@ -16,7 +16,7 @@
 | Proxy | 配置静态核对、带 secrets 的 nginx -t、mTLS 正反例、SSE 透传 |
 | 文档 | AGENTS/CLAUDE 配对一致、相对路径/链接、过时描述、git diff --check |
 
-[CI](../../.github/workflows/ci.yml) 当前执行 Go 格式/vet/test/build、Web 契约/类型/Vitest/build、AI 冻结安装/导入。**AI unittest、Docker 发布和真实浏览器不在当前 CI 中自动完成。** OpenAPI 检查是文本契约子集和引用检查，不等同完整 schema 验证或 SDK 可运行性测试。
+[CI](../../.github/workflows/ci.yml) 执行 Go 格式/vet/test/build、Web 契约/类型/Vitest/build，以及 Python 3.13 冻结安装、unittest 和导入检查。Docker 发布和真实浏览器验收需单独执行。OpenAPI 检查覆盖部分文本契约和引用，完整 schema 验证及生成的 SDK 运行测试需另外安排。
 
 ## 测试分层
 

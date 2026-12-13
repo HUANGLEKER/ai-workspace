@@ -1,10 +1,10 @@
 """对话业务逻辑：将请求消息转换为 LangChain 消息并以 SSE 流式返回 token。"""
 import json
 from typing import AsyncIterator
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from app.llm.provider import get_chat_llm
-from app.models.chat import ChatRequest, Message, SummarizeRequest
-from app.memory.context_builder import format_memory_context
+from app.models.chat import ChatRequest, SummarizeRequest
+from app.memory.context_builder import format_memory_context, to_lc_message
 from app.observability import LlmCallTimer
 
 _SUMMARIZE_PROMPT = """你是对话摘要助手。请把【已有摘要】与【新增对话】融合，生成一份更新后的简洁摘要，
@@ -39,16 +39,6 @@ async def summarize(req: SummarizeRequest) -> str:
     return resp.content if isinstance(resp.content, str) else str(resp.content)
 
 
-def _to_lc_message(msg: Message):
-    """将自定义 Message 按 role 映射为对应的 LangChain 消息类型。"""
-    if msg.role == "user":
-        return HumanMessage(content=msg.content)
-    elif msg.role == "assistant":
-        return AIMessage(content=msg.content)
-    else:
-        return SystemMessage(content=msg.content)
-
-
 def _inject_memory(messages, memory_context):
     formatted = format_memory_context(memory_context)
     if not formatted:
@@ -69,7 +59,7 @@ async def stream_chat(req: ChatRequest) -> AsyncIterator[str]:
         api_key=cfg.api_key if cfg else None,
         api_base=cfg.api_base if cfg else None,
     )
-    lc_messages = _inject_memory([_to_lc_message(m) for m in req.messages], req.memory_context)
+    lc_messages = _inject_memory([to_lc_message(m) for m in req.messages], req.memory_context)
 
     if getattr(req, "enable_web_search", False):
         from app.utils.web_search import web_search
@@ -97,11 +87,13 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
     from langchain_core.messages import ToolMessage
     from app.utils.safety import fence, sanitize_tool_output
     max_turns = 3 if getattr(req, "enable_web_search", False) else 1
+    # 将本次请求的上限传给每轮调用，避免修改共享的模型客户端。
+    stream_kwargs = {"max_tokens": req.max_tokens} if req.max_tokens else {}
 
     for turn in range(max_turns):
         full_message = None
         round_usage = None
-        async for chunk in llm_runnable.astream(lc_messages, stream_usage=True):
+        async for chunk in llm_runnable.astream(lc_messages, stream_usage=True, **stream_kwargs):
             if full_message is None:
                 full_message = chunk
             else:

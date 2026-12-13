@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 对应 Spring Boot workspace-common 的 Result<T> / ResultCode
+// Result 标准统一 JSON 响应包装结构
 type Result[T any] struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`

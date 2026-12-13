@@ -90,6 +90,34 @@ def kind_label(definition):
     return json.loads(definition)["nodes"][1]["type"]
 
 
+def webhook_acceptance(auth, workflow_id):
+    key, path = uuid.uuid4().hex, uuid.uuid4().hex
+    endpoint = request("/webhook/endpoint/add", auth, {
+        "name": "review webhook", "path": path, "secret": key,
+        "targetType": "workflow", "targetId": workflow_id,
+    })
+    assert "secret" not in endpoint
+    body = {"check": "review"}
+    timestamp = str(int(time.time()))
+    primary, alias = "X-AI-Workspace-Signature", "X-Webhook-Signature"
+
+    def send(event, header, expect=200, ambiguous=False):
+        signed = f"v1\n{timestamp}\n{event}\n".encode() + json.dumps(body).encode()
+        signature = "sha256=" + hmac.new(key.encode(), signed, hashlib.sha256).hexdigest()
+        headers = {"X-AI-Workspace-Timestamp": timestamp, "X-AI-Workspace-Event-ID": event, header: signature}
+        if ambiguous:
+            headers[primary] = signature
+        return request("/webhook/trigger/" + path, "", body, headers=headers, expect=expect)
+
+    send("second", alias, expect=403, ambiguous=True)
+    first = send("first", primary)
+    send("first", alias, expect=409)
+    second = send("second", alias)
+    assert first["event"]["status"] == second["event"]["status"] == "SUCCESS"
+    assert first["event"]["runId"] != second["event"]["runId"]
+    print("PASS signed Webhook aliases, ambiguous headers rejected, replay rejected, distinct runs")
+
+
 def browser_acceptance(auth):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
@@ -140,6 +168,7 @@ def main():
         print("PASS public Memory provider override and missing model rejected")
         safe = run_workflow(auth, graph("code", {"expression": "len([1,2]) + sum([3,4])"}))
         assert json.loads(safe["output"]) == 9, "safe expression wrong result"
+        webhook_acceptance(auth, safe["workflowId"])
         run_workflow(auth, graph("code", {"expression": "fail.__globals__['__builtins__']"}), expect="FAILED")
         run_workflow(auth, graph("http", {"url": "http://127.0.0.1:8001/health/live", "method": "GET"}), expect="FAILED")
         print("PASS reliable workflow: allowed expression, sandbox escape blocked, loopback HTTP blocked, idempotent acceptance")
@@ -159,6 +188,12 @@ def main():
         assert log["totalTokens"] == log["promptTokens"] + log["completionTokens"]
         messages = request(f"/chat/session/{session['id']}/messages", auth)
         assert messages[-1]["tokenCount"] == log["completionTokens"]
+        assert messages[-1]["replyToMessageId"] == messages[-2]["id"]
+        request("/chat/send", auth, {"sessionId": session["id"], "content": "只回复 OK",
+                                     "regenerateMessageId": messages[-1]["id"]}, stream=True)
+        regenerated = request(f"/chat/session/{session['id']}/messages", auth)
+        assert len(regenerated) == 2 and regenerated[1]["replyToMessageId"] == regenerated[0]["id"]
+        assert regenerated[1]["id"] != messages[-1]["id"]
         print("PASS real provider Chat SSE, message persistence and prompt/completion accounting")
         kb = request("/kb/add", auth, {"kbName": "review empty owned KB"})
         rag_session = request("/rag/session/add", auth, {"kbId": kb["id"], "title": "review RAG", "modelName": model})
@@ -170,6 +205,7 @@ def main():
         assert rag_usages and all(isinstance(f.get("prompt_tokens"), int) for f in rag_usages)
         rag_messages = request(f"/rag/session/{rag_session['id']}/messages", auth)
         assert rag_messages[-1]["tokenCount"] == sum(f["completion_tokens"] for f in rag_usages)
+        assert rag_messages[-1]["replyToMessageId"] == rag_messages[-2]["id"]
         print("PASS real provider RAG SSE source ordering, usage and message persistence")
         run_workflow(auth, graph("rag", {"kbId": str(kb["id"]), "question": "只回复 OK"}), model)
         agent = request("/agent/add", auth, {"name": "review agent", "systemPrompt": "只回复 OK", "model": model, "tools": "[]", "mcpServers": "[]", "enabled": 1})
@@ -179,10 +215,15 @@ def main():
         sql(f"INSERT INTO llm_call_log(user_id,module,model_name,status,prompt_tokens,completion_tokens,total_tokens,cost,create_time) VALUES({users[0]},'chat','acceptance-unknown','FAILED',NULL,NULL,NULL,NULL,NOW());")
         summary = request("/observability/cost/summary", auth)
         assert summary["unknownCalls"] >= 1
+        assert summary["failedCalls"] == summary["errorCalls"] >= 1
+        assert summary["avgLatencyMs"] == summary["avgLatency"]
+        assert summary["promptTokens"] + summary["completionTokens"] == summary["totalTokens"] > 0
         browser_acceptance(auth)
     finally:
         if users:
             ids = ",".join(map(str, users))
+            sql(f"DELETE FROM webhook_event WHERE endpoint_id IN (SELECT id FROM webhook_endpoint WHERE create_by IN ({ids}));")
+            sql(f"DELETE FROM webhook_endpoint WHERE create_by IN ({ids});")
             # Only this invocation's temporary users/resources are selected.
             for table in ["chat_message", "rag_message"]:
                 parent = "chat_session" if table == "chat_message" else "rag_session"

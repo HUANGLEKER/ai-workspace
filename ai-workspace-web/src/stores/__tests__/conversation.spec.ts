@@ -69,6 +69,24 @@ it('does not apply old KB history after a switch', async () => {
   expect(store.messagesLoading).toBe(false)
 })
 
+it.each(['chat', 'rag'])('keeps %s history when regeneration and history refresh both fail before any token', async name => {
+  const store = name === 'chat' ? useChatStore() : useRagStore()
+  if ('selectedKbId' in store) store.selectedKbId = 1
+  const session = { id: 1, kbId: 1 } as never
+  const request = name === 'chat' ? api.listMessages : api.listRagMessages
+  store.messages = [
+    { role: 'user', content: 'Q', id: 1 },
+    { role: 'assistant', content: 'A', id: 2, replyToMessageId: 1 },
+    { role: 'user', content: 'Q2', id: 3 }
+  ]
+  request.mockRejectedValueOnce(new Error('offline'))
+  const recovery = store.selectSession(session, { targetId: 2 })
+  expect(store.messages.map(m => m.id)).toEqual([1, 2, 3])
+  await recovery
+  expect(store.messages.map(m => m.id)).toEqual([1, 2, 3])
+  expect(store.messagesLoading).toBe(false)
+})
+
 it.each(['chat', 'rag'])('reconciles an interrupted %s regeneration without dropping partial output', async name => {
   const store = name === 'chat' ? useChatStore() : useRagStore()
   if ('selectedKbId' in store) store.selectedKbId = 1

@@ -42,3 +42,7 @@ node scripts/check-openapi-contract.mjs
 ## 2026-12 客户端兼容
 
 历史回答的 replyToMessageId 可缺省，不能据相邻位置推断。Agent 流以 error 或 answer 判定执行结果，DONE 只结束传输。Webhook 签名请求必须带 Timestamp 和 Event-ID，按 [OpenAPI](../openapi/ai-workspace.v1.yaml) 中的完整头名发送。
+
+Webhook 请求使用 `X-AI-Workspace-Signature` 或 `X-Webhook-Signature`，只传其中一个且不得重复。两个 OpenAPI 安全方案都需要逐次计算签名。将 `v1\n{timestamp}\n{eventId}\n` 与原始请求体字节拼接，用端点密钥计算 HMAC-SHA256，发送 `sha256=` 加小写十六进制摘要。时间戳使用 Unix 秒，允许前后五分钟偏差。重试沿用事件 ID，重复事件返回业务码 409。
+
+成本汇总新增 `promptTokens`、`completionTokens`、`avgLatencyMs`、`failedCalls`，原有 `avgLatency` 和 `errorCalls` 仍可用。若 `unknownCalls` 大于零，展示已采集部分时要标明存在缺失。

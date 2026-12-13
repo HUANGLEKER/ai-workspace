@@ -32,11 +32,6 @@ func (s *AgentService) ListByUser(userID int64) ([]model.Agent, error) {
 	return s.repo.ListByUser(userID)
 }
 
-// GetByID 按 ID 查询 Agent（不校验归属，用于展示）
-func (s *AgentService) GetByID(id int64) (*model.Agent, error) {
-	return s.repo.FindByID(id)
-}
-
 // Create 新建 Agent，强制 CreateBy 为当前用户
 func (s *AgentService) Create(a *model.Agent, userID int64) error {
 	if a.Name == "" {
@@ -107,7 +102,14 @@ func (s *AgentService) BuildRunBody(agentID, userID int64, input, sessionID stri
 		if err != nil {
 			return nil, err
 		}
-		llmConfig = LlmConfigBody(m)
+		if m == nil {
+			return nil, common.NewBizError(common.CodeBadRequest, "Agent 模型已禁用或不存在")
+		}
+		cfg := LlmConfigBody(m)
+		if cfg != nil && (cfg["api_base"] == "" || cfg["api_key"] == "") {
+			return nil, common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
+		}
+		llmConfig = cfg
 	}
 	if memoryContext == nil {
 		memoryContext = []MemoryReference{}

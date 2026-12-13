@@ -56,6 +56,18 @@ func PageWebhookEvents(c *gin.Context) {
 	common.OK(c, result)
 }
 
+// Both names use the same signature format. Reject ambiguous or duplicate headers.
+func webhookSignatureHeader(headers http.Header) string {
+	primary, alias := headers.Values("X-AI-Workspace-Signature"), headers.Values("X-Webhook-Signature")
+	if len(primary)+len(alias) != 1 {
+		return ""
+	}
+	if len(primary) == 1 {
+		return primary[0]
+	}
+	return alias[0]
+}
+
 func TriggerWebhook(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	body, err := io.ReadAll(c.Request.Body)
@@ -68,7 +80,7 @@ func TriggerWebhook(c *gin.Context) {
 		common.BadRequest(c, "Webhook 时间戳无效")
 		return
 	}
-	result, err := service.WebhookSvc.Trigger(c.Request.Context(), c.Param("path"), c.GetHeader("X-Event-Type"), c.GetHeader("X-AI-Workspace-Event-ID"), timestamp, body, c.GetHeader("X-AI-Workspace-Signature"))
+	result, err := service.WebhookSvc.Trigger(c.Request.Context(), c.Param("path"), c.GetHeader("X-Event-Type"), c.GetHeader("X-AI-Workspace-Event-ID"), timestamp, body, webhookSignatureHeader(c.Request.Header))
 	if err != nil {
 		handleBizError(c, err)
 		return

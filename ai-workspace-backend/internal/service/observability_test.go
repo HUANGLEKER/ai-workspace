@@ -137,7 +137,7 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	svc, _ := newObservabilityEnv(t)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 5, 10, 30, 0, 0, time.Local)
-	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: 10, CompletionTokens: 5, Cost: 0.12, Status: "SUCCESS", CreatedAt: now})
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: 10, CompletionTokens: 5, LatencyMS: 90, Cost: 0.12, Status: "SUCCESS", CreatedAt: now})
 	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "m1", PromptTokens: 20, CompletionTokens: 10, Cost: 0.18, Status: "SUCCESS", CreatedAt: now})
 	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "rag", ModelName: "m2", PromptTokens: 7, CompletionTokens: 3, Cost: 0.05, Status: "FAILED", CreatedAt: now})
 	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userB, Module: "chat", ModelName: "m1", PromptTokens: 999, CompletionTokens: 1, Cost: 9.99, Status: "SUCCESS", CreatedAt: now})
@@ -148,6 +148,9 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("聚合失败: %v", err)
+	}
+	if summary.PromptTokens != 37 || summary.CompletionTokens != 18 || summary.AvgLatencyMs != 30 || summary.FailedCalls != 1 {
+		t.Fatalf("成本接口明细不符: %+v", summary)
 	}
 	if summary.TotalCalls != 3 || summary.TotalTokens != 55 || summary.TotalCost != 0.35 {
 		t.Fatalf("总体聚合不符: %+v", summary)

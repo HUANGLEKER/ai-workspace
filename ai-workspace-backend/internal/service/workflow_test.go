@@ -206,7 +206,7 @@ func TestWorkflowServiceRejectsReliableControlFlowCycle(t *testing.T) {
 }
 
 func TestWorkflowServiceWebhookRunRemainsSynchronous(t *testing.T) {
-	svc, ai, workflow := createWorkflowServiceFixture(t, `{"nodes":[],"edges":[]}`)
+	svc, ai, workflow := createWorkflowServiceFixture(t, `{ "nodes": [], "edges": [] }`)
 	ai.postData = json.RawMessage(`{"status":"completed","outputs":{"vars":{}}}`)
 
 	result, err := svc.RunWebhook(context.Background(), workflow.ID, 10, "hello", "webhook-key")
@@ -218,6 +218,27 @@ func TestWorkflowServiceWebhookRunRemainsSynchronous(t *testing.T) {
 	}
 	if result.ID == 0 || result.Output != string(ai.postData) || result.IdempotencyKey != "webhook-key" {
 		t.Fatalf("legacy result=%v", result)
+	}
+	stored, err := svc.GetRun(result.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const snapshot = `{"edges":[],"nodes":[]}`
+	if stored.IdempotencyKey != "webhook-key" || stored.RequestHash != workflowRequestHash(`{"prompt":"hello"}`) ||
+		stored.DefinitionSnapshot != snapshot || stored.DefinitionHash != workflowDefinitionHash(snapshot) ||
+		ai.lastRequest(t).Body.(map[string]any)["definition"] != snapshot {
+		t.Fatal("webhook key, hashes or dispatched definition do not match the persisted snapshot")
+	}
+}
+
+func TestWebhookRejectsInvalidSnapshotAndMissingDeliveryKey(t *testing.T) {
+	for _, tc := range []struct{ definition, key string }{{`{invalid`, "event"}, {`{"nodes":[]}`, " "}} {
+		svc, ai, workflow := createWorkflowServiceFixture(t, tc.definition)
+		run, err := svc.RunWebhook(context.Background(), workflow.ID, 10, "input", tc.key)
+		assertBizCode(t, err, common.CodeBadRequest)
+		if run != nil || ai.callCount() != 0 {
+			t.Fatal("invalid delivery should fail before run creation or dispatch")
+		}
 	}
 }
 
@@ -300,5 +321,80 @@ func TestWorkflowRejectionFailsRun(t *testing.T) {
 	}
 	if stored.Status != model.WorkflowRunStatusFailed || stored.ErrorCode != "APPROVAL_REJECTED" {
 		t.Fatalf("run status=%s errorCode=%s", stored.Status, stored.ErrorCode)
+	}
+}
+
+func TestWorkflowServiceInternalRunAssignsUniqueIdempotencyKeysAndChecksEnabled(t *testing.T) {
+	svc, ai, workflow := createWorkflowServiceFixture(t, `{"nodes":[],"edges":[]}`)
+	ai.postData = json.RawMessage(`{"status":"completed","outputs":{"result":"ok","vars":{}}}`)
+
+	// The fallback applies only to internal records. Webhooks require a stable event key.
+	run1 := &model.WorkflowRun{WorkflowID: workflow.ID, UserID: 10}
+	run2 := &model.WorkflowRun{WorkflowID: workflow.ID, UserID: 10}
+	for _, run := range []*model.WorkflowRun{run1, run2} {
+		if err := svc.repo.CreateRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run1.IdempotencyKey == "" || run2.IdempotencyKey == "" || run1.IdempotencyKey == run2.IdempotencyKey {
+		t.Fatalf("expected distinct non-empty idempotency keys, got %q and %q", run1.IdempotencyKey, run2.IdempotencyKey)
+	}
+
+	workflow.Enabled = 0
+	if err := svc.repo.Save(workflow); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.RunWebhook(context.Background(), workflow.ID, 10, "disabled", "webhook-disabled")
+	assertBizCode(t, err, common.CodeBadRequest)
+	_, err = svc.StartRun(context.Background(), StartWorkflowRunRequest{WorkflowID: workflow.ID, UserID: 10, IdempotencyKey: "reliable-disabled"})
+	assertBizCode(t, err, common.CodeBadRequest)
+	if ai.callCount() != 0 {
+		t.Fatal("disabled workflow dispatched")
+	}
+}
+
+func TestModelProviderOverrideRequiresBothURLAndKeyAndAgentRejectsDisabledModel(t *testing.T) {
+	db := newTestDB(t)
+	chatSvc := NewChatService(db, &fakeAI{})
+	if err := chatSvc.AddModel(&model.ChatModel{ModelName: "partial-url", Provider: "openai", ApiUrl: "https://api.example.com/v1", Enabled: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatSvc.AddModel(&model.ChatModel{ModelName: "partial-key", Provider: "openai", ApiKey: "sk-secret", Enabled: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatSvc.RequireEnabledModel("partial-url"); err == nil {
+		t.Fatal("expected RequireEnabledModel with ApiUrl only to fail")
+	}
+	if err := chatSvc.RequireEnabledModel("partial-key"); err == nil {
+		t.Fatal("expected RequireEnabledModel with ApiKey only to fail")
+	}
+
+	agentSvc := NewAgentService(db, &fakeAI{})
+	agent := &model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 10}, Name: "bound", Model: "missing-model", Enabled: 1}
+	if err := db.Create(agent).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentSvc.BuildRunBody(agent.ID, 10, "hi", "s1", false, nil); err == nil {
+		t.Fatal("expected missing/disabled agent model to be rejected")
+	}
+	partialAgent := &model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 10}, Name: "partial", Model: "partial-url", Enabled: 1}
+	if err := db.Create(partialAgent).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentSvc.BuildRunBody(partialAgent.ID, 10, "hi", "s1", false, nil); err == nil {
+		t.Fatal("expected partial provider override in AgentService.BuildRunBody to be rejected")
+	}
+}
+
+func TestTokenUsageFromAgentStepsMarksUnknownWhenStepsEmptyOrNull(t *testing.T) {
+	if u := TokenUsageFromAgentSteps(nil); !u.UsageUnknown {
+		t.Fatalf("empty steps must be UsageUnknown, got %+v", u)
+	}
+	if u := TokenUsageFromAgentSteps([]model.AgentRunStep{{TokenUsage: "null"}}); !u.UsageUnknown {
+		t.Fatalf("null step usage must be UsageUnknown, got %+v", u)
+	}
+	known := TokenUsageFromAgentSteps([]model.AgentRunStep{{TokenUsage: `{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}`}})
+	if known.UsageUnknown || known.PromptTokens != 12 || known.CompletionTokens != 8 || known.TotalTokens != 20 {
+		t.Fatalf("unexpected known usage: %+v", known)
 	}
 }

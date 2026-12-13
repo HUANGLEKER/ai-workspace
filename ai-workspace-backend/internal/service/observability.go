@@ -82,23 +82,28 @@ type CostSummaryBucket struct {
 }
 
 type CostSummary struct {
-	UnknownCalls int64               `json:"unknownCalls"`
-	TotalCalls   int64               `json:"totalCalls"`
-	ErrorCalls   int64               `json:"errorCalls"`
-	TotalTokens  int64               `json:"totalTokens"`
-	TotalCost    float64             `json:"totalCost"`
-	AvgLatency   float64             `json:"avgLatency"`
-	ErrorRate    float64             `json:"errorRate"`
-	SuccessRate  float64             `json:"successRate"`
-	ByDate       []CostSummaryBucket `json:"byDate"`
-	ByModel      []CostSummaryBucket `json:"byModel"`
-	ByModule     []CostSummaryBucket `json:"byModule"`
+	PromptTokens     int64               `json:"promptTokens"`
+	CompletionTokens int64               `json:"completionTokens"`
+	FailedCalls      int64               `json:"failedCalls"`
+	AvgLatencyMs     float64             `json:"avgLatencyMs"`
+	UnknownCalls     int64               `json:"unknownCalls"`
+	TotalCalls       int64               `json:"totalCalls"`
+	ErrorCalls       int64               `json:"errorCalls"`
+	TotalTokens      int64               `json:"totalTokens"`
+	TotalCost        float64             `json:"totalCost"`
+	AvgLatency       float64             `json:"avgLatency"`
+	ErrorRate        float64             `json:"errorRate"`
+	SuccessRate      float64             `json:"successRate"`
+	ByDate           []CostSummaryBucket `json:"byDate"`
+	ByModel          []CostSummaryBucket `json:"byModel"`
+	ByModule         []CostSummaryBucket `json:"byModule"`
 }
 
 type TokenUsage struct {
 	PromptTokens     int64
 	CompletionTokens int64
 	TotalTokens      int64
+	UsageUnknown     bool
 }
 
 type ModelPriceInput struct {
@@ -273,12 +278,16 @@ func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQ
 		return CostSummary{}, err
 	}
 	summary := CostSummary{
-		UnknownCalls: total.UnknownCalls,
-		TotalCalls:   total.TotalCalls,
-		ErrorCalls:   total.ErrorCalls,
-		TotalTokens:  total.TotalTokens,
-		TotalCost:    round6(total.TotalCost),
-		AvgLatency:   round6(total.AvgLatency),
+		PromptTokens:     total.PromptTokens,
+		CompletionTokens: total.CompletionTokens,
+		FailedCalls:      total.ErrorCalls,
+		AvgLatencyMs:     round6(total.AvgLatency),
+		UnknownCalls:     total.UnknownCalls,
+		TotalCalls:       total.TotalCalls,
+		ErrorCalls:       total.ErrorCalls,
+		TotalTokens:      total.TotalTokens,
+		TotalCost:        round6(total.TotalCost),
+		AvgLatency:       round6(total.AvgLatency),
 	}
 	summary.ErrorRate, summary.SuccessRate = rates(summary.TotalCalls, summary.ErrorCalls)
 	if summary.ByDate, err = s.summaryBuckets(userID, q, "date(create_time)", "date"); err != nil {
@@ -372,19 +381,29 @@ func round6(v float64) float64 {
 }
 
 func TokenUsageFromAgentSteps(steps []model.AgentRunStep) TokenUsage {
+	if len(steps) == 0 {
+		return TokenUsage{UsageUnknown: true}
+	}
 	var usage TokenUsage
 	for _, step := range steps {
-		if step.TokenUsage == "" {
+		trimmed := strings.TrimSpace(step.TokenUsage)
+		if trimmed == "" || trimmed == "null" {
+			usage.UsageUnknown = true
 			continue
 		}
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(step.TokenUsage), &raw); err != nil {
+		if err := json.Unmarshal([]byte(trimmed), &raw); err != nil || raw == nil {
+			usage.UsageUnknown = true
 			continue
 		}
-		prompt := int64FromTokenMap(raw, "prompt_tokens", "promptTokens")
-		completion := int64FromTokenMap(raw, "completion_tokens", "completionTokens")
-		total := int64FromTokenMap(raw, "total_tokens", "totalTokens")
-		if total == 0 {
+		prompt, okP := int64FromTokenMapChecked(raw, "prompt_tokens", "promptTokens")
+		completion, okC := int64FromTokenMapChecked(raw, "completion_tokens", "completionTokens")
+		if !okP || !okC {
+			usage.UsageUnknown = true
+			continue
+		}
+		total, okT := int64FromTokenMapChecked(raw, "total_tokens", "totalTokens")
+		if !okT || total == 0 {
 			total = prompt + completion
 		}
 		usage.PromptTokens += prompt
@@ -394,19 +413,26 @@ func TokenUsageFromAgentSteps(steps []model.AgentRunStep) TokenUsage {
 	return usage
 }
 
-func int64FromTokenMap(raw map[string]any, keys ...string) int64 {
+func int64FromTokenMapChecked(raw map[string]any, keys ...string) (int64, bool) {
 	for _, key := range keys {
 		switch v := raw[key].(type) {
 		case float64:
-			return int64(v)
+			if v >= 0 && math.Trunc(v) == v {
+				return int64(v), true
+			}
 		case int64:
-			return v
+			if v >= 0 {
+				return v, true
+			}
 		case int:
-			return int64(v)
+			if v >= 0 {
+				return int64(v), true
+			}
 		case json.Number:
-			n, _ := v.Int64()
-			return n
+			if n, err := v.Int64(); err == nil && n >= 0 {
+				return n, true
+			}
 		}
 	}
-	return 0
+	return 0, false
 }

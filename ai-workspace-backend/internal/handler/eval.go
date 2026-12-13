@@ -123,7 +123,13 @@ func RunEvalExperiment(c *gin.Context) {
 		common.BadRequest(c, err.Error())
 		return
 	}
-	exp, err := service.EvalSvc.RunExperiment(c.Request.Context(), &req, middleware.CurrentUserID(c))
+	userID := middleware.CurrentUserID(c)
+	exp, err := service.EvalSvc.RunExperimentWithModelLimit(c.Request.Context(), &req, userID, func(models []string) bool {
+		return middleware.EnforceModelRateLimits(c, models)
+	})
+	if c.IsAborted() { // The rate limiter already wrote the response.
+		return
+	}
 	if err != nil {
 		handleBizError(c, err)
 		return

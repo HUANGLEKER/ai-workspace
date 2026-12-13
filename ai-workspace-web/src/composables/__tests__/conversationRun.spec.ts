@@ -1,6 +1,19 @@
 import { expect, it } from 'vitest'
-import { createConversationRun, regenerationTarget, bindTurnIds } from '../conversationRun'
+import { createConversationRun, regenerationTarget, bindTurnIds, mergeUsage } from '../conversationRun'
 import type { ChatMessage } from '@/types'
+
+it('sums provider rounds, preserves a real zero and never hides an unknown round', () => {
+  const zero = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  const known = { promptTokens: 4, completionTokens: 2, totalTokens: 6 }
+  const unknown = { promptTokens: null, completionTokens: null, totalTokens: null }
+  expect(mergeUsage(null, zero)).toEqual(zero)
+  const first = mergeUsage(null, known)
+  expect(mergeUsage(first, known)).toEqual({ promptTokens: 8, completionTokens: 4, totalTokens: 12 })
+  const missing = mergeUsage(first, unknown)
+  expect(missing).toEqual(unknown)
+  expect(mergeUsage(missing, known)).toEqual(unknown)
+})
+
 it('invalidates old callbacks before abort and preserves a user stop completion', () => {
   let selected = 1
   const run = createConversationRun(() => selected)

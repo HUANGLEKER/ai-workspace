@@ -49,7 +49,7 @@ jobs:
       - run: pnpm exec vite build
 
   ai-service:
-    name: AI 服务（依赖锁定 + 导入冒烟）
+    name: AI 服务（依赖锁定 + 单测 + 导入冒烟）
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -60,6 +60,8 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: ai-service/uv.lock
+          python-version: "3.13"
       - run: uv sync --frozen
+      - run: uv run python -m unittest discover -s tests
       - name: 应用导入冒烟（路由装配 + 配置加载）
         run: uv run python -c "import main; print('routes:', len(main.app.routes))"

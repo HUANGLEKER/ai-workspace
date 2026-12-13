@@ -24,15 +24,34 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+class JsonFormatter(logging.Formatter):
+    """输出结构化 JSON 日志；若 message 已是合法 JSON 对象则原样嵌入，否则编码为 JSON 字符串。"""
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = record.getMessage()
+        stripped = msg.strip()
+        parsed_msg: object = msg
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                parsed_msg = json.loads(stripped)
+            except json.JSONDecodeError:
+                parsed_msg = msg
+        payload = {
+            "time": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "logger": record.name,
+            "rid": getattr(record, "rid", "-"),
+            "msg": parsed_msg,
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def setup_logging() -> None:
     """为业务日志（ai-service / llm）配置带 rid 的结构化输出。
 
     不动 uvicorn 自带的 access 日志；幂等（自动重载下重复调用安全）。
     """
-    formatter = logging.Formatter(
-        fmt='{"time":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","rid":"%(rid)s","msg":%(message)s}',
-        datefmt="%Y-%m-%dT%H:%M:%S",
-    )
+    formatter = JsonFormatter(datefmt="%Y-%m-%dT%H:%M:%S")
     for name in ("ai-service", "llm"):
         logger = logging.getLogger(name)
         if logger.handlers:  # 已配置过（reload 场景）
@@ -79,9 +98,9 @@ class LlmCallTimer:
             "duration_ms": round((time.monotonic() - self.start) * 1000),
         }
         if self.usage:
-            p["prompt_tokens"] = self.usage.get("input_tokens", 0)
-            p["completion_tokens"] = self.usage.get("output_tokens", 0)
-            p["total_tokens"] = self.usage.get("total_tokens", 0)
+            p["prompt_tokens"] = self.usage.get("input_tokens")
+            p["completion_tokens"] = self.usage.get("output_tokens")
+            p["total_tokens"] = self.usage.get("total_tokens")
         return p
 
     def done(self) -> None:

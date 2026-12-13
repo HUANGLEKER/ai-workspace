@@ -156,10 +156,37 @@ class Neo4jGraphStore:
             """
             MATCH (c:KBChunk {kb_id: $kb_id, document_id: $document_id})
             DETACH DELETE c
+            WITH $kb_id AS kb_id, $document_id AS document_id
+            OPTIONAL MATCH (r:KBRelation {kb_id: kb_id, document_id: document_id})
+            DETACH DELETE r
+            WITH kb_id
+            OPTIONAL MATCH (e:KBEntity {kb_id: kb_id})
+            WHERE NOT (()-[:MENTIONS]->(e))
+            DETACH DELETE e
             """,
             kb_id=kb_id,
             document_id=document_id,
         )
+
+    @staticmethod
+    def _delete_kb(tx, kb_id: str) -> None:
+        tx.run(
+            """
+            MATCH (n {kb_id: $kb_id})
+            DETACH DELETE n
+            """,
+            kb_id=kb_id,
+        )
+
+    def delete_kb(self, kb_id: str) -> None:
+        """Delete all graph nodes and edges belonging to a knowledge base."""
+        if self._driver is None:
+            return
+        try:
+            with self._driver.session(database=self.config.database) as session:
+                session.execute_write(self._delete_kb, kb_id)
+        except Exception as exc:  # noqa: BLE001 - optional graph cleanup must fail open.
+            logger.warning("neo4j delete_kb failed for kb %s: %r", kb_id, str(exc)[:200])
 
     def delete_document_versions(
         self,
@@ -171,20 +198,23 @@ class Neo4jGraphStore:
         """Delete one document version, or all versions when version is None."""
         if self._driver is None:
             return
-        with self._driver.session(database=self.config.database) as session:
-            if content_version is None:
+        try:
+            with self._driver.session(database=self.config.database) as session:
+                if content_version is None:
+                    session.execute_write(
+                        self._delete_document,
+                        kb_id,
+                        document_id,
+                    )
+                    return
                 session.execute_write(
-                    self._delete_document,
+                    self._delete_document_version,
                     kb_id,
                     document_id,
+                    content_version,
                 )
-                return
-            session.execute_write(
-                self._delete_document_version,
-                kb_id,
-                document_id,
-                content_version,
-            )
+        except Exception as exc:  # noqa: BLE001 - optional graph cleanup must fail open.
+            logger.warning("neo4j delete_document_versions failed for document %s: %r", document_id, str(exc)[:200])
 
     @staticmethod
     def _delete_document_version(
@@ -200,7 +230,12 @@ class Neo4jGraphStore:
               document_id: $document_id,
               content_version: $content_version
             })
-            DETACH DELETE c
+            OPTIONAL MATCH (c)-[:ASSERTS]->(r:KBRelation)
+            DETACH DELETE c, r
+            WITH $kb_id AS kb_id
+            OPTIONAL MATCH (e:KBEntity {kb_id: kb_id})
+            WHERE NOT (()-[:MENTIONS]->(e))
+            DETACH DELETE e
             """,
             kb_id=kb_id,
             document_id=document_id,
@@ -303,7 +338,7 @@ class Neo4jGraphStore:
             MATCH (s:KBEntity {kb_id: $kb_id})-[:RELATED]->(t:KBEntity {kb_id: $kb_id})
             WHERE toLower(s.name) CONTAINS toLower($query)
                OR toLower(t.name) CONTAINS toLower($query)
-            OPTIONAL MATCH (c:KBChunk {kb_id: $kb_id})-[:ASSERTS]->(r:KBRelation {
+            MATCH (c:KBChunk {kb_id: $kb_id})-[:ASSERTS]->(r:KBRelation {
               source: s.name,
               target: t.name
             })

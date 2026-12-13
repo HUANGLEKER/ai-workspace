@@ -90,12 +90,8 @@ export interface WorkflowApproval {
   createTime?: string
 }
 
-export interface PageResult<T> {
-  total: number
-  pageNum: number
-  pageSize: number
-  records: T[]
-}
+import type { PageResult } from '@/types'
+export type { PageResult }
 
 export const listWorkflows = () => request.get<unknown, Workflow[]>('/workflow/list')
 export const getWorkflow = (id: number) => request.get<unknown, Workflow>(`/workflow/${id}`)

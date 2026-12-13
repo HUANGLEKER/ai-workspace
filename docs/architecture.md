@@ -39,6 +39,21 @@ Redis 限流故障可 fail-open；MeiliSearch、rerank、Neo4j、OCR 等可选�
 
 ## 执行结果与索引发布
 
+### 执行前校验
+
+- Workflow 画布保存连线的分支、条件、端口和附加数据。Gateway 拒绝执行已禁用的定义，运行记录保存请求哈希、规范化定义和定义哈希。内部调用缺少运行键时生成独立键，Webhook 使用稳定的事件键。
+- 评测入口依次执行用户分钟限流和每日额度检查。Gateway 校验数据集和目标归属，解析目标与 Judge 的模型，并用同一份授权快照限流和执行。拒绝限流请求时不创建实验。模型覆盖配置须同时提供 API Base 和 API Key。
+- 管理员写请求接入通用审计。新建定时任务记录当前用户，更新时先保存到数据库，成功后再替换调度器中的任务。
+
+### 流和用量
+
+- Chat、RAG 的多轮用量在页面累计。任一轮缺少完整计数时显示未知。重新生成期间保留原消息，收到持久化 ID 后更新分支，缺少确认时从服务端重新同步。
+- Agent 先持久化终态再发布最终答案。失败和取消同样记录已知用量，未知部分保留空值。单模型调用记录模型及 Provider。Team 的步骤缺少完整用量时整次标注未知。
+- 成本汇总的 `promptTokens` 和 `completionTokens` 只合计已采集值，`unknownCalls` 单列未采集的调用。`avgLatencyMs` 与 `avgLatency` 均为毫秒，`failedCalls` 与 `errorCalls` 均为失败调用数。
+- Chroma 查询和混合检索融合保留实体与关系。MeiliSearch 使用自身的超时配置。删除文档或知识库也清理可选 Neo4j 索引，清理失败记录警告。
+
+### 运行与故障处理
+
 - Workflow 可靠执行器在顶层审批处保存检查点。可靠模式的 Go 与 Python 校验都拒绝 retry 内的审批和等待。同步 Webhook 与 Evaluation 在执行前拒绝含审批的图，避免已产生副作用后才发现无法暂停。
 - Webhook 继续同步应答。事件以 endpoint 和事件 ID 去重，运行使用这对值派生的独立幂等键。重复事件返回冲突，流程业务失败时 event.status 为 FAILED。运行遇到不确定的网络结果时保留 UNKNOWN，先核实实际副作用。事件接收和运行收尾是独立写入，进程异常退出后需对账。
 - Agent、Team、Evaluation、Webhook 和可靠 Workflow 统一使用单次执行客户端 PostForDataOnce。禁止因重定向、传输异常或 502/503/504 重发整轮执行。此限制不替代外部系统自身的幂等机制。

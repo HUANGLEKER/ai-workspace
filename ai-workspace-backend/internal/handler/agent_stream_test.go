@@ -29,7 +29,8 @@ func TestAgentStreamTerminalState(t *testing.T) {
 		status, output string
 		known          bool
 	}{
-		{"success", []string{usage, answer, done}, "SUCCESS", "final", true},
+		{"success", []string{usage, usage, answer, done}, "SUCCESS", "final", true},
+		{"failed after usage", []string{partial, usage, usage, failure}, "FAILED", "partial", true},
 		{"mixed usage", []string{usage, unknown, answer, done}, "SUCCESS", "final", false},
 		{"provider failed", []string{partial, failure, done}, "FAILED", "partial", false},
 		{"no answer", []string{partial, done}, "FAILED", "partial", false},
@@ -43,10 +44,13 @@ func TestAgentStreamTerminalState(t *testing.T) {
 			}
 			conn, _ := db.DB()
 			defer conn.Close()
-			if err = db.AutoMigrate(&model.Agent{}, &model.AgentStreamRun{}, &model.LLMCallLog{}, &model.ModelPrice{}); err != nil {
+			if err = db.AutoMigrate(&model.Agent{}, &model.AgentStreamRun{}, &model.LLMCallLog{}, &model.ModelPrice{}, &model.ChatModel{}); err != nil {
 				t.Fatal(err)
 			}
-			a := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 7}, Name: "test", Tools: "[]", McpServers: "[]", Enabled: 1}
+			if err = db.Create(&model.ChatModel{ModelName: "test-model", Provider: "test-provider", Enabled: 1}).Error; err != nil {
+				t.Fatal(err)
+			}
+			a := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 7}, Name: "test", Model: "test-model", Tools: "[]", McpServers: "[]", Enabled: 1}
 			if err = db.Create(&a).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -54,6 +58,9 @@ func TestAgentStreamTerminalState(t *testing.T) {
 			defer func() {
 				service.AgentSvc, service.ObservabilitySvc, config.Global, streamConversation = oldAgent, oldObs, oldConfig, oldStream
 			}()
+			oldChat := service.ChatSvc
+			defer func() { service.ChatSvc = oldChat }()
+			service.ChatSvc = service.NewChatService(db, nil)
 			service.AgentSvc = service.NewAgentService(db, nil)
 			service.ObservabilitySvc = service.NewObservabilityService(db)
 			config.Global = &config.Config{}
@@ -87,6 +94,9 @@ func TestAgentStreamTerminalState(t *testing.T) {
 			}
 			if run.Status != tc.status || run.Output != tc.output || log.Status != tc.status || log.ErrorMsg != run.ErrorMsg || (log.TotalTokens != nil) != tc.known {
 				t.Fatalf("run=%+v log=%+v", run, log)
+			}
+			if log.Provider != "test-provider" || log.ModelName != "test-model" || (tc.known && *log.TotalTokens != 8) {
+				t.Fatalf("incorrect attribution or accumulated usage: %+v", log)
 			}
 			if tc.status == "FAILED" && run.ErrorMsg == "" {
 				t.Fatal("missing run error")

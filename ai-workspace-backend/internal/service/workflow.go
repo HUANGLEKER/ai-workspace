@@ -56,11 +56,6 @@ func (s *WorkflowService) ListByUser(userID int64) ([]model.Workflow, error) {
 	return s.repo.ListByUser(userID)
 }
 
-// GetByID 按 ID 查询工作流。
-func (s *WorkflowService) GetByID(id int64) (*model.Workflow, error) {
-	return s.repo.FindByID(id)
-}
-
 // Create 新建工作流，强制 CreateBy 为当前用户。
 func (s *WorkflowService) Create(w *model.Workflow, userID int64) error {
 	if w.Name == "" {
@@ -136,6 +131,9 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	if err != nil {
 		return nil, err
 	}
+	if workflow.Enabled != 1 {
+		return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
+	}
 	definitionSnapshot, _, err := canonicalWorkflowDefinition(workflow.Definition)
 	if err != nil {
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
@@ -166,23 +164,32 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 // RunWebhook preserves the synchronous webhook response. Only the reliable
 // StartRun path can pause, resume or replay workflow execution.
 func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int64, input, key string) (*model.WorkflowRun, error) {
-	if key == "" {
+	if strings.TrimSpace(key) == "" {
 		return nil, common.NewBizError(common.CodeBadRequest, "Webhook 运行幂等键不能为空")
 	}
 	workflow, err := s.GetOwned(workflowID, userID)
 	if err != nil {
 		return nil, err
 	}
+	if workflow.Enabled != 1 {
+		return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
+	}
 	now := time.Now()
 	inputJSON := workflowMustJSON(map[string]any{"prompt": input})
+	definitionSnapshot, _, err := canonicalWorkflowDefinition(workflow.Definition)
+	if err != nil {
+		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
+	}
 	run := &model.WorkflowRun{
-		WorkflowID:     workflowID,
-		UserID:         userID,
-		IdempotencyKey: key,
-		RequestHash:    workflowRequestHash(inputJSON),
-		Status:         model.WorkflowRunStatusRunning,
-		Input:          inputJSON,
-		StartTime:      &now,
+		WorkflowID:         workflowID,
+		UserID:             userID,
+		IdempotencyKey:     key,
+		RequestHash:        workflowRequestHash(inputJSON),
+		DefinitionHash:     workflowDefinitionHash(definitionSnapshot),
+		DefinitionSnapshot: definitionSnapshot,
+		Status:             model.WorkflowRunStatusRunning,
+		Input:              inputJSON,
+		StartTime:          &now,
 	}
 	if err = s.repo.CreateRun(run); err != nil {
 		return nil, err
@@ -192,10 +199,10 @@ func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int
 		"session_id":     strconv.FormatInt(run.ID, 10),
 		"inputs":         map[string]any{"prompt": input},
 		"model":          workflow.Model,
-		"definition":     workflow.Definition,
+		"definition":     definitionSnapshot,
 		"memory_context": []MemoryReference{},
 	}
-	cfg, resources, err := s.resources.resolveLegacy(ctx, workflow.Definition, workflow.Model, userID, fmt.Sprint(run.ID))
+	cfg, resources, err := s.resources.resolveLegacy(ctx, definitionSnapshot, workflow.Model, userID, fmt.Sprint(run.ID))
 	if err != nil {
 		finished := time.Now()
 		run.Status = model.WorkflowRunStatusFailed

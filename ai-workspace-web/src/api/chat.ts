@@ -81,9 +81,9 @@ export const sendMessageStream = (
                 if (j.type === 'message_ids') { opts?.onMessageIds?.(j); return }
                 if (j.type === 'usage' && onUsage) {
                   onUsage({
-                    promptTokens: j.prompt_tokens ?? 0,
-                    completionTokens: j.completion_tokens ?? 0,
-                    totalTokens: j.total_tokens ?? 0
+                    promptTokens: j.prompt_tokens ?? null,
+                    completionTokens: j.completion_tokens ?? null,
+                    totalTokens: j.total_tokens ?? null
                   })
                 } else if (j.type === 'title' && onTitle && j.title) {
                   onTitle(j.title)

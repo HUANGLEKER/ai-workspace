@@ -72,7 +72,7 @@ export interface ChatSession {
 }
 
 /**
- * 聊天模型配置，完全由 Spring Boot 的 ChatModelController 管理。
+ * 聊天模型配置，完全由 Go 网关的 chat model handler 管理。
  * FastAPI 不读此表，选定的模型名通过请求载荷透传。
  * apiKey 在列表响应中由后端脱敏，编辑时留空则不修改原有值。
  */
@@ -120,11 +120,11 @@ export interface RagSession {
   favorite: boolean
 }
 
-/** Token 用量统计（由 chat SSE 的 {"type":"usage"} 帧携带，通常在流尾到达） */
+/** Token 用量统计（由 chat SSE 的 {"type":"usage"} 帧携带，未采集时为 null） */
 export interface TokenUsage {
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
+  promptTokens: number | null
+  completionTokens: number | null
+  totalTokens: number | null
 }
 
 export interface MemoryReference {

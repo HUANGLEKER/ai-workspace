@@ -35,6 +35,7 @@ async def delete(req: EmbeddingDeleteRequest):
         if req.document_id is None:
             delete_collection(req.kb_id)
             await delete_keyword_by_kb(req.kb_id)
+            graph_store.delete_kb(req.kb_id)
         elif req.delete_all_versions:
             delete_vectors_by_document(req.kb_id, req.document_id)
             await delete_keyword_by_document(req.kb_id, req.document_id)

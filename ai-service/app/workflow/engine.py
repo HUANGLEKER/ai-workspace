@@ -33,7 +33,6 @@ from langchain_core.messages import HumanMessage
 
 from app.llm.provider import get_chat_llm
 from app.llm.run_context import record_usage, record_external_usage
-from app.config.settings import settings
 from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
 from app.utils.public_http import public_client

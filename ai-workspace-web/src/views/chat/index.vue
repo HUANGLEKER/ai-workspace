@@ -67,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { createConversationRun, regenerationTarget, bindTurnIds } from '@/composables/conversationRun'
+import { createConversationRun, regenerationTarget, bindTurnIds, mergeUsage } from '@/composables/conversationRun'
 import { deleteChatMessage as deletePersistedMessage } from '@/api/chat'
 /**
  * AI 对话页
@@ -86,9 +86,8 @@ import { deleteChatMessage as deletePersistedMessage } from '@/api/chat'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
-import type { ChatSession, ChatMessage, TokenUsage } from '@/types'
+import type { ChatSession, ChatMessage, TokenUsage, MemoryReference } from '@/types'
 import { sendMessageStream, updateSessionPrompt } from '@/api/chat'
-import { extractMemory, type MemoryReference } from '@/api/memory'
 import { useChatStore } from '@/stores/chat'
 import { AppButton, toast, confirm } from '@/components/ui'
 import AIWorkspaceLayout from '@/components/chat/AIWorkspaceLayout.vue'
@@ -106,7 +105,7 @@ import { useArtifactPanel } from '@/composables/useArtifactPanel'
 
 // 数据状态收敛在 chat store；本组件只保留流式管线与交互状态
 const chatStore = useChatStore()
-const { sessions, sessionsLoading, messagesLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
+const { sessions, messagesLoading, currentSession, messages, selectedModel, modelOptions } = storeToRefs(chatStore)
 const inputText = ref('')
 const streaming = ref(false)
 const webSearch = ref(false)
@@ -191,9 +190,6 @@ const displayUsage = computed<TokenUsage | null>(() => {
   return null
 })
 const usageEstimating = computed(() => !usage.value && streaming.value)
-const memoryRefsTitle = computed(() => memoryRefs.value.map((item) => item.title || item.content).join('\n\n'))
-void sessionsLoading
-void memoryRefsTitle
 
 onMounted(async () => {
   await Promise.all([chatStore.loadModels(), chatStore.loadSessions()])
@@ -256,21 +252,12 @@ async function handleDeleteSession(id: number) {
   }
 }
 
-async function clearMessages() {
-  const ok = await confirm({ title: '清空确认', message: '确定清空当前对话记录吗？', confirmText: '确定清空', danger: true })
-  if (ok) {
-    cancelFade()
-    resetContext()
-    chatStore.clearMessages()
-  }
-}
-
 onBeforeUnmount(() => {
   conversationRun.dispose()
   if (fadeTimer) clearTimeout(fadeTimer)
 })
 
-// ── 提示词选择器（P1-5）：输入框以 / 开头唤起，键盘交互在 ConversationComposer 内聚 ──
+// 输入框以 / 开头唤起提示词选择器，键盘交互由 UnifiedComposer 处理。
 const pickerOpen = computed(() => !!currentSession.value && !streaming.value && inputText.value.startsWith('/'))
 const pickerQuery = computed(() => (pickerOpen.value ? inputText.value.slice(1) : ''))
 
@@ -287,17 +274,6 @@ async function handlePromptUse(text: string, asSystem: boolean) {
     toast.success('已设为本会话系统提示词')
   } catch {
     toast.error('设置失败')
-  }
-}
-
-async function clearSystemPrompt() {
-  if (!currentSession.value) return
-  try {
-    await updateSessionPrompt(currentSession.value.id, '')
-    currentSession.value.systemPrompt = ''
-    toast.success('已移除系统提示词')
-  } catch {
-    toast.error('移除失败')
   }
 }
 
@@ -363,7 +339,7 @@ function streamReply(user: ChatMessage, regenerateMessageId?: number) {
     },
     run.signal,
     (u) => {
-      usage.value = u
+      usage.value = mergeUsage(usage.value, u)
     },
     (title) => {
       // 后端用首条消息自动生成了标题：同步更新侧边栏与标题栏
@@ -387,31 +363,12 @@ function streamReply(user: ChatMessage, regenerateMessageId?: number) {
   )
 }
 
-async function handleExtractMemory() {
-  if (!currentSession.value || messages.value.length === 0) return
-  try {
-    const created = await extractMemory({
-      scopeType: 'chat',
-      scopeId: currentSession.value.id,
-      sourceType: 'chat_session',
-      sourceId: currentSession.value.id,
-      messages: messages.value.map((msg) => ({ role: msg.role, content: msg.content }))
-    })
-    toast.success(created.length ? `已生成 ${created.length} 条记忆` : '没有可生成的记忆')
-  } catch {
-    toast.error('生成记忆失败')
-  }
-}
-
 async function updatePreferences(session: ChatSession, preferences: { pinned: boolean; favorite: boolean }) {
   try { await chatStore.setSessionPreferences(session, preferences) } catch { toast.error('更新会话偏好失败') }
 }
 
 async function shareConversation() { if (!currentSession.value) return; try { const url = new URL(window.location.href); url.searchParams.set('session', String(currentSession.value.id)); await navigator.clipboard.writeText(url.toString()); toast.success('会话链接已复制') } catch { toast.error('复制失败') } }
 function exportConversation() { if (!currentSession.value) return; const body = messages.value.map((m) => `## ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n'); const url = URL.createObjectURL(new Blob([`# ${currentSession.value.title}\n\n${body}`], { type: 'text/markdown;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${currentSession.value.title}.md`; a.click(); URL.revokeObjectURL(url) }
-void clearMessages
-void clearSystemPrompt
-void handleExtractMemory
 
 function handleStop() {
   conversationRun.stop()

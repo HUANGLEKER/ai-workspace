@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/aiworkspace/backend/internal/common"
+	"github.com/aiworkspace/backend/internal/middleware"
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/scheduler"
 	"github.com/aiworkspace/backend/internal/service"
@@ -35,6 +36,7 @@ func AddJob(c *gin.Context) {
 		common.BadRequest(c, err.Error())
 		return
 	}
+	job.CreateBy = middleware.CurrentUserID(c)
 	if err := service.JobSvc.AddJob(&job); err != nil {
 		handleBizError(c, err)
 		return

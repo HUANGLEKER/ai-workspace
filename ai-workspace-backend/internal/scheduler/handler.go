@@ -1,5 +1,4 @@
-// Package scheduler 提供动态 cron 任务调度能力。
-// 对应 Spring Boot workspace-job 的 JobHandler + JobHandlerRegistry + SampleJobHandler。
+// Package scheduler 提供动态 cron 任务调度能力与处理器注册表。
 package scheduler
 
 import (
@@ -29,8 +28,8 @@ func newRegistry() *handlerRegistry {
 	return &handlerRegistry{handlers: make(map[string]JobHandler)}
 }
 
-// Register 注册一个 JobHandler，name 即 SysJob.InvokeTarget 中引用的 bean 名。
-// 应在 main.go 初始化阶段调用，非线程安全写入（init 阶段单线程即可）。
+// Register 注册一个 JobHandler，name 即 SysJob.InvokeTarget 中引用的处理器名称。
+// 应在 main.go 初始化阶段调用，并发安全。
 func (r *handlerRegistry) Register(name string, h JobHandler) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -58,7 +57,7 @@ func (r *handlerRegistry) Names() []string {
 
 // ─── 内置处理器 ────────────────────────────────────────────────────
 
-// SampleJobHandler 内置示例处理器，对应 Spring Boot 的 SampleJobHandler。
+// SampleJobHandler 内置示例处理器。
 // 每次触发时仅记录一条日志，用于验证调度器正常工作。
 type SampleJobHandler struct{}
 

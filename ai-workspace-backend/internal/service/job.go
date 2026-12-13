@@ -61,13 +61,13 @@ func (s *JobService) UpdateJob(job *model.SysJob) error {
 	if err != nil {
 		return err
 	}
-	scheduler.Manager.Remove(existing.ID)
-	// Save 全字段覆盖，回填创建时间与创建人防止被写成零值
+	// Save 全字段覆盖，回填创建时间与创建人防止被写成零值；先落库成功再调整调度器
 	job.CreatedAt = existing.CreatedAt
 	job.CreateBy = existing.CreateBy
 	if err = s.repo.SaveJob(job); err != nil {
 		return err
 	}
+	scheduler.Manager.Remove(existing.ID)
 	if job.Status == model.JobStatusRunning {
 		return scheduler.Manager.Add(job.ID, job.JobName, job.InvokeTarget, job.CronExpression, job.JobParams)
 	}

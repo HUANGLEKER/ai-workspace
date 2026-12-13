@@ -99,10 +99,21 @@ assertContains(spec, 'tokenCount: { type: integer, nullable: true }', 'Nullable 
 const history = spec.split('    ConversationMessage:')[1]?.split('    ConversationMessageUsage:')[0] || ''
 assertContains(history, 'replyToMessageId: { type: integer, format: int64', 'Persisted question link')
 const trigger = spec.split('  /api/webhook/trigger/{path}:')[1]?.split('\ncomponents:')[0] || ''
-for (const name of ['Signature', 'Timestamp', 'Event-ID']) {
+for (const name of ['Timestamp', 'Event-ID']) {
   if (!new RegExp(`name: X-AI-Workspace-${name}\\s+in: header\\s+required: true`).test(trigger)) {
     throw new Error(`Webhook must require X-AI-Workspace-${name}`)
   }
+}
+if (!/security:\s+- workspaceSignature: \[\]\s+- webhookSignature: \[\]\s+tags:/.test(trigger)) {
+  throw new Error('Webhook requires a signature using either supported header')
+}
+for (const [scheme, header] of [['workspaceSignature', 'X-AI-Workspace-Signature'], ['webhookSignature', 'X-Webhook-Signature']]) {
+  const definition = spec.split('  securitySchemes:')[1]?.split(`    ${scheme}:`)[1]?.split(/\n    \w/)[0] || ''
+  for (const field of ['type: apiKey', 'in: header', `name: ${header}`]) assertContains(definition, field, scheme)
+}
+const summary = spec.split('    KnownCostSummary:')[1]?.split(/\n    \w/)[0] || ''
+for (const field of ['unknownCalls', 'totalCalls', 'promptTokens', 'completionTokens', 'avgLatencyMs', 'failedCalls']) {
+  assertContains(summary, `        ${field}:`, 'Cost summary')
 }
 // Catch broken local refs before SDK generation, without requiring a generator installation.
 for (const match of spec.matchAll(/\$ref:\s*['"]#\/components\/(schemas|parameters|securitySchemes)\/([^'"\s]+)['"]/g)) {

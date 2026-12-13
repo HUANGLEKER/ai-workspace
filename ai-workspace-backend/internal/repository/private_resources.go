@@ -12,7 +12,6 @@ import (
 
 type AgentRepository interface {
 	ListByUser(userID int64) ([]model.Agent, error)
-	FindByID(id int64) (*model.Agent, error)
 	FindOwned(id, userID int64) (*model.Agent, error)
 	Create(a *model.Agent) error
 	Save(a *model.Agent) error
@@ -73,7 +72,6 @@ type MCPRepository interface {
 
 type WorkflowRepository interface {
 	ListByUser(userID int64) ([]model.Workflow, error)
-	FindByID(id int64) (*model.Workflow, error)
 	FindOwned(id, userID int64) (*model.Workflow, error)
 	Create(w *model.Workflow) error
 	Save(w *model.Workflow) error
@@ -153,7 +151,6 @@ func NewWorkflowRepository(db *gorm.DB) WorkflowRepository {
 func (r *agentRepo) ListByUser(userID int64) ([]model.Agent, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
 }
-func (r *agentRepo) FindByID(id int64) (*model.Agent, error) { return r.repo.FindByID(id, "Agent") }
 func (r *agentRepo) FindOwned(id, userID int64) (*model.Agent, error) {
 	return r.repo.FindOwned(id, userID, "Agent")
 }
@@ -298,9 +295,6 @@ func (r *mcpRepo) ListEnabledByNames(userID int64, names []string) ([]model.McpS
 
 func (r *workflowRepo) ListByUser(userID int64) ([]model.Workflow, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
-}
-func (r *workflowRepo) FindByID(id int64) (*model.Workflow, error) {
-	return r.repo.FindByID(id, "workflow")
 }
 func (r *workflowRepo) FindOwned(id, userID int64) (*model.Workflow, error) {
 	return r.repo.FindOwned(id, userID, "workflow")

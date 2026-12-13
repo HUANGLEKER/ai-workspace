@@ -23,7 +23,8 @@ Node 22、pnpm 11.5.0；精确依赖见 [package.json](package.json)。[vite.con
 - 普通请求用 request.ts，流用 sse.ts；authSession.ts 共用刷新，userScope.ts 隔离注销前在途结果。
 - conversationRun.ts 将流绑定会话/轮次；切换、卸载先失效再 abort，手动停止保留部分回答。
 - 重生成传服务端消息 ID，删除请求成功才更新界面；已有会话模型显示绑定值。消息 ID metadata 与账户 ID 不同。
-- Team 使用运行 status；Evaluation 先解析 JSON 编码字符串，未知 usage 显示未采集。Workflow 保持幂等键与事件重放游标。
+- Team 列表读取分页响应中的 `records`，兼容旧 `list` 字段。运行结果以 `status` 为准。Evaluation 先解析 JSON 编码字符串，未知 usage 显示未采集。
+- Workflow 保持幂等键与事件重放游标。编辑已保存的画布时，新增节点会避开已有 ID，保存会保留连线的端点、标签、分支条件和 `data`。改动后可通过[画布回归测试](src/components/workflow/__tests__/WorkflowCanvas.spec.ts)核对。
 - Markdown 走现有清理管道；图标按钮应有可访问名称，抽屉/弹窗保持焦点与键盘语义。
 
 ## 检查与排查
@@ -48,7 +49,7 @@ pnpm build
 
 Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 model 只引用注册模型；llm_config 从浏览器传入会被拒绝。该接口执行用户分钟、每日额度和模型限流。
 
-Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；未采集为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空，页面显示“未采集”。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
+Chat/RAG 每个 provider 轮次发送一帧 usage。[conversationRun.ts](src/composables/conversationRun.ts) 按回答累计各轮用量。有轮次未采集时，用量条显示“未知”，已采集的零值显示 0。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。历史旧记录无法恢复缺失用量。
 
 既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
 
@@ -58,4 +59,6 @@ Chat/RAG 每个 provider 轮次发送一帧 usage，输入/输出用量累加；
 
 标签页绑定当前凭据。其他标签页换号、退出或刷新令牌后，旧页清理私有状态并回到根路由重新加载，未保存的草稿可能丢失。REST、SSE 和上传在发送前校验身份。RAG 切库立即清空旧列表，选择和发送都校验 kbId。
 
-重新生成依据 replyToMessageId 定位原问题，旧消息无关联或原问题已删除时不可用。收到 message_ids 后确认回退，缺少该帧时从服务端恢复历史。Node 26 若内置 localStorage 与 jsdom 冲突，可仅在测试进程设置 NODE_OPTIONS=--no-experimental-webstorage。
+重新生成依据 replyToMessageId 定位原问题，旧消息无关联或原问题已删除时不可用。收到 message_ids 后确认回退，缺少该帧时从服务端恢复历史。若首个 token 前请求失败且历史刷新也失败，页面保留原有消息。若已收到部分回答，恢复时保留未落库内容并避免重复展示。
+
+Node 26 若内置 localStorage 与 jsdom 冲突，可仅在测试进程设置 NODE_OPTIONS=--no-experimental-webstorage。

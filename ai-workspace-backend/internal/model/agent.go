@@ -1,7 +1,7 @@
 package model
 
 // Agent 用户私有 Agent 定义，对应 agent 表。
-// 运行时由 Spring Boot 解析 Tools/McpServers 引用，拼装完整规格后 POST 给 FastAPI 执行工具调用循环。
+// 运行时由 Go Gateway 解析 Tools/McpServers 引用，拼装完整规格后 POST 给 FastAPI 执行工具调用循环。
 type Agent struct {
 	UserOwnedModel
 	Name        string `gorm:"column:name;size:100"             json:"name"`

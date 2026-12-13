@@ -1,5 +1,21 @@
 import { onUserReset, userEpoch } from '@/stores/userScope'
-import type { ChatMessage } from '@/types'
+import type { ChatMessage, TokenUsage } from '@/types'
+
+/** A missing provider round makes the total for this reply unknown. */
+export function mergeUsage(prev: TokenUsage | null, next: TokenUsage): TokenUsage {
+  if (!prev) return next
+  if (
+    prev.promptTokens === null || prev.completionTokens === null || prev.totalTokens === null ||
+    next.promptTokens === null || next.completionTokens === null || next.totalTokens === null
+  ) {
+    return { promptTokens: null, completionTokens: null, totalTokens: null }
+  }
+  return {
+    promptTokens: prev.promptTokens + next.promptTokens,
+    completionTokens: prev.completionTokens + next.completionTokens,
+    totalTokens: prev.totalTokens + next.totalTokens
+  }
+}
 
 export function regenerationTarget(messages: ChatMessage[], index: number) {
   const reply = messages[index]

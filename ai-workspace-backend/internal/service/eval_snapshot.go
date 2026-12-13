@@ -45,6 +45,11 @@ func (s *evalService) targetConfig(ctx context.Context, exp *model.EvalExperimen
 		}
 		for _, key := range []string{"model", "system_prompt", "tools", "mcp_servers", "llm_config"} {
 			if v, ok := body[key]; ok {
+				if key == "model" {
+					if m, _ := cfg["model"].(string); m != "" {
+						continue
+					}
+				}
 				cfg[key] = v
 			}
 		}
@@ -53,17 +58,31 @@ func (s *evalService) targetConfig(ctx context.Context, exp *model.EvalExperimen
 		if err != nil {
 			return nil, err
 		}
-		_, resources, err := s.workflowResources.resolveLegacy(ctx, w.Definition, w.Model, uid, "eval")
+		if w.Enabled != 1 {
+			return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
+		}
+		modelName, _ := cfg["model"].(string)
+		if modelName == "" {
+			modelName = w.Model
+		}
+		llm, resources, err := s.workflowResources.resolveLegacy(ctx, w.Definition, modelName, uid, "eval")
 		if err != nil {
 			return nil, err
 		}
+		if llm != nil {
+			cfg["llm_config"] = llm
+		}
 		cfg["resources"] = resources
 		cfg["definition"] = w.Definition
-		cfg["model"] = w.Model
+		cfg["model"] = modelName
 	default:
 		return nil, common.NewBizError(common.CodeBadRequest, "不支持的评测目标")
 	}
 	for _, pair := range [][2]string{{"model", "llm_config"}, {"judge_model", "judge_llm_config"}} {
+		// Workflow resources and the top-level request share the same registry snapshot.
+		if exp.TargetType == "workflow" && pair[0] == "model" {
+			continue
+		}
 		name, _ := cfg[pair[0]].(string)
 		if name == "" {
 			continue
@@ -75,8 +94,14 @@ func (s *evalService) targetConfig(ctx context.Context, exp *model.EvalExperimen
 		if m == nil {
 			return nil, common.NewBizError(common.CodeBadRequest, "评测模型未启用或不存在")
 		}
-		if llm := LlmConfigBody(m); llm != nil {
+		llm := LlmConfigBody(m)
+		if llm != nil && (llm["api_base"] == "" || llm["api_key"] == "") {
+			return nil, common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
+		}
+		if llm != nil {
 			cfg[pair[1]] = llm
+		} else {
+			delete(cfg, pair[1])
 		}
 	}
 	return cfg, nil

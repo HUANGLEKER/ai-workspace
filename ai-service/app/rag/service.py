@@ -85,7 +85,7 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
 
     # 逐 token 下发的同时缓冲完整答案，用于结束后的引用对齐
     answer_parts: list[str] = []
-    last_usage = None
+    last_usage = {}
     timer = LlmCallTimer("rag", req.model)
     try:
         async for chunk in llm.astream(llm_messages, stream_usage=True):
@@ -94,7 +94,7 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
                 timer.set_usage(usage)
                 last_usage = usage
             token = chunk.content
-            if token:
+            if token and isinstance(token, str):
                 answer_parts.append(token)
                 data = json.dumps({"type": "token", "session_id": req.session_id, "token": token}, ensure_ascii=False)
                 yield f"data: {data}\n\n"
@@ -105,21 +105,17 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
         timer.done()
 
     # 用量帧：与 chat 流对齐，便于前端展示 token 统计、Go 侧随消息落库
-    if last_usage:
-        usage_frame = json.dumps(
-            {
-                "type": "usage",
-                "session_id": req.session_id,
-                "prompt_tokens": last_usage.get("input_tokens", 0),
-                "completion_tokens": last_usage.get("output_tokens", 0),
-                "total_tokens": last_usage.get("total_tokens", 0),
-            },
-            ensure_ascii=False,
-        )
-        yield f"data: {usage_frame}\n\n"
-
-    if not last_usage:
-        yield 'data: {"type":"usage","prompt_tokens":null,"completion_tokens":null,"total_tokens":null}\n\n'
+    usage_frame = json.dumps(
+        {
+            "type": "usage",
+            "session_id": req.session_id,
+            "prompt_tokens": last_usage.get("input_tokens"),
+            "completion_tokens": last_usage.get("output_tokens"),
+            "total_tokens": last_usage.get("total_tokens"),
+        },
+        ensure_ascii=False,
+    )
+    yield f"data: {usage_frame}\n\n"
 
     # 引用对齐：从完整答案提取 [来源N] 标记，回填 cited 后重发 sources 帧
     cited_idx = {int(m) - 1 for m in _CITE_RE.findall("".join(answer_parts))}
