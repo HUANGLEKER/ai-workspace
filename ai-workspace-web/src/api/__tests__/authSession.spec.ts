@@ -1,16 +1,33 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { bindAuthSession, useAuthStore } from '@/stores/auth'
 import { refreshSession } from '../authSession'
-import { useAuthStore } from '@/stores/auth'
-vi.mock('@/api/auth',()=>({getUserInfo:vi.fn()}))
-afterEach(()=>vi.unstubAllGlobals())
-it('does not restore credentials after logout during refresh',async()=>{
- setActivePinia(createPinia());const auth=useAuthStore();auth.setToken('old')
- let resolve!: (value: Response)=>void
- vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(r=>{resolve=r})))
- const pending=refreshSession();auth.logout()
- resolve(new Response(JSON.stringify({code:200,data:{token:'new'}})))
- expect(await pending).toBe(false)
- expect(auth.token).toBe('')
- expect(localStorage.getItem('token')).toBeNull()
+
+vi.mock('@/api/auth', () => ({ getUserInfo: vi.fn() }))
+
+beforeEach(() => {
+  localStorage.clear()
+  useAuthStore.getState()._resetForTest()
+  bindAuthSession()
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('does not restore credentials after logout during refresh', async () => {
+  useAuthStore.getState().setToken('old')
+  let resolve!: (value: Response) => void
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>((r) => {
+          resolve = r
+        })
+    )
+  )
+  const pending = refreshSession()
+  useAuthStore.getState().logout()
+  resolve(new Response(JSON.stringify({ code: 200, data: { token: 'new' } })))
+  expect(await pending).toBe(false)
+  expect(useAuthStore.getState().token).toBe('')
+  expect(localStorage.getItem('token')).toBeNull()
 })

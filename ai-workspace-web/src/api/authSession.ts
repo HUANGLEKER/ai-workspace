@@ -15,7 +15,7 @@ export function refreshSession(): Promise<boolean> {
       if (result.code !== 200 || typeof result.data?.token !== 'string') return false
       const { useAuthStore } = await import('@/stores/auth')
       if (epoch !== userEpoch() || sessionToken() !== token) return false
-      useAuthStore().setToken(result.data.token)
+      useAuthStore.getState().setToken(result.data.token)
       return true
     } catch { return false }
   })()
@@ -29,7 +29,9 @@ export async function expireSession() {
   const { useAuthStore } = await import('@/stores/auth')
   const { default: router } = await import('@/router')
   if (!sessionCurrent(epoch)) return
-  useAuthStore().logout()
-  const route = router.currentRoute.value
-  if (route.path !== '/login') void router.push({ path: '/login', query: { redirect: route.fullPath } })
+  useAuthStore.getState().logout()
+  const location = router.state.location
+  if (location.pathname !== '/login') {
+    void router.navigate({ to: '/login', search: { redirect: location.href }, replace: true })
+  }
 }

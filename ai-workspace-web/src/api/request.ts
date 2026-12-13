@@ -48,10 +48,14 @@ interface RetriableConfig extends InternalAxiosRequestConfig {
 const tryRefreshToken = refreshSession
 
 function redirectToLogin() {
-  useAuthStore().logout()
-  const current = router.currentRoute.value
-  if (current.path !== '/login') {
-    void router.push({ path: '/login', query: { redirect: current.fullPath } })
+  useAuthStore.getState().logout()
+  const current = router.state.location
+  if (current.pathname !== '/login') {
+    void router.navigate({
+      to: '/login',
+      search: { redirect: current.href },
+      replace: true,
+    })
   }
 }
 

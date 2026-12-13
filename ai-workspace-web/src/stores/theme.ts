@@ -1,59 +1,77 @@
-/**
- * 主题状态 Store
- *
- * 支持三种偏好：light / dark / system（跟随系统）。
- * - 偏好持久化到 localStorage（key=theme），刷新后保留
- * - 实际生效的暗色由 documentElement 上的 .dark class 决定，apply() 统一负责切换
- * - system 模式下监听 prefers-color-scheme 变化实时跟随
- *
- * 首屏防闪烁（FOUC）由 index.html 内联脚本在应用挂载前先行设置 .dark，这里与之保持一致。
- */
-import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { create } from 'zustand'
 
 export type ThemePreference = 'light' | 'dark' | 'system'
 
 const STORAGE_KEY = 'theme'
-const media = window.matchMedia('(prefers-color-scheme: dark)')
 
-function systemPrefersDark() {
-  return media.matches
+function getMediaQuery(): MediaQueryList | null {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return null
+  return window.matchMedia('(prefers-color-scheme: dark)')
 }
 
-export const useThemeStore = defineStore('theme', () => {
-  const preference = ref<ThemePreference>(
-    (localStorage.getItem(STORAGE_KEY) as ThemePreference) || 'system'
-  )
+function computeIsDark(preference: ThemePreference): boolean {
+  if (preference === 'dark') return true
+  if (preference === 'light') return false
+  return getMediaQuery()?.matches ?? false
+}
 
-  // 当前是否处于暗色：显式 dark，或 system 且系统为暗色
-  const isDark = computed(() =>
-    preference.value === 'dark' || (preference.value === 'system' && systemPrefersDark())
-  )
-
-  function apply() {
-    document.documentElement.classList.toggle('dark', isDark.value)
+function applyThemeClass(isDark: boolean) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('dark', isDark)
   }
+}
 
-  function setPreference(pref: ThemePreference) {
-    preference.value = pref
-    localStorage.setItem(STORAGE_KEY, pref)
-    apply()
-  }
+function readInitialPreference(): ThemePreference {
+  if (typeof localStorage === 'undefined') return 'system'
+  const stored = localStorage.getItem(STORAGE_KEY)
+  if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
+  return 'system'
+}
 
-  // 在 light → dark → system 间循环（供顶栏按钮使用）
-  function cycle() {
+export interface ThemeState {
+  preference: ThemePreference
+  isDark: boolean
+  setPreference: (pref: ThemePreference) => void
+  cycle: () => void
+  apply: () => void
+}
+
+const initialPref = readInitialPreference()
+const initialDark = computeIsDark(initialPref)
+applyThemeClass(initialDark)
+
+export const useThemeStore = create<ThemeState>((set, get) => ({
+  preference: initialPref,
+  isDark: initialDark,
+
+  apply() {
+    const isDark = computeIsDark(get().preference)
+    applyThemeClass(isDark)
+    set({ isDark })
+  },
+
+  setPreference(pref: ThemePreference) {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, pref)
+    }
+    const isDark = computeIsDark(pref)
+    applyThemeClass(isDark)
+    set({ preference: pref, isDark })
+  },
+
+  cycle() {
     const order: ThemePreference[] = ['light', 'dark', 'system']
-    const next = order[(order.indexOf(preference.value) + 1) % order.length]
-    setPreference(next)
-  }
+    const current = get().preference
+    const next = order[(order.indexOf(current) + 1) % order.length]
+    get().setPreference(next)
+  },
+}))
 
-  // system 模式下跟随系统变化；非 system 模式忽略
+const media = getMediaQuery()
+if (media && typeof media.addEventListener === 'function') {
   media.addEventListener('change', () => {
-    if (preference.value === 'system') apply()
+    if (useThemeStore.getState().preference === 'system') {
+      useThemeStore.getState().apply()
+    }
   })
-
-  // Store 初始化即应用一次，确保与持久化偏好一致
-  apply()
-
-  return { preference, isDark, setPreference, cycle, apply }
-})
+}
