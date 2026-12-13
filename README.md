@@ -52,7 +52,7 @@ Compose 不会把根 `.env` 的所有变量自动传给每个容器。AI 的 Min
 
 1. 阅读部署指南，检查当前 Compose 项目名、端口和数据卷，准备模型配置与 mTLS 证书。
 2. 校验 Compose，启动基础设施；首次空卷按 init.sql 初始化，已有数据库按迁移版本升级。
-3. 构建并启动 backend、ai-service、ai-runtime-proxy、web。
+3. 在 `ai-workspace-web` 中执行 `pnpm install --frozen-lockfile` 和 `pnpm run build`，成功后回到仓库根目录，用 Compose 构建并启动 backend、ai-service、ai-runtime-proxy、web。
 4. 检查网页、Gateway 健康接口、Runtime 本地存活和通过 mTLS 的就绪接口，再执行真实业务验收。
 
 正常入口是 `http://localhost:3000`；Gateway 存活为 `http://localhost:8080/health`。Runtime 的 8001 和代理 8443 在默认 Compose 中均不发布到宿主机。

@@ -37,7 +37,13 @@ Neo4j 仅在使用 Graph RAG 时，通过同一项目的 infra Compose 加 `--pr
 
 ## 3. 构建与启动应用
 
+Web 使用 Compose 2.17+ 的 `dockerfile_inline`。在构建机准备 Node.js 22.13+ 和 pnpm 11.5.0。每次构建 Web 镜像前都要重新生成 React 静态文件，避免打包旧版本。只更新后端时可跳过前端编译并从下方命令中移除 web。
+
 ```powershell
+pnpm --dir ai-workspace-web install --frozen-lockfile
+if ($LASTEXITCODE -ne 0) { throw '前端依赖安装失败' }
+pnpm --dir ai-workspace-web run build
+if ($LASTEXITCODE -ne 0) { throw '前端编译失败' }
 docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml build backend ai-service ai-runtime-proxy web
 # 构建成功后再执行启动；PowerShell 中检查上一命令的 $LASTEXITCODE。
 docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml up -d --no-build --no-deps --wait --wait-timeout 120 backend ai-service ai-runtime-proxy web

@@ -15,7 +15,7 @@ pnpm dev
 
 Node 22、pnpm 11.5.0；精确依赖见 [package.json](package.json)。[vite.config.ts](vite.config.ts) 使用 3000 端口并将 `/api` 代理到 localhost:8080。若 Docker Web 已占用 3000，先停止该 Web 服务或显式选择不同开发端口，不停止数据库。
 
-容器由 [Dockerfile](Dockerfile) 构建静态 dist，再由 [nginx.conf](nginx.conf) 提供 SPA 回退、静态资源缓存和 API/SSE 代理。容器不挂载源码，修改必须重新构建；见 [部署指南](../docs/operations/deployment.md)。
+部署时先执行 `pnpm install --frozen-lockfile` 和 `pnpm run build`。[Compose 的 web 服务](../docker-compose.app.yml) 将本次生成的 `dist/index.html`、`dist/assets/` 和 [nginx.conf](nginx.conf) 打包到 Nginx 镜像，提供 SPA 回退、静态资源缓存和 API/SSE 代理。每次更新都要先重新编译，再构建镜像。详见[部署指南](../docs/operations/deployment.md)。
 
 ## 状态与操作
 

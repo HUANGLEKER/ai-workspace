@@ -1,4 +1,6 @@
-node_modules/
-dist/
-Dockerfile
-.git/
+**
+!nginx.conf
+!dist/
+!dist/index.html
+!dist/assets/
+!dist/assets/**
