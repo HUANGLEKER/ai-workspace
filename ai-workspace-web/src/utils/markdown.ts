@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify'
 /**
  * Markdown 渲染工具
  *
@@ -6,7 +7,6 @@
  * 即便 MarkdownIt 已设 html:false，仍保留清洗作为纵深防御（如 linkify 产生的危险协议链接）。
  */
 import MarkdownIt from 'markdown-it'
-import DOMPurify from 'dompurify'
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: true })
 
@@ -32,17 +32,17 @@ md.renderer.rules.fence = (tokens, idx) => {
   const info = (token.info || '').trim()
   const lang = md.utils.escapeHtml(info.split(/\s+/)[0] || 'text')
   const code = md.utils.escapeHtml(token.content)
-  return (
-    `<div class="code-block" data-lang="${lang}">` +
-    `<div class="code-block__toolbar">` +
-    `<span class="code-block__lang">${lang}</span>` +
-    `<button type="button" class="code-block__copy" data-copy aria-label="复制代码">` +
-    `<span class="code-block__copy-text">复制</span>` +
-    `</button>` +
-    `</div>` +
-    `<pre><code class="language-${lang}">${code}</code></pre>` +
-    `</div>`
-  )
+  return [
+    `<div class="code-block" data-lang="${lang}">`,
+    '<div class="code-block__toolbar">',
+    `<span class="code-block__lang">${lang}</span>`,
+    '<button type="button" class="code-block__copy" data-copy aria-label="复制代码">',
+    '<span class="code-block__copy-text">复制</span>',
+    '</button>',
+    '</div>',
+    `<pre><code class="language-${lang}">${code}</code></pre>`,
+    '</div>',
+  ].join('')
 }
 
 /**

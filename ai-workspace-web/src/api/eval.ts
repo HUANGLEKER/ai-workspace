@@ -1,5 +1,5 @@
-import request from './request'
 import type { PageResult } from '@/types'
+import request from './request'
 
 export interface PageQuery {
   page?: number
@@ -72,7 +72,9 @@ export const addEvalDataset = (data: Partial<EvalDataset>) => {
 }
 
 export const getEvalCases = (datasetId: number, params: PageQuery) => {
-  return request.get<unknown, PageResult<EvalCase>>('/eval/case/page', { params: { ...params, datasetId } })
+  return request.get<unknown, PageResult<EvalCase>>('/eval/case/page', {
+    params: { ...params, datasetId },
+  })
 }
 
 export const addEvalCase = (data: Partial<EvalCase>) => {
@@ -80,7 +82,9 @@ export const addEvalCase = (data: Partial<EvalCase>) => {
 }
 
 export const getEvalExperiments = (datasetId?: number, params?: PageQuery) => {
-  return request.get<unknown, PageResult<EvalExperiment>>('/eval/experiment/page', { params: { ...params, datasetId } })
+  return request.get<unknown, PageResult<EvalExperiment>>('/eval/experiment/page', {
+    params: { ...params, datasetId },
+  })
 }
 
 export const runEvalExperiment = (data: Partial<EvalExperiment>) => {
@@ -88,9 +92,13 @@ export const runEvalExperiment = (data: Partial<EvalExperiment>) => {
 }
 
 export const getEvalExperimentReport = (id: number) => {
-  return request.get<unknown, { experiment: EvalExperiment, results: EvalResult[] }>(`/eval/experiment/${id}/report`)
+  return request.get<unknown, { experiment: EvalExperiment; results: EvalResult[] }>(
+    `/eval/experiment/${id}/report`,
+  )
 }
 
 export const compareEvalExperiments = (id: number, baselineExperimentId: number) => {
-  return request.post<unknown, EvalCompareResult>(`/eval/experiment/${id}/compare`, { baselineExperimentId })
+  return request.post<unknown, EvalCompareResult>(`/eval/experiment/${id}/compare`, {
+    baselineExperimentId,
+  })
 }

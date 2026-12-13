@@ -12,7 +12,13 @@ describe('session preferences API', () => {
     updateSessionPreferences(7, { pinned: true, favorite: false })
     updateRagSessionPreferences(9, { pinned: false, favorite: true })
 
-    expect(requestMock.put).toHaveBeenNthCalledWith(1, '/chat/session/7/preferences', { pinned: true, favorite: false })
-    expect(requestMock.put).toHaveBeenNthCalledWith(2, '/rag/session/9/preferences', { pinned: false, favorite: true })
+    expect(requestMock.put).toHaveBeenNthCalledWith(1, '/chat/session/7/preferences', {
+      pinned: true,
+      favorite: false,
+    })
+    expect(requestMock.put).toHaveBeenNthCalledWith(2, '/rag/session/9/preferences', {
+      pinned: false,
+      favorite: true,
+    })
   })
 })

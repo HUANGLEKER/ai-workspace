@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+@import "tailwindcss";
 @plugin '@tailwindcss/typography';
 
 /* 暗色模式采用 class 策略：祖先元素带 .dark 时 dark: 变体生效（由 theme store 切换 documentElement）。 */
@@ -102,8 +102,8 @@ body,
 #app {
   width: 100%;
   height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
 }
 
 body {
@@ -119,7 +119,7 @@ body {
   border-color: var(--c-line);
 }
 
-:where(button, a, input, select, textarea, [role='button']):focus-visible {
+:where(button, a, input, select, textarea, [role="button"]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -177,9 +177,9 @@ html.dark {
 .thinking-shimmer {
   background: linear-gradient(
     90deg,
-    theme(--color-zinc-400) 0%,
-    theme(--color-zinc-900) 50%,
-    theme(--color-zinc-400) 100%
+    var(--color-zinc-400) 0%,
+    var(--color-zinc-900) 50%,
+    var(--color-zinc-400) 100%
   );
   background-size: 200% 100%;
   -webkit-background-clip: text;
@@ -190,9 +190,9 @@ html.dark {
 .dark .thinking-shimmer {
   background: linear-gradient(
     90deg,
-    theme(--color-zinc-500) 0%,
-    theme(--color-zinc-100) 50%,
-    theme(--color-zinc-500) 100%
+    var(--color-zinc-500) 0%,
+    var(--color-zinc-100) 50%,
+    var(--color-zinc-500) 100%
   );
   background-size: 200% 100%;
   -webkit-background-clip: text;
@@ -211,12 +211,12 @@ html.dark {
 /* ─── highlight.js 语法高亮 ─── */
 /* 适配明/暗模式，明色下采用深色字体，暗色下采用浅色字体。 */
 .hljs {
-  color: theme(--color-zinc-800);
+  color: var(--color-zinc-800);
   background: transparent;
 }
 .hljs-comment,
 .hljs-quote {
-  color: theme(--color-zinc-500);
+  color: var(--color-zinc-500);
   font-style: italic;
 }
 .hljs-keyword,
@@ -224,7 +224,7 @@ html.dark {
 .hljs-built_in,
 .hljs-name,
 .hljs-tag {
-  color: theme(--color-violet-600);
+  color: var(--color-violet-600);
 }
 .hljs-string,
 .hljs-title,
@@ -235,18 +235,18 @@ html.dark {
 .hljs-template-variable,
 .hljs-type,
 .hljs-addition {
-  color: theme(--color-emerald-600);
+  color: var(--color-emerald-600);
 }
 .hljs-number,
 .hljs-symbol,
 .hljs-bullet,
 .hljs-meta,
 .hljs-link {
-  color: theme(--color-amber-600);
+  color: var(--color-amber-600);
 }
 .hljs-variable,
 .hljs-params {
-  color: theme(--color-sky-600);
+  color: var(--color-sky-600);
 }
 .hljs-emphasis {
   font-style: italic;
@@ -257,18 +257,18 @@ html.dark {
 
 /* 暗色模式高亮覆盖 */
 .dark .hljs {
-  color: theme(--color-zinc-100);
+  color: var(--color-zinc-100);
 }
 .dark .hljs-comment,
 .dark .hljs-quote {
-  color: theme(--color-zinc-400);
+  color: var(--color-zinc-400);
 }
 .dark .hljs-keyword,
 .dark .hljs-selector-tag,
 .dark .hljs-built_in,
 .dark .hljs-name,
 .dark .hljs-tag {
-  color: theme(--color-violet-300);
+  color: var(--color-violet-300);
 }
 .dark .hljs-string,
 .dark .hljs-title,
@@ -279,18 +279,18 @@ html.dark {
 .dark .hljs-template-variable,
 .dark .hljs-type,
 .dark .hljs-addition {
-  color: theme(--color-emerald-300);
+  color: var(--color-emerald-300);
 }
 .dark .hljs-number,
 .dark .hljs-symbol,
 .dark .hljs-bullet,
 .dark .hljs-meta,
 .dark .hljs-link {
-  color: theme(--color-amber-300);
+  color: var(--color-amber-300);
 }
 .dark .hljs-variable,
 .dark .hljs-params {
-  color: theme(--color-sky-300);
+  color: var(--color-sky-300);
 }
 
 /* ─── vue-virtual-scroller 基础样式（包内 CSS 在 main.ts 引入；此处仅补滚动容器尺寸） ─── */
@@ -306,17 +306,17 @@ html.dark {
 .prose .code-block {
   margin: 1.25em 0;
   overflow: hidden;
-  border: 1px solid theme(--color-zinc-200);
-  border-radius: theme(--radius-xl);
-  background: theme(--color-zinc-50);
+  border: 1px solid var(--color-zinc-200);
+  border-radius: var(--radius-xl);
+  background: var(--color-zinc-50);
 }
 .prose .code-block__toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.35rem 0.5rem 0.35rem 0.85rem;
-  border-bottom: 1px solid theme(--color-zinc-200);
-  background: theme(--color-zinc-100);
+  border-bottom: 1px solid var(--color-zinc-200);
+  background: var(--color-zinc-100);
 }
 .prose .code-block__lang {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -324,50 +324,50 @@ html.dark {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: theme(--color-zinc-500);
+  color: var(--color-zinc-500);
 }
 .prose .code-block__copy {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   padding: 0.18rem 0.6rem;
-  border-radius: theme(--radius-lg);
+  border-radius: var(--radius-lg);
   font-size: 0.72rem;
   font-weight: 500;
-  color: theme(--color-zinc-500);
+  color: var(--color-zinc-500);
   cursor: pointer;
   transition: all 0.2s ease-out;
 }
 .prose .code-block__copy:hover {
-  background: theme(--color-zinc-200);
-  color: theme(--color-zinc-800);
+  background: var(--color-zinc-200);
+  color: var(--color-zinc-800);
 }
 
 /* 暗色模式代码块框架 */
 .dark .prose .code-block {
-  border-color: theme(--color-zinc-800);
-  background: theme(--color-zinc-900);
+  border-color: var(--color-zinc-800);
+  background: var(--color-zinc-900);
 }
 .dark .prose .code-block__toolbar {
-  border-color: theme(--color-zinc-800);
-  background: theme(--color-zinc-800);
+  border-color: var(--color-zinc-800);
+  background: var(--color-zinc-800);
 }
 .dark .prose .code-block__lang {
-  color: theme(--color-zinc-400);
+  color: var(--color-zinc-400);
 }
 .dark .prose .code-block__copy {
-  color: theme(--color-zinc-400);
+  color: var(--color-zinc-400);
 }
 .dark .prose .code-block__copy:hover {
-  background: theme(--color-zinc-700);
-  color: theme(--color-zinc-100);
+  background: var(--color-zinc-700);
+  color: var(--color-zinc-100);
 }
 /* 复制成功态：品牌强调色，给出明确反馈 */
 .prose .code-block__copy--done {
-  color: theme(--color-emerald-600);
+  color: var(--color-emerald-600);
 }
 .dark .prose .code-block__copy--done {
-  color: theme(--color-emerald-400);
+  color: var(--color-emerald-400);
 }
 /* pre 嵌在容器内，去掉自身边框/圆角/外边距，避免与容器重叠 */
 .prose .code-block pre {
@@ -375,13 +375,13 @@ html.dark {
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: theme(--color-zinc-800);
+  color: var(--color-zinc-800);
 }
 .prose .code-block pre code {
   color: inherit;
 }
 .dark .prose .code-block pre {
-  color: theme(--color-zinc-100);
+  color: var(--color-zinc-100);
 }
 
 ::-webkit-scrollbar {
@@ -389,19 +389,19 @@ html.dark {
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: theme(--color-zinc-300);
+  background: var(--color-zinc-300);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: theme(--color-zinc-400);
+  background: var(--color-zinc-400);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: theme(--color-zinc-600);
+  background: var(--color-zinc-600);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: theme(--color-zinc-500);
+  background: var(--color-zinc-500);
 }

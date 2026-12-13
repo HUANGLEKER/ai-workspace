@@ -5,10 +5,39 @@ import { localizeRequestError, localizeStatus } from '../zh-CN'
 
 const sourceRoot = join(process.cwd(), 'src')
 const allowedTokens = new Set([
-  'AI', 'API', 'RAG', 'Agent', 'Team', 'Workflow', 'Webhook', 'MCP', 'Token',
-  'Trace', 'Request', 'ID', 'JSON', 'URL', 'HTTP', 'SSE', 'OAuth', 'USD',
-  'PDF', 'Markdown', 'Mermaid', 'MinIO', 'MySQL', 'Redis', 'ChromaDB', 'MeiliSearch',
-  'OCR', 'LLM', 'Ctrl', 'Enter', 'Esc', 'Workspace', 'input',
+  'AI',
+  'API',
+  'RAG',
+  'Agent',
+  'Team',
+  'Workflow',
+  'Webhook',
+  'MCP',
+  'Token',
+  'Trace',
+  'Request',
+  'ID',
+  'JSON',
+  'URL',
+  'HTTP',
+  'SSE',
+  'OAuth',
+  'USD',
+  'PDF',
+  'Markdown',
+  'Mermaid',
+  'MinIO',
+  'MySQL',
+  'Redis',
+  'ChromaDB',
+  'MeiliSearch',
+  'OCR',
+  'LLM',
+  'Ctrl',
+  'Enter',
+  'Esc',
+  'Workspace',
+  'input',
 ])
 
 function productionFiles(directory: string): string[] {
@@ -21,7 +50,9 @@ function productionFiles(directory: string): string[] {
 
 function hasUnapprovedEnglish(value: string): boolean {
   const words = value.match(/[A-Za-z][A-Za-z0-9-]*/g) ?? []
-  return words.some(word => word.length > 1 && !allowedTokens.has(word) && !/^\w+:\/\//.test(value))
+  return words.some(
+    (word) => word.length > 1 && !allowedTokens.has(word) && !/^\w+:\/\//.test(value),
+  )
 }
 
 function visibleStrings(source: string): Array<{ line: number; value: string }> {
@@ -37,12 +68,19 @@ function visibleStrings(source: string): Array<{ line: number; value: string }> 
   for (const pattern of patterns) {
     for (const match of template.matchAll(pattern)) {
       const value = match[1].trim()
-      if (!/[=?()`]|\|\||\.value/.test(value) && !/^[a-z][A-Za-z.]*$/.test(value) && value.length > 1) {
+      if (
+        !/[=?()`]|\|\||\.value/.test(value) &&
+        !/^[a-z][A-Za-z.]*$/.test(value) &&
+        value.length > 1
+      ) {
         matches.push({ index: templateStart + (match.index ?? 0), value })
       }
     }
   }
-  return matches.map(match => ({ line: source.slice(0, match.index).split('\n').length, value: match.value }))
+  return matches.map((match) => ({
+    line: source.slice(0, match.index).split('\n').length,
+    value: match.value,
+  }))
 }
 
 describe('简体中文界面契约', () => {
@@ -53,7 +91,16 @@ describe('简体中文界面契约', () => {
     expect(localizeRequestError('没有权限')).toBe('没有权限')
   })
   it('covers the reliable workflow and approval states', () => {
-    for (const state of ['DISPATCHING', 'WAITING', 'APPROVAL_REQUIRED', 'SUCCEEDED', 'UNKNOWN', 'APPROVED', 'REJECTED', 'INVALIDATED']) {
+    for (const state of [
+      'DISPATCHING',
+      'WAITING',
+      'APPROVAL_REQUIRED',
+      'SUCCEEDED',
+      'UNKNOWN',
+      'APPROVED',
+      'REJECTED',
+      'INVALIDATED',
+    ]) {
       expect(localizeStatus(state)).not.toBe(state)
     }
   })
@@ -66,8 +113,8 @@ describe('简体中文界面契约', () => {
     const violations = productionFiles(sourceRoot).flatMap((file) => {
       const source = readFileSync(file, 'utf8')
       return visibleStrings(source)
-        .filter(item => hasUnapprovedEnglish(item.value))
-        .map(item => `${relative(process.cwd(), file)}:${item.line}: ${item.value}`)
+        .filter((item) => hasUnapprovedEnglish(item.value))
+        .map((item) => `${relative(process.cwd(), file)}:${item.line}: ${item.value}`)
     })
 
     expect(violations, violations.join('\n')).toEqual([])

@@ -1,4 +1,7 @@
-import { refreshSession } from './authSession'
+import { toast } from '@/components/ui/toast'
+import { localizeRequestError } from '@/locales/zh-CN'
+import router from '@/router'
+import { useAuthStore } from '@/stores/auth'
 import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 /**
  * Axios 实例封装
@@ -14,25 +17,25 @@ import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/us
  * 因此 401 主要出现在成功回调的 res.code 上，而非 HTTP 状态码。
  */
 import axios, { type InternalAxiosRequestConfig } from 'axios'
-import { toast } from '@/components/ui/toast'
-import router from '@/router'
-import { useAuthStore } from '@/stores/auth'
-import { localizeRequestError } from '@/locales/zh-CN'
+import { refreshSession } from './authSession'
 
 const request = axios.create({
   baseURL: '/api',
-  timeout: 30000
+  timeout: 30000,
 })
 
 // 首次发送和刷新重放都必须属于同一页面身份。
-request.interceptors.request.use(config => {
-  const epoch = (config as RetriableConfig)._userEpoch ??= userEpoch()
+request.interceptors.request.use((config) => {
+  const requestConfig = config as RetriableConfig
+  requestConfig._userEpoch ??= userEpoch()
+  const epoch = requestConfig._userEpoch
   const token = sessionToken()
   if (token === null || epoch !== userEpoch()) throw new Error('登录上下文已变更')
   if (!config.signal) config.signal = userSignal()
-  else if (config.signal instanceof AbortSignal) config.signal = AbortSignal.any([userSignal(), config.signal])
+  else if (config.signal instanceof AbortSignal)
+    config.signal = AbortSignal.any([userSignal(), config.signal])
   if (token) {
-    config.headers['Authorization'] = `Bearer ${token}`
+    config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
@@ -60,8 +63,12 @@ function redirectToLogin() {
 }
 
 /** 401 统一处理：先静默刷新重放一次，失败再跳登录 */
-async function handleUnauthorized(config: RetriableConfig | undefined, serverMsg?: string): Promise<unknown> {
-  if (config?._userEpoch != null && config._userEpoch !== userEpoch()) return Promise.reject(new Error('登录上下文已变更'))
+async function handleUnauthorized(
+  config: RetriableConfig | undefined,
+  serverMsg?: string,
+): Promise<unknown> {
+  if (config?._userEpoch != null && config._userEpoch !== userEpoch())
+    return Promise.reject(new Error('登录上下文已变更'))
   // 登录接口自身返回 401（账户或密码错误）：直接把后端消息抛给登录页，不刷新、不跳转
   if (config?.url && /\/auth\/login/.test(config.url)) {
     return Promise.reject(new Error(serverMsg || '账户或密码错误'))
@@ -79,9 +86,10 @@ async function handleUnauthorized(config: RetriableConfig | undefined, serverMsg
 }
 
 request.interceptors.response.use(
-  response => {
+  (response) => {
     const epoch = (response.config as RetriableConfig)._userEpoch
-    if (epoch != null && !sessionCurrent(epoch)) return Promise.reject(new Error('登录上下文已变更'))
+    if (epoch != null && !sessionCurrent(epoch))
+      return Promise.reject(new Error('登录上下文已变更'))
     const res = response.data
     if (res.code === 200) {
       return res.data
@@ -96,18 +104,21 @@ request.interceptors.response.use(
     }
     return Promise.reject(new Error(msg))
   },
-  error => {
+  (error) => {
     const epoch = (error.config as RetriableConfig | undefined)?._userEpoch
-    if (epoch != null && !sessionCurrent(epoch)) return Promise.reject(new Error('登录上下文已变更'))
+    if (epoch != null && !sessionCurrent(epoch))
+      return Promise.reject(new Error('登录上下文已变更'))
     if (error.response?.status === 401) {
       return handleUnauthorized(error.config as RetriableConfig, error.response?.data?.message)
     }
-    const msg = localizeRequestError(error.response?.data?.message || error.message || '网络连接失败')
+    const msg = localizeRequestError(
+      error.response?.data?.message || error.message || '网络连接失败',
+    )
     if (!(error.config as RetriableConfig)?.silent) {
       toast.error(msg)
     }
     return Promise.reject(new Error(msg))
-  }
+  },
 )
 
 export default request

@@ -37,7 +37,7 @@ const TYPE_TITLE: Record<ArtifactType, string> = {
   json: 'JSON',
   mermaid: 'Mermaid 图',
   prd: 'PRD 文档',
-  code: '代码'
+  code: '代码',
 }
 
 /** 把围栏 info 串（如 "sql"、"html"、"ts"）归一化为 ArtifactType；非独立产物类型返回 null */
@@ -70,21 +70,21 @@ export function extractArtifacts(content: string): Artifact[] {
   const counter: Partial<Record<ArtifactType, number>> = {}
 
   const push = (type: ArtifactType, language: string, body: string) => {
-    const n = (counter[type] = (counter[type] || 0) + 1)
+    const n = (counter[type] ?? 0) + 1
+    counter[type] = n
     artifacts.push({
       id: `${type}-${n}`,
       type,
       title: n > 1 ? `${TYPE_TITLE[type]} ${n}` : TYPE_TITLE[type],
       language,
-      content: body.trim()
+      content: body.trim(),
     })
   }
 
   // 逐个匹配围栏代码块；同时兼容「已闭合」与流式期间「未闭合」（取到字符串末尾）的块。
   const fenceRe = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g
-  let m: RegExpExecArray | null
   let hadFence = false
-  while ((m = fenceRe.exec(src)) !== null) {
+  for (const m of src.matchAll(fenceRe)) {
     const lang = (m[1] || '').trim().split(/\s+/)[0] || ''
     const body = m[2] || ''
     if (!body.trim()) continue
@@ -142,7 +142,7 @@ function extByLang(lang: string): string {
     bash: 'sh',
     shell: 'sh',
     yaml: 'yml',
-    css: 'css'
+    css: 'css',
   }
   return map[lang.toLowerCase()] || 'txt'
 }

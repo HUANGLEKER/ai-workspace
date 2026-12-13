@@ -1,3 +1,4 @@
+import type { PageResult, TokenUsage } from '@/types'
 /**
  * Agent 管理 API
  *
@@ -8,7 +9,6 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
-import type { PageResult, TokenUsage } from '@/types'
 
 export interface Agent {
   id?: number
@@ -78,17 +78,21 @@ export const updateAgent = (data: Agent) => request.put('/agent/update', data)
 export const deleteAgent = (id: number) => request.delete(`/agent/delete/${id}`)
 export const runAgent = (id: number, input: string, useMemory = false) =>
   request.post<unknown, AgentRunResult>(`/agent/${id}/run`, { input, useMemory })
-export const listAgentTemplates = () => request.get<unknown, AgentTemplate[]>('/agent/template/list')
-export const importAgentTemplate = (templateId: number) => request.post<unknown, Agent>('/agent/template/import', { templateId })
+export const listAgentTemplates = () =>
+  request.get<unknown, AgentTemplate[]>('/agent/template/list')
+export const importAgentTemplate = (templateId: number) =>
+  request.post<unknown, Agent>('/agent/template/import', { templateId })
 export const pageAgentTeams = (params?: { page?: number; size?: number; keyword?: string }) =>
   request.get<unknown, PageResult<AgentTeam>>('/agent/team/page', { params })
 export const getAgentTeam = (id: number) => request.get<unknown, AgentTeam>(`/agent/team/${id}`)
 export const addAgentTeam = (data: AgentTeam) => request.post('/agent/team/add', data)
-export const updateAgentTeam = (id: number, data: AgentTeam) => request.put(`/agent/team/${id}`, data)
+export const updateAgentTeam = (id: number, data: AgentTeam) =>
+  request.put(`/agent/team/${id}`, data)
 export const deleteAgentTeam = (id: number) => request.delete(`/agent/team/${id}`)
 export const runAgentTeam = (id: number, input: string) =>
   request.post<unknown, AgentTeamRunResult>(`/agent/team/${id}/run`, { input })
-export const getAgentRunSteps = (runId: number) => request.get<unknown, AgentRunStep[]>(`/agent/run/${runId}/steps`)
+export const getAgentRunSteps = (runId: number) =>
+  request.get<unknown, AgentRunStep[]>(`/agent/run/${runId}/steps`)
 
 /** Agent 流式运行的一步执行轨迹 */
 export interface AgentStep {
@@ -115,37 +119,46 @@ export function runAgentStream(
     onError: (err: string) => void
   },
   signal?: AbortSignal,
-  useMemory = false
+  useMemory = false,
 ): Promise<void> {
   let answer: string | undefined
   let invalid = false
-  return streamSSE(`/api/agent/${id}/run/stream`, { input, useMemory }, {
-    signal,
-    requireDone: true,
-    onCancel: handlers.onCancel ?? (() => handlers.onError('运行已取消')),
-    // step/answer/error 帧不是展示文本，统一走 onMeta 分拣
-    extract: () => undefined,
-    onMeta: (data) => {
-      try {
-        const frame = JSON.parse(data)
-        if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
-        else if (frame.type === 'answer') {
-          if (answer !== undefined || typeof frame.output !== 'string' || !frame.output.trim()) invalid = true
-          else answer = frame.output
+  return streamSSE(
+    `/api/agent/${id}/run/stream`,
+    { input, useMemory },
+    {
+      signal,
+      requireDone: true,
+      onCancel: handlers.onCancel ?? (() => handlers.onError('运行已取消')),
+      // step/answer/error 帧不是展示文本，统一走 onMeta 分拣
+      extract: () => undefined,
+      onMeta: (data) => {
+        try {
+          const frame = JSON.parse(data)
+          if (frame.type === 'step') handlers.onStep(frame.step as AgentStep)
+          else if (frame.type === 'answer') {
+            if (answer !== undefined || typeof frame.output !== 'string' || !frame.output.trim())
+              invalid = true
+            else answer = frame.output
+          } else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
+          else if (frame.type === 'usage')
+            handlers.onUsage?.({
+              promptTokens: frame.prompt_tokens ?? null,
+              completionTokens: frame.completion_tokens ?? null,
+              totalTokens: frame.total_tokens ?? null,
+            })
+          else if (frame.type === 'error') invalid = true
+        } catch {
+          invalid = true
         }
-        else if (frame.type === 'memory') handlers.onMemory?.(frame.memories ?? [])
-        else if (frame.type === 'usage') handlers.onUsage?.({ promptTokens: frame.prompt_tokens ?? null, completionTokens: frame.completion_tokens ?? null, totalTokens: frame.total_tokens ?? null })
-        else if (frame.type === 'error') invalid = true
-      } catch {
-        invalid = true
-      }
+      },
+      onChunk: () => {},
+      onDone: () => {
+        if (!answer || invalid) return handlers.onError('Agent 未返回唯一有效答案')
+        handlers.onAnswer(answer)
+        handlers.onDone()
+      },
+      onError: handlers.onError,
     },
-    onChunk: () => {},
-    onDone: () => {
-      if (!answer || invalid) return handlers.onError('Agent 未返回唯一有效答案')
-      handlers.onAnswer(answer)
-      handlers.onDone()
-    },
-    onError: handlers.onError
-  })
+  )
 }

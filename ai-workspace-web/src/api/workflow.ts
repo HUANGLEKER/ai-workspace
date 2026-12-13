@@ -98,16 +98,32 @@ export const getWorkflow = (id: number) => request.get<unknown, Workflow>(`/work
 export const addWorkflow = (data: Workflow) => request.post('/workflow/add', data)
 export const updateWorkflow = (data: Workflow) => request.put('/workflow/update', data)
 export const deleteWorkflow = (id: number) => request.delete(`/workflow/delete/${id}`)
-export const runWorkflow = (id: number, input: string, useMemory: boolean, idempotencyKey: string) =>
-  request.post<unknown, WorkflowRunAccepted>(`/workflow/${id}/run`, { input, useMemory }, { headers: { 'Idempotency-Key': idempotencyKey } })
+export const runWorkflow = (
+  id: number,
+  input: string,
+  useMemory: boolean,
+  idempotencyKey: string,
+) =>
+  request.post<unknown, WorkflowRunAccepted>(
+    `/workflow/${id}/run`,
+    { input, useMemory },
+    { headers: { 'Idempotency-Key': idempotencyKey } },
+  )
 export const pageWorkflowRuns = (page = 1, size = 10) =>
-  request.get<unknown, PageResult<WorkflowRunRecord>>('/workflow/run/page', { params: { page, size } })
-export const getWorkflowRun = (id: number) => request.get<unknown, WorkflowRunRecord>(`/workflow/run/${id}`)
-export const listWorkflowRunSteps = (id: number) => request.get<unknown, WorkflowRunStep[]>(`/workflow/run/${id}/steps`)
+  request.get<unknown, PageResult<WorkflowRunRecord>>('/workflow/run/page', {
+    params: { page, size },
+  })
+export const getWorkflowRun = (id: number) =>
+  request.get<unknown, WorkflowRunRecord>(`/workflow/run/${id}`)
+export const listWorkflowRunSteps = (id: number) =>
+  request.get<unknown, WorkflowRunStep[]>(`/workflow/run/${id}/steps`)
 export const cancelWorkflowRun = (id: number) => request.post(`/workflow/run/${id}/cancel`)
-export const retryWorkflowRun = (id: number) => request.post<unknown, WorkflowRunResult>(`/workflow/run/${id}/retry`)
+export const retryWorkflowRun = (id: number) =>
+  request.post<unknown, WorkflowRunResult>(`/workflow/run/${id}/retry`)
 export const listWorkflowApprovals = (status?: string) =>
-  request.get<unknown, WorkflowApproval[]>('/workflow/approval/list', { params: status ? { status } : undefined })
+  request.get<unknown, WorkflowApproval[]>('/workflow/approval/list', {
+    params: status ? { status } : undefined,
+  })
 export const approveWorkflowApproval = (id: number, comment = '') =>
   request.post(`/workflow/approval/${id}/approve`, { comment })
 export const rejectWorkflowApproval = (id: number, comment = '') =>

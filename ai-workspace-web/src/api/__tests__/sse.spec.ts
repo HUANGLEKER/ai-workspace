@@ -3,7 +3,7 @@
  * 行缓冲跨 chunk 拼接、UTF-8 多字节截断、[DONE] 哨兵、
  * 元数据帧旁路、JSON 错误响应兜底（限流等）、AbortSignal 取消语义。
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { streamSSE } from '../sse'
 vi.mock('../request', () => ({ default: {} }))
 
@@ -13,7 +13,7 @@ function sseResponse(chunks: Uint8Array[]): Response {
     start(controller) {
       for (const c of chunks) controller.enqueue(c)
       controller.close()
-    }
+    },
   })
   return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
 }
@@ -29,16 +29,23 @@ interface Collected {
   errors: string[]
 }
 
-async function run(resp: Response, extra: Partial<Parameters<typeof streamSSE>[2]> = {}): Promise<Collected> {
+async function run(
+  resp: Response,
+  extra: Partial<Parameters<typeof streamSSE>[2]> = {},
+): Promise<Collected> {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resp))
   const out: Collected = { chunks: [], metas: [], done: 0, errors: [] }
-  await streamSSE('/api/test', {}, {
-    onChunk: (t) => out.chunks.push(t),
-    onMeta: (d) => out.metas.push(d),
-    onDone: () => out.done++,
-    onError: (e) => out.errors.push(e),
-    ...extra
-  })
+  await streamSSE(
+    '/api/test',
+    {},
+    {
+      onChunk: (t) => out.chunks.push(t),
+      onMeta: (d) => out.metas.push(d),
+      onDone: () => out.done++,
+      onError: (e) => out.errors.push(e),
+      ...extra,
+    },
+  )
   return out
 }
 
@@ -51,25 +58,28 @@ afterEach(() => {
 
 describe('streamSSE 流解析', () => {
   it('recognizes CRLF DONE and ignores any later token', async () => {
-    const out = await run(sseResponse([enc('data: {"token":"first"}\r\n\r\ndata: [DONE]\r\n\r\ndata: {"token":"late"}\r\n\r\n')]))
+    const out = await run(
+      sseResponse([
+        enc('data: {"token":"first"}\r\n\r\ndata: [DONE]\r\n\r\ndata: {"token":"late"}\r\n\r\n'),
+      ]),
+    )
     expect(out.chunks).toEqual(['first'])
     expect(out.done).toBe(1)
   })
   it('解析 token 帧并以 [DONE] 收尾，onDone 恰好一次', async () => {
-    const out = await run(sseResponse([
-      enc('data: {"token":"he"}\n\ndata: {"token":"llo"}\n\n'),
-      enc('data: [DONE]\n\n')
-    ]))
+    const out = await run(
+      sseResponse([
+        enc('data: {"token":"he"}\n\ndata: {"token":"llo"}\n\n'),
+        enc('data: [DONE]\n\n'),
+      ]),
+    )
     expect(out.chunks).toEqual(['he', 'llo'])
     expect(out.done).toBe(1)
     expect(out.errors).toEqual([])
   })
 
   it('一行被拆进两个 chunk 时正确缓冲拼接', async () => {
-    const out = await run(sseResponse([
-      enc('data: {"tok'),
-      enc('en":"abc"}\n\ndata: [DONE]\n\n')
-    ]))
+    const out = await run(sseResponse([enc('data: {"tok'), enc('en":"abc"}\n\ndata: [DONE]\n\n')]))
     expect(out.chunks).toEqual(['abc'])
   })
 
@@ -82,9 +92,11 @@ describe('streamSSE 流解析', () => {
   })
 
   it('extract 返回 undefined 的帧走 onMeta 旁路，不进 onChunk', async () => {
-    const out = await run(sseResponse([
-      enc('data: {"type":"usage","total_tokens":5}\n\ndata: {"token":"x"}\n\ndata: [DONE]\n\n')
-    ]))
+    const out = await run(
+      sseResponse([
+        enc('data: {"type":"usage","total_tokens":5}\n\ndata: {"token":"x"}\n\ndata: [DONE]\n\n'),
+      ]),
+    )
     expect(out.chunks).toEqual(['x'])
     expect(out.metas).toEqual(['{"type":"usage","total_tokens":5}'])
   })
@@ -98,17 +110,19 @@ describe('streamSSE 流解析', () => {
   it('注入 Authorization 头', async () => {
     const f = vi.fn().mockResolvedValue(sseResponse([enc('data: [DONE]\n\n')]))
     vi.stubGlobal('fetch', f)
-    await streamSSE('/api/test', { a: 1 }, { onChunk: () => {}, onDone: () => {}, onError: () => {} })
+    await streamSSE(
+      '/api/test',
+      { a: 1 },
+      { onChunk: () => {}, onDone: () => {}, onError: () => {} },
+    )
     const headers = f.mock.calls[0][1].headers as Record<string, string>
-    expect(headers['Authorization']).toBe('Bearer tk')
+    expect(headers.Authorization).toBe('Bearer tk')
   })
 })
 
 describe('streamSSE 错误与取消', () => {
   it('SSE 错误帧透出 onError，而不是静默结束', async () => {
-    const out = await run(sseResponse([
-      enc('data: {"error":"上游模型不可用"}\n\n')
-    ]))
+    const out = await run(sseResponse([enc('data: {"error":"上游模型不可用"}\n\n')]))
     expect(out.errors).toEqual(['上游模型不可用'])
     expect(out.chunks).toEqual([])
     expect(out.done).toBe(0)
@@ -122,7 +136,7 @@ describe('streamSSE 错误与取消', () => {
 
   it('HTTP 200 + JSON 包装错误（如限流 429）透出 message 而非静默空流', async () => {
     const resp = new Response(JSON.stringify({ code: 429, message: '请求过于频繁，请稍后再试' }), {
-      headers: { 'content-type': 'application/json' }
+      headers: { 'content-type': 'application/json' },
     })
     const out = await run(resp)
     expect(out.errors).toEqual(['请求过于频繁，请稍后再试'])
@@ -135,11 +149,15 @@ describe('streamSSE 错误与取消', () => {
     abortErr.name = 'AbortError'
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortErr))
     const out: Collected = { chunks: [], metas: [], done: 0, errors: [] }
-    await streamSSE('/api/test', {}, {
-      onChunk: (t) => out.chunks.push(t),
-      onDone: () => out.done++,
-      onError: (e) => out.errors.push(e)
-    })
+    await streamSSE(
+      '/api/test',
+      {},
+      {
+        onChunk: (t) => out.chunks.push(t),
+        onDone: () => out.done++,
+        onError: (e) => out.errors.push(e),
+      },
+    )
     expect(out.done).toBe(1)
     expect(out.errors).toEqual([])
   })
@@ -147,11 +165,15 @@ describe('streamSSE 错误与取消', () => {
   it('网络错误走 onError', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connection refused')))
     const out: Collected = { chunks: [], metas: [], done: 0, errors: [] }
-    await streamSSE('/api/test', {}, {
-      onChunk: () => {},
-      onDone: () => out.done++,
-      onError: (e) => out.errors.push(e)
-    })
+    await streamSSE(
+      '/api/test',
+      {},
+      {
+        onChunk: () => {},
+        onDone: () => out.done++,
+        onError: (e) => out.errors.push(e),
+      },
+    )
     expect(out.errors).toEqual(['connection refused'])
     expect(out.done).toBe(0)
   })
@@ -161,7 +183,7 @@ it.each([
   'data: {"type":"step"}\n',
   'data: {"type":"answer","output":"ok"}\n',
   'data: [DONE]\n',
-  'data: {"type":"answer","output":"ok"}\ndata: {"type":"answer","output":"again"}\ndata: [DONE]\n'
+  'data: {"type":"answer","output":"ok"}\ndata: {"type":"answer","output":"again"}\ndata: [DONE]\n',
 ])('rejects incomplete or duplicate Agent output %s', async (body) => {
   const { runAgentStream } = await import('../agent')
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([enc(body)])))

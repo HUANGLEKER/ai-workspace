@@ -4,11 +4,11 @@ import { deletePlugin, getPlugin, importPluginManifest, listPlugins } from '../p
 const requestMock = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
-  delete: vi.fn()
+  delete: vi.fn(),
 }))
 
 vi.mock('../request', () => ({
-  default: requestMock
+  default: requestMock,
 }))
 
 describe('Plugin API', () => {
@@ -20,7 +20,7 @@ describe('Plugin API', () => {
     const manifest = {
       name: 'github',
       version: '1.0.0',
-      tools: [{ name: 'list_issues', method: 'GET', url: 'https://api.github.com/issues' }]
+      tools: [{ name: 'list_issues', method: 'GET', url: 'https://api.github.com/issues' }],
     }
 
     listPlugins()
@@ -30,7 +30,9 @@ describe('Plugin API', () => {
 
     expect(requestMock.get).toHaveBeenNthCalledWith(1, '/plugin/list')
     expect(requestMock.get).toHaveBeenNthCalledWith(2, '/plugin/7')
-    expect(requestMock.post).toHaveBeenNthCalledWith(1, '/plugin/import', manifest, { silent: true })
+    expect(requestMock.post).toHaveBeenNthCalledWith(1, '/plugin/import', manifest, {
+      silent: true,
+    })
     expect(requestMock.delete).toHaveBeenNthCalledWith(1, '/plugin/7', { silent: true })
   })
 })

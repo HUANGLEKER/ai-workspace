@@ -1,3 +1,11 @@
+import type {
+  ChatMessage,
+  ChatModel,
+  ChatSession,
+  MemoryReference,
+  PageResult,
+  TokenUsage,
+} from '@/types'
 /**
  * Chat 相关 API
  *
@@ -10,29 +18,24 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
-import type { ChatSession, ChatMessage, ChatModel, PageResult, TokenUsage, MemoryReference } from '@/types'
 
-export const listModels = () =>
-  request.get<unknown, ChatModel[]>('/chat/model/list')
+export const listModels = () => request.get<unknown, ChatModel[]>('/chat/model/list')
 
 // --- 模型管理（管理员） ---
 export const pageModels = (params: { page: number; size: number; modelName?: string }) =>
   request.get<unknown, PageResult<ChatModel>>('/chat/model/page', { params })
 
-export const addModel = (data: ChatModel) =>
-  request.post<unknown, void>('/chat/model/add', data)
+export const addModel = (data: ChatModel) => request.post<unknown, void>('/chat/model/add', data)
 
 export const updateModel = (data: ChatModel) =>
   request.put<unknown, void>('/chat/model/update', data)
 
-export const deleteModel = (id: number) =>
-  request.delete<unknown, void>(`/chat/model/${id}`)
+export const deleteModel = (id: number) => request.delete<unknown, void>(`/chat/model/${id}`)
 
 export const toggleModelStatus = (id: number, enabled: number) =>
   request.put<unknown, void>('/chat/model/status', { id, enabled })
 
-export const listSessions = () =>
-  request.get<unknown, ChatSession[]>('/chat/session/list')
+export const listSessions = () => request.get<unknown, ChatSession[]>('/chat/session/list')
 
 export const createSession = (data: { title?: string; modelName?: string }) =>
   request.post<unknown, ChatSession>('/chat/session/add', data)
@@ -43,11 +46,12 @@ export const renameSession = (id: number, title: string) =>
 export const updateSessionPrompt = (id: number, systemPrompt: string) =>
   request.put<unknown, void>(`/chat/session/${id}/prompt`, { systemPrompt })
 
-export const updateSessionPreferences = (id: number, preferences: { pinned: boolean; favorite: boolean }) =>
-  request.put<unknown, void>(`/chat/session/${id}/preferences`, preferences)
+export const updateSessionPreferences = (
+  id: number,
+  preferences: { pinned: boolean; favorite: boolean },
+) => request.put<unknown, void>(`/chat/session/${id}/preferences`, preferences)
 
-export const deleteSession = (id: number) =>
-  request.delete<unknown, void>(`/chat/session/${id}`)
+export const deleteSession = (id: number) => request.delete<unknown, void>(`/chat/session/${id}`)
 
 export const listMessages = (sessionId: number) =>
   request.get<unknown, ChatMessage[]>(`/chat/session/${sessionId}/messages`)
@@ -61,11 +65,25 @@ export const sendMessageStream = (
   signal?: AbortSignal,
   onUsage?: (usage: TokenUsage) => void,
   onTitle?: (title: string) => void,
-  opts?: { regenerateMessageId?: number; isActive?: () => boolean; onMessageIds?: (ids: { userId: number; assistantId: number }) => void; webSearch?: boolean; useMemory?: boolean; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
+  opts?: {
+    regenerateMessageId?: number
+    isActive?: () => boolean
+    onMessageIds?: (ids: { userId: number; assistantId: number }) => void
+    webSearch?: boolean
+    useMemory?: boolean
+    onStatus?: (status: string) => void
+    onMemory?: (memories: MemoryReference[]) => void
+  },
 ) =>
   streamSSE(
     '/api/chat/send',
-    { sessionId, content, regenerateMessageId: opts?.regenerateMessageId, webSearch: opts?.webSearch ?? false, useMemory: opts?.useMemory ?? false },
+    {
+      sessionId,
+      content,
+      regenerateMessageId: opts?.regenerateMessageId,
+      webSearch: opts?.webSearch ?? false,
+      useMemory: opts?.useMemory ?? false,
+    },
     {
       isActive: opts?.isActive,
       onChunk,
@@ -78,12 +96,15 @@ export const sendMessageStream = (
           ? (data) => {
               try {
                 const j = JSON.parse(data)
-                if (j.type === 'message_ids') { opts?.onMessageIds?.(j); return }
+                if (j.type === 'message_ids') {
+                  opts?.onMessageIds?.(j)
+                  return
+                }
                 if (j.type === 'usage' && onUsage) {
                   onUsage({
                     promptTokens: j.prompt_tokens ?? null,
                     completionTokens: j.completion_tokens ?? null,
-                    totalTokens: j.total_tokens ?? null
+                    totalTokens: j.total_tokens ?? null,
                   })
                 } else if (j.type === 'title' && onTitle && j.title) {
                   onTitle(j.title)
@@ -96,8 +117,9 @@ export const sendMessageStream = (
                 /* 非 JSON 元数据帧，忽略 */
               }
             }
-          : undefined
-    }
+          : undefined,
+    },
   )
 
-export const deleteChatMessage = (sessionId: number, messageId: number) => request.delete<unknown, void>(`/chat/session/${sessionId}/messages/${messageId}`)
+export const deleteChatMessage = (sessionId: number, messageId: number) =>
+  request.delete<unknown, void>(`/chat/session/${sessionId}/messages/${messageId}`)

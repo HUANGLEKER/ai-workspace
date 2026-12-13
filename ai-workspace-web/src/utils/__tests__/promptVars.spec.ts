@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { extractVars, fillVars } from '../promptVars'
 
 describe('extractVars', () => {
@@ -21,7 +21,9 @@ describe('extractVars', () => {
 
 describe('fillVars', () => {
   it('替换已填变量', () => {
-    expect(fillVars('把{{原文}}翻译成{{语言}}', { 原文: 'hello', 语言: '中文' })).toBe('把hello翻译成中文')
+    expect(fillVars('把{{原文}}翻译成{{语言}}', { 原文: 'hello', 语言: '中文' })).toBe(
+      '把hello翻译成中文',
+    )
   })
 
   it('未填的变量保留原样（用户可继续编辑）', () => {

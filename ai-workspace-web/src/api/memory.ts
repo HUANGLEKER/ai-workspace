@@ -1,10 +1,10 @@
+import type { MemoryReference, PageResult } from '@/types'
 /**
  * Memory Center API
  *
  * Memory 按 userId 私有，Go 后端负责权限与元数据，FastAPI 负责抽取和语义召回。
  */
 import request from './request'
-import type { MemoryReference, PageResult } from '@/types'
 export type { MemoryReference }
 
 export interface MemoryItem {
@@ -54,8 +54,7 @@ export interface MemoryUpdatePayload extends MemoryCreatePayload {
 export const pageMemories = (params: MemoryPageParams) =>
   request.get<unknown, PageResult<MemoryItem>>('/memory/page', { params })
 
-export const getMemory = (id: number) =>
-  request.get<unknown, MemoryItem>(`/memory/${id}`)
+export const getMemory = (id: number) => request.get<unknown, MemoryItem>(`/memory/${id}`)
 
 export const addMemory = (data: MemoryCreatePayload) =>
   request.post('/memory/add', data, { silent: true } as never)

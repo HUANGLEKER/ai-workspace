@@ -1,3 +1,4 @@
+import type { FileInfo, PageResult } from '@/types'
 /**
  * 文件中心 API
  *
@@ -6,13 +7,11 @@
  * 列表按 uploadBy 隔离（非 createBy），见 CLAUDE.md 归属说明。
  */
 import request from './request'
-import type { FileInfo, PageResult } from '@/types'
 
 export const listFiles = (params: { page: number; size: number; fileName?: string }) =>
   request.get<unknown, PageResult<FileInfo>>('/file/list', { params })
 
-export const deleteFile = (id: number) =>
-  request.delete<unknown, void>(`/file/delete/${id}`)
+export const deleteFile = (id: number) => request.delete<unknown, void>(`/file/delete/${id}`)
 
 export const getFileUrl = async (id: number) => {
   const res = await request.get<unknown, { url: string }>(`/file/presign/${id}`)

@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 /**
  * 定时任务管理 API（仅管理员）
  *
@@ -6,7 +7,6 @@
  * cleanJobLogs 为物理删除，sys_job_log 表不含 deleted 字段。
  */
 import request from './request'
-import type { PageResult } from '@/types'
 
 export interface SysJob {
   id?: number
@@ -37,8 +37,6 @@ export interface SysJobLog {
   createTime: string
 }
 
-
-
 export const pageJobs = (params: { page: number; size: number; jobName?: string }) =>
   request.get<unknown, PageResult<SysJob>>('/job/page', { params })
 export const listHandlers = () => request.get<unknown, string[]>('/job/handlers')
@@ -48,6 +46,10 @@ export const deleteJob = (id: number) => request.delete(`/job/delete/${id}`)
 export const changeJobStatus = (id: number, status: number) =>
   request.put('/job/status', { id, status })
 export const runJob = (id: number) => request.post(`/job/run/${id}`)
-export const pageJobLogs = (params: { page: number; size: number; jobName?: string; status?: number }) =>
-  request.get<unknown, PageResult<SysJobLog>>('/job/log/page', { params })
+export const pageJobLogs = (params: {
+  page: number
+  size: number
+  jobName?: string
+  status?: number
+}) => request.get<unknown, PageResult<SysJobLog>>('/job/log/page', { params })
 export const cleanJobLogs = () => request.delete('/job/log/clean')

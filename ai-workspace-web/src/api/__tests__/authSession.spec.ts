@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bindAuthSession, useAuthStore } from '@/stores/auth'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { refreshSession } from '../authSession'
 
 vi.mock('@/api/auth', () => ({ getUserInfo: vi.fn() }))
@@ -21,8 +21,8 @@ it('does not restore credentials after logout during refresh', async () => {
       () =>
         new Promise<Response>((r) => {
           resolve = r
-        })
-    )
+        }),
+    ),
   )
   const pending = refreshSession()
   useAuthStore.getState().logout()

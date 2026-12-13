@@ -33,7 +33,9 @@ export function sessionCurrent(capturedEpoch: number) {
 }
 export function onUserReset(reset: () => void) {
   listeners.add(reset)
-  return () => { listeners.delete(reset) }
+  return () => {
+    listeners.delete(reset)
+  }
 }
 export function resetUserScope() {
   epoch++

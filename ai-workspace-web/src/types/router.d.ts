@@ -10,5 +10,3 @@ declare module 'vue-router' {
     hideGlobalTitle?: boolean
   }
 }
-
-export {}

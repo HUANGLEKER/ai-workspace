@@ -1,3 +1,13 @@
+import type {
+  ChatMessage,
+  KbDocument,
+  KnowledgeBase,
+  MemoryReference,
+  PageResult,
+  RagSession,
+  RagSource,
+  TokenUsage,
+} from '@/types'
 /**
  * 知识库与 RAG 相关 API
  *
@@ -8,10 +18,8 @@
  */
 import request from './request'
 import { streamSSE } from './sse'
-import type { KnowledgeBase, KbDocument, PageResult, RagSource, RagSession, ChatMessage, TokenUsage, MemoryReference } from '@/types'
 
-export const listKnowledgeBases = () =>
-  request.get<unknown, KnowledgeBase[]>('/kb/list')
+export const listKnowledgeBases = () => request.get<unknown, KnowledgeBase[]>('/kb/list')
 
 export const createKnowledgeBase = (data: { kbName: string; description: string }) =>
   request.post<unknown, KnowledgeBase>('/kb/add', data)
@@ -19,8 +27,7 @@ export const createKnowledgeBase = (data: { kbName: string; description: string 
 export const updateKnowledgeBase = (data: Partial<KnowledgeBase>) =>
   request.put<unknown, void>('/kb/update', data)
 
-export const deleteKnowledgeBase = (id: number) =>
-  request.delete<unknown, void>(`/kb/delete/${id}`)
+export const deleteKnowledgeBase = (id: number) => request.delete<unknown, void>(`/kb/delete/${id}`)
 
 export const listDocuments = (params: { kbId: number; page?: number; size?: number }) =>
   request.get<unknown, PageResult<KbDocument>>('/document/list', { params })
@@ -28,8 +35,7 @@ export const listDocuments = (params: { kbId: number; page?: number; size?: numb
 export const deleteDocument = (id: number) =>
   request.delete<unknown, void>(`/document/delete/${id}`)
 
-export const rebuildRag = (kbId: number) =>
-  request.post<unknown, void>('/rag/rebuild', { kbId })
+export const rebuildRag = (kbId: number) => request.post<unknown, void>('/rag/rebuild', { kbId })
 
 // ─── 知识库问答会话（历史持久化 + 多轮上下文） ─────────────────────────
 
@@ -45,11 +51,12 @@ export const renameRagSession = (id: number, title: string) =>
 export const updateRagSessionPrompt = (id: number, systemPrompt: string) =>
   request.put<unknown, void>(`/rag/session/${id}/prompt`, { systemPrompt })
 
-export const updateRagSessionPreferences = (id: number, preferences: { pinned: boolean; favorite: boolean }) =>
-  request.put<unknown, void>(`/rag/session/${id}/preferences`, preferences)
+export const updateRagSessionPreferences = (
+  id: number,
+  preferences: { pinned: boolean; favorite: boolean },
+) => request.put<unknown, void>(`/rag/session/${id}/preferences`, preferences)
 
-export const deleteRagSession = (id: number) =>
-  request.delete<unknown, void>(`/rag/session/${id}`)
+export const deleteRagSession = (id: number) => request.delete<unknown, void>(`/rag/session/${id}`)
 
 export const clearRagMessages = (id: number) =>
   request.delete<unknown, void>(`/rag/session/${id}/messages`)
@@ -60,11 +67,11 @@ export const clearRagMessages = (id: number) =>
  */
 export const listRagMessages = async (sessionId: number): Promise<ChatMessage[]> => {
   const raw = await request.get<unknown, (ChatMessage & { sources?: unknown })[]>(
-    `/rag/session/${sessionId}/messages`
+    `/rag/session/${sessionId}/messages`,
   )
   return raw.map((m) => ({
     ...m,
-    sources: typeof m.sources === 'string' && m.sources ? safeParseSources(m.sources) : undefined
+    sources: typeof m.sources === 'string' && m.sources ? safeParseSources(m.sources) : undefined,
   }))
 }
 
@@ -84,13 +91,28 @@ function safeParseSources(s: string): RagSource[] | undefined {
  * 其余结构化帧（sources/usage/title）经 onMeta 旁路分发，与正文渲染解耦。
  */
 export const ragChatStream = (
-  params: { sessionId: number; question: string; regenerateMessageId?: number; topK?: number; model?: string; webSearch?: boolean; useMemory?: boolean },
+  params: {
+    sessionId: number
+    question: string
+    regenerateMessageId?: number
+    topK?: number
+    model?: string
+    webSearch?: boolean
+    useMemory?: boolean
+  },
   onChunk: (text: string) => void,
   onSources: (sources: RagSource[]) => void,
   onDone: () => void,
   onError: (err: string) => void,
   signal?: AbortSignal,
-  opts?: { isActive?: () => boolean; onMessageIds?: (ids: { userId: number; assistantId: number }) => void; onUsage?: (usage: TokenUsage) => void; onTitle?: (title: string) => void; onStatus?: (status: string) => void; onMemory?: (memories: MemoryReference[]) => void }
+  opts?: {
+    isActive?: () => boolean
+    onMessageIds?: (ids: { userId: number; assistantId: number }) => void
+    onUsage?: (usage: TokenUsage) => void
+    onTitle?: (title: string) => void
+    onStatus?: (status: string) => void
+    onMemory?: (memories: MemoryReference[]) => void
+  },
 ) =>
   streamSSE('/api/rag/chat', params, {
     isActive: opts?.isActive,
@@ -111,13 +133,16 @@ export const ragChatStream = (
     onMeta: (data) => {
       try {
         const j = JSON.parse(data)
-        if (j.type === 'message_ids') { opts?.onMessageIds?.(j); return }
+        if (j.type === 'message_ids') {
+          opts?.onMessageIds?.(j)
+          return
+        }
         if (j.type === 'sources') onSources(j.sources ?? [])
         else if (j.type === 'usage' && opts?.onUsage) {
           opts.onUsage({
             promptTokens: j.prompt_tokens ?? null,
             completionTokens: j.completion_tokens ?? null,
-            totalTokens: j.total_tokens ?? null
+            totalTokens: j.total_tokens ?? null,
           })
         } else if (j.type === 'title' && opts?.onTitle && j.title) opts.onTitle(j.title)
         else if (j.type === 'status' && opts?.onStatus && j.status) opts.onStatus(j.status)
@@ -125,7 +150,8 @@ export const ragChatStream = (
       } catch {
         /* 非 JSON 元数据帧，忽略 */
       }
-    }
+    },
   })
 
-export const deleteRagMessage = (sessionId: number, messageId: number) => request.delete<unknown, void>(`/rag/session/${sessionId}/messages/${messageId}`)
+export const deleteRagMessage = (sessionId: number, messageId: number) =>
+  request.delete<unknown, void>(`/rag/session/${sessionId}/messages/${messageId}`)

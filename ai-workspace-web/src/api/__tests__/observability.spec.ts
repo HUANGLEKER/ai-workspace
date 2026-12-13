@@ -4,16 +4,16 @@ import {
   getModelRanking,
   listModelPrices,
   pageAuditLogs,
-  pageLLMCallLogs
+  pageLLMCallLogs,
 } from '../observability'
 
 const requestMock = vi.hoisted(() => ({
   get: vi.fn(),
-  put: vi.fn()
+  put: vi.fn(),
 }))
 
 vi.mock('../request', () => ({
-  default: requestMock
+  default: requestMock,
 }))
 
 describe('Observability API', () => {
@@ -29,16 +29,16 @@ describe('Observability API', () => {
     listModelPrices()
 
     expect(requestMock.get).toHaveBeenNthCalledWith(1, '/observability/calls/page', {
-      params: { page: 2, size: 20, module: 'chat', modelName: 'gpt-test' }
+      params: { page: 2, size: 20, module: 'chat', modelName: 'gpt-test' },
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(2, '/observability/cost/summary', {
-      params: { from: '2026-07-01', to: '2026-07-05' }
+      params: { from: '2026-07-01', to: '2026-07-05' },
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(3, '/observability/models/ranking', {
-      params: { from: '2026-07-01', to: '2026-07-05' }
+      params: { from: '2026-07-01', to: '2026-07-05' },
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(4, '/observability/audit/page', {
-      params: { page: 1, size: 10, resourceType: 'chat_model' }
+      params: { page: 1, size: 10, resourceType: 'chat_model' },
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(5, '/observability/prices')
   })

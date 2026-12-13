@@ -1,3 +1,10 @@
+import type {
+  LoginRequest,
+  LoginResponse,
+  SlideCaptchaInit,
+  SlideCaptchaVerifyResult,
+  UserInfo,
+} from '@/types'
 /**
  * 认证相关 API
  *
@@ -5,13 +12,6 @@
  * 路由守卫在保护页面直接导航或刷新时会调用 getUserInfo 以补全 Store 内的角色数据。
  */
 import request from './request'
-import type {
-  LoginRequest,
-  LoginResponse,
-  UserInfo,
-  SlideCaptchaInit,
-  SlideCaptchaVerifyResult,
-} from '@/types'
 
 export const login = (data: LoginRequest) =>
   // silent：登录失败由登录页弹出提示框处理，不走拦截器的全局 toast
@@ -27,11 +27,9 @@ export const verifySlideCaptcha = (data: { captchaId: string; x: number }) =>
     silent: true,
   } as never)
 
-export const logout = () =>
-  request.post<unknown, void>('/auth/logout')
+export const logout = () => request.post<unknown, void>('/auth/logout')
 
-export const getUserInfo = () =>
-  request.get<unknown, UserInfo>('/auth/info')
+export const getUserInfo = () => request.get<unknown, UserInfo>('/auth/info')
 
 export const updatePassword = (data: { oldPassword: string; newPassword: string }) =>
   request.put<unknown, void>('/auth/password', data)

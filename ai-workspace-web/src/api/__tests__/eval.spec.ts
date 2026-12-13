@@ -7,16 +7,16 @@ import {
   getEvalDatasets,
   getEvalExperimentReport,
   getEvalExperiments,
-  runEvalExperiment
+  runEvalExperiment,
 } from '../eval'
 
 const requestMock = vi.hoisted(() => ({
   get: vi.fn(),
-  post: vi.fn()
+  post: vi.fn(),
 }))
 
 vi.mock('../request', () => ({
-  default: requestMock
+  default: requestMock,
 }))
 
 describe('Evaluation API', () => {
@@ -35,31 +35,31 @@ describe('Evaluation API', () => {
     compareEvalExperiments(11, 12)
 
     expect(requestMock.get).toHaveBeenNthCalledWith(1, '/eval/dataset/page', {
-      params: { page: 1, size: 20, keyword: 'rag' }
+      params: { page: 1, size: 20, keyword: 'rag' },
     })
     expect(requestMock.post).toHaveBeenNthCalledWith(1, '/eval/dataset/add', {
       name: 'RAG baseline',
-      datasetType: 'rag'
+      datasetType: 'rag',
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(2, '/eval/case/page', {
-      params: { page: 2, size: 10, datasetId: 7 }
+      params: { page: 2, size: 10, datasetId: 7 },
     })
     expect(requestMock.post).toHaveBeenNthCalledWith(2, '/eval/case/add', {
       datasetId: 7,
-      input: '{"question":"q"}'
+      input: '{"question":"q"}',
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(3, '/eval/experiment/page', {
-      params: { page: 1, size: 10, datasetId: 7 }
+      params: { page: 1, size: 10, datasetId: 7 },
     })
     expect(requestMock.post).toHaveBeenNthCalledWith(3, '/eval/experiment/run', {
       datasetId: 7,
       targetType: 'rag',
       targetId: 3,
-      config: '{"top_k":4}'
+      config: '{"top_k":4}',
     })
     expect(requestMock.get).toHaveBeenNthCalledWith(4, '/eval/experiment/11/report')
     expect(requestMock.post).toHaveBeenNthCalledWith(4, '/eval/experiment/11/compare', {
-      baselineExperimentId: 12
+      baselineExperimentId: 12,
     })
   })
 })

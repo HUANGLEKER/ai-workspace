@@ -55,5 +55,7 @@ export interface Plugin {
 
 export const listPlugins = () => request.get<unknown, Plugin[]>('/plugin/list')
 export const getPlugin = (id: number) => request.get<unknown, Plugin>(`/plugin/${id}`)
-export const importPluginManifest = (manifest: PluginManifest) => request.post<unknown, Plugin>('/plugin/import', manifest, { silent: true } as never)
-export const deletePlugin = (id: number) => request.delete(`/plugin/${id}`, { silent: true } as never)
+export const importPluginManifest = (manifest: PluginManifest) =>
+  request.post<unknown, Plugin>('/plugin/import', manifest, { silent: true } as never)
+export const deletePlugin = (id: number) =>
+  request.delete(`/plugin/${id}`, { silent: true } as never)

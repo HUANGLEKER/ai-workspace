@@ -1,7 +1,7 @@
-import { beforeEach, expect, it, vi } from 'vitest'
 import { queryClient } from '@/lib/queryClient'
 import { bindAuthSession, useAuthStore } from '@/stores/auth'
 import { sessionToken, userEpoch } from '@/stores/userScope'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/auth', () => ({ getUserInfo: vi.fn() }))
 

@@ -2,7 +2,7 @@
  * renderMarkdown 是 XSS 的最后防线：LLM 输出经它渲染后 v-html 注入 DOM。
  * 这些断言守住净化行为不回归。
  */
-import { describe, it, expect } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { renderMarkdown } from '../markdown'
 
 describe('renderMarkdown XSS 防护', () => {

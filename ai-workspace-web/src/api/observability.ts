@@ -1,5 +1,5 @@
-import request from './request'
 import type { PageResult } from '@/types'
+import request from './request'
 export type { PageResult }
 
 export interface LLMCallLog {
@@ -125,8 +125,7 @@ export const getModelRanking = (params: CostSummaryQuery) =>
 export const pageAuditLogs = (params: AuditLogQuery) =>
   request.get<unknown, PageResult<AuditLog>>('/observability/audit/page', { params })
 
-export const listModelPrices = () =>
-  request.get<unknown, ModelPrice[]>('/observability/prices')
+export const listModelPrices = () => request.get<unknown, ModelPrice[]>('/observability/prices')
 
 export const saveModelPrice = (data: ModelPriceInput) =>
   request.put<unknown, ModelPrice>('/observability/prices', data, { silent: true } as never)

@@ -20,5 +20,7 @@ export interface Tool {
 export const listTools = () => request.get<unknown, Tool[]>('/tool/list')
 export const getTool = (id: number) => request.get<unknown, Tool>(`/tool/${id}`)
 export const addTool = (data: Tool) => request.post('/tool/add', data, { silent: true } as never)
-export const updateTool = (data: Tool) => request.put('/tool/update', data, { silent: true } as never)
-export const deleteTool = (id: number) => request.delete(`/tool/delete/${id}`, { silent: true } as never)
+export const updateTool = (data: Tool) =>
+  request.put('/tool/update', data, { silent: true } as never)
+export const deleteTool = (id: number) =>
+  request.delete(`/tool/delete/${id}`, { silent: true } as never)

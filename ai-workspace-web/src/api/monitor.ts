@@ -33,8 +33,6 @@ export interface ServiceHealth {
   message: string | null
 }
 
-export const getServerInfo = () =>
-  request.get<unknown, ServerInfo>('/monitor/server')
+export const getServerInfo = () => request.get<unknown, ServerInfo>('/monitor/server')
 
-export const getServiceHealth = () =>
-  request.get<unknown, ServiceHealth[]>('/monitor/health')
+export const getServiceHealth = () => request.get<unknown, ServiceHealth[]>('/monitor/health')
