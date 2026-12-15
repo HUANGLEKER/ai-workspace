@@ -13,6 +13,7 @@ pnpm run openapi:check
 pnpm run typecheck
 pnpm run lint
 pnpm test
+pnpm run test:language
 pnpm run build
 ```
 
@@ -21,25 +22,28 @@ pnpm run build
 | 路径 | 职责 |
 |---|---|
 | `src/main.tsx`、`src/lib/queryClient.ts` | React 19 入口、QueryClient（绑定 `onUserReset` 清理）与跨标签页重载 |
+| `src/styles/global.css`、`src/styles/design.ts` | Precision Slate 亮/暗色语义令牌、`@xyflow/react` 主题变量与壳层/页面宽度契约（规范见 `../DESIGN.md`） |
 | `src/api/request.ts`、`src/api/authSession.ts` | 普通 REST、统一刷新与登录失效 |
 | `src/api/sse.ts` | token 流与持久化事件流解析 |
 | `src/stores/auth.ts`、`src/stores/userScope.ts` | Zustand 认证及用户私有状态清理/版本隔离 |
 | `src/stores/theme.ts` | Zustand 亮/暗/跟随系统主题管理 |
 | `src/composables/conversationRun.ts` | 生成轮次、取消与回调有效性 |
-| `src/layout/AppLayout.tsx`、`src/layout/CommandPalette.tsx` | ProductRail、GlobalHeader、DomainNav、移动端抽屉与 `Cmd/Ctrl+K` 命令面板 |
+| `src/layout/AppLayout.tsx`、`src/layout/BrandMark.tsx`、`src/layout/CommandPalette.tsx` | 品牌标识、ProductRail、GlobalHeader、桌面 DomainNav、平板横向子导航条、Radix `Sheet` 移动端抽屉与 `Cmd/Ctrl+K` 命令面板 |
 | `src/layout/navigation.ts` | 产品域入口唯一配置（含 RBAC 可见性） |
-| `src/router/index.tsx` | TanStack Router 全量 24 条路由、懒加载分包与 `beforeLoad` 认证/管理员守卫 |
-| `src/components/ui/` | 通用 Radix + CVA 控件、TanStack `DataTable`、`PageShell`、`ErrorBoundary` |
-| `src/components/MarkdownView.tsx` | DOMPurify 净化 Markdown 渲染与代码块复制委托 |
+| `src/router/index.tsx` | TanStack Router 全量 24 条路由、懒加载分包、404 回退与 `beforeLoad` 认证/管理员守卫 |
+| `src/components/ui/` | 通用 Radix + CVA 控件：TanStack `DataTable`、`PageShell`/`PageHeader`/`PageToolbar`/`StatStrip`、`Dialog`/`ConfirmDialog`/`PromptDialog`、`Sheet`、`StatusBadge`、`EmptyState`、`ErrorState`、`InlineAlert`、`Skeleton`、`Tooltip`、`FormField`、`ErrorBoundary` |
+| `src/components/MarkdownView.tsx` | DOMPurify 净化 Markdown、亮/暗色同步 Mermaid 渲染与中文化代码块复制委托 |
+| `src/features/conversation/`、`src/features/workflow/` | Chat/RAG 共享分栏原语（会话侧栏、消息流、输入框、引用检查器）与全屏 Workflow Studio 模块 |
 | `src/pages/`、`src/types/`、`src/utils/` | 产品页面、共享类型、Markdown/Prompt 等工具 |
 
 ## 界面与可访问性
 
-- 业务页复用 `PageShell`、`PageHeader`、`StatStrip`、`DataTable` 与 `Dialog`。不要复制壳层或维护第二份产品导航。
-- 通用 UI 从 `src/components/ui/index.ts` 导出；图标使用 `lucide-react`。
+- 遵循 `../DESIGN.md`（Precision Slate 规范），壳层与页面宽度统一消费 `src/styles/design.ts`，颜色与表面使用语义令牌（禁止硬编码 `zinc-*`/`slate-*`/`violet-*`/`indigo-*`/`bg-black/*`、`backdrop-blur` 玻璃态、装饰性渐变或静止卡片阴影堆叠）。
+- 业务页复用 `PageShell`、`PageHeader`、`PageToolbar`、`StatStrip`、`DataTable`、`StatusBadge`、`EmptyState`、`ErrorState`、`InlineAlert`、`Skeleton`、`FormField`、`Sheet` 与 `Dialog`/`ConfirmDialog`/`PromptDialog`（禁止原生 `window.confirm`/`window.prompt`）。不要复制壳层或维护第二份产品导航。
+- 通用 UI 从 `src/components/ui/index.ts` 导出；品牌标识使用 `BrandMark`，功能图标使用 `lucide-react`（不以 `<Sparkles />` 作为品牌图标）。
 - 管理员入口同时受导航可见性和 TanStack Router `beforeLoad` 守卫保护；最终授权始终在后端。
-- 图标按钮提供可访问名称；表单有标签，弹窗/抽屉基于 Radix 原语处理焦点与 Escape。兼容键盘、暗色、reduced-motion 和窄屏。
-- 实际浏览器检查桌面/移动、长内容、加载/错误/空状态、取消和恢复。DOM 测试不能冒充全站屏幕阅读器或端到端浏览器验收。
+- 图标按钮提供 `aria-label` 与 `Tooltip`，悬停显露操作同步支持 `group-focus-within`；表单经 `FormField` 关联标签；弹窗/抽屉基于 Radix `Dialog`/`Sheet` 原语处理焦点与 Escape；指标、表格数字与用量使用 `tabular-nums`。兼容键盘、亮/暗色 AA 对比度、`prefers-reduced-motion`、平板横向子导航条与窄屏。
+- 中文可见文案通过 `pnpm run test:language`（`src/locales/__tests__/user-visible-language.spec.ts`）与 `StatusBadge`/`localizeStatus` 约束；实际浏览器检查桌面/平板/移动、长内容、加载/错误/空状态、取消和恢复。DOM 测试不能冒充全站屏幕阅读器或端到端浏览器验收。
 
 ## REST、认证与用户隔离
 
@@ -75,5 +79,7 @@ pnpm run build
 - API/SSE：`src/api/__tests__/`，覆盖帧拆分、错误、取消、认证刷新、跨标签页隔离和 ID metadata。
 - 轮次控制：`src/composables/__tests__/conversationRun.spec.ts`。
 - 导航与 RBAC：`src/router/__tests__/router-navigation.spec.ts`。
+- 设计契约与 UI 原语：`src/styles/__tests__/design.spec.ts`、`src/components/__tests__/primitives.spec.tsx`、`src/layout/__tests__/command-palette.spec.tsx`、`src/features/conversation/__tests__/conversation.spec.tsx`。
+- 中文界面文案：`src/locales/__tests__/user-visible-language.spec.ts`（`pnpm run test:language`）。
 
-完成前执行类型、Biome、测试、构建和 OpenAPI 检查；检查 `nginx.conf` 的 API/SSE 代理。最终说明真实浏览器验证范围、未完成事项和发现的问题。
+完成前执行类型、Biome、测试、文案检查、构建和 OpenAPI 检查；检查 `nginx.conf` 的 API/SSE 代理。最终说明真实浏览器验证范围、未完成事项和发现的问题。

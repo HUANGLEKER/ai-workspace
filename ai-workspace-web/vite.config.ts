@@ -16,8 +16,12 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return
-          if (id.includes('markdown-it') || id.includes('highlight.js')) return 'markdown'
+          if (id.includes('markdown-it') || id.includes('highlight.js') || id.includes('dompurify'))
+            return 'markdown'
+          if (id.includes('@xyflow')) return 'xyflow-vendor'
+          if (id.includes('@tanstack/react-table')) return 'tanstack-table'
           if (id.includes('@tanstack')) return 'tanstack-vendor'
+          if (id.includes('@radix-ui')) return 'radix-vendor'
           if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react-vendor'
         },
       },

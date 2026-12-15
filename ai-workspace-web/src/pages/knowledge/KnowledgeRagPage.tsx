@@ -12,17 +12,14 @@ import {
   updateRagSessionPreferences,
   updateRagSessionPrompt,
 } from '@/api/kb'
-import { MarkdownView } from '@/components/MarkdownView'
 import {
-  Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  ConfirmDialog,
+  ErrorState,
+  InlineAlert,
+  PromptDialog,
   Select,
-  Textarea,
+  Skeleton,
   toast,
 } from '@/components/ui'
 import {
@@ -31,42 +28,102 @@ import {
   mergeUsage,
   regenerationTarget,
 } from '@/composables/conversationRun'
-import { cn } from '@/lib/cn'
-import type { ChatMessage, RagSession, RagSource, TokenUsage } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Eraser,
-  MessageSquarePlus,
-  Pencil,
-  Pin,
-  RotateCcw,
-  Send,
-  Settings2,
-  Square,
-  Star,
-  Trash2,
-} from 'lucide-react'
+  ConversationComposer,
+  ConversationHeader,
+  type ConversationMessage,
+  MessageThread,
+  RagCitationInspector,
+  SessionSidebar,
+  type StarterPrompt,
+  SystemPromptDialog,
+} from '@/features/conversation'
+import type { RagSession, RagSource, TokenUsage } from '@/types'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BookOpenCheck } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-type UiRagMessage = ChatMessage & { usage?: TokenUsage | null }
+const RAG_STARTER_PROMPTS: StarterPrompt[] = [
+  {
+    title: '提炼文档核心结论',
+    description: '汇总当前知识库中的关键概念、架构要点与核心规范',
+    prompt: '请基于当前知识库资料，提炼最核心的结论与关键规范，并标注对应出处。',
+  },
+  {
+    title: '定位参数与配置说明',
+    description: '查找文档或表格中的关键配置项、阈值及约束条件',
+    prompt: '请查找知识库中涉及的关键配置参数、默认值和限制条件，并列出对应文档页码或表格。',
+  },
+  {
+    title: '对比流程与变更差异',
+    description: '梳理不同版本或模块之间的职责边界与流程差异',
+    prompt: '请对比知识库中描述的主要流程差异或版本变更点，并附上原文摘录依据。',
+  },
+  {
+    title: '排查常见问题与风险',
+    description: '检索已知故障排查步骤、注意事项与应急处理方式',
+    prompt: '知识库中提到了哪些常见问题、注意事项或风险边界？请逐条总结并标注来源。',
+  },
+]
+
+function isDesktopXl(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return window.matchMedia('(min-width: 1280px)').matches
+}
+
+function findLatestSourcedIndex(list: ConversationMessage[]): number | null {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const m = list[i]
+    if (m.role === 'assistant' && m.sources && m.sources.length > 0) {
+      return i
+    }
+  }
+  return null
+}
+
+function parseInitialKbId(): number | undefined {
+  if (typeof window === 'undefined') return undefined
+  const raw = new URLSearchParams(window.location.search).get('kbId')
+  if (!raw) return undefined
+  const parsed = Number(raw)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+}
 
 export function KnowledgeRagPage() {
   const qc = useQueryClient()
-  const [selectedKbId, setSelectedKbId] = useState<number | undefined>()
+  const [selectedKbId, setSelectedKbId] = useState<number | undefined>(parseInitialKbId)
   const [activeSessionId, setActiveSessionId] = useState<number | undefined>()
   const [newSessionModel, setNewSessionModel] = useState('')
-  const [messages, setMessages] = useState<UiRagMessage[]>([])
+  const [messages, setMessages] = useState<ConversationMessage[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [statusText, setStatusText] = useState('')
+
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+
+  const [inspectedMsgIdx, setInspectedMsgIdx] = useState<number | null>(null)
+  const [inspectedSrcIdx, setInspectedSrcIdx] = useState<number | null>(null)
+  const [inspectorDesktopOpen, setInspectorDesktopOpen] = useState(false)
+  const [inspectorMobileOpen, setInspectorMobileOpen] = useState(false)
+  const inspectorDismissedRef = useRef(false)
+
   const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const [promptDraft, setPromptDraft] = useState('')
+  const [renameTarget, setRenameTarget] = useState<RagSession | null>(null)
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<RagSession | null>(null)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const [deleteMessageId, setDeleteMessageId] = useState<number | null>(null)
+  const [deletingMessage, setDeletingMessage] = useState(false)
 
   const activeSessionRef = useRef<number | undefined>(activeSessionId)
   activeSessionRef.current = activeSessionId
   const historyReqRef = useRef(0)
   const runRef = useRef<ReturnType<typeof createConversationRun> | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
 
   if (!runRef.current) {
     runRef.current = createConversationRun(() => activeSessionRef.current)
@@ -76,7 +133,16 @@ export function KnowledgeRagPage() {
 
   const kbQuery = useQuery({ queryKey: ['kb', 'list'], queryFn: listKnowledgeBases })
   const modelsQuery = useQuery({ queryKey: ['chat', 'models'], queryFn: listModels })
-  const effectiveKbId = selectedKbId ?? kbQuery.data?.[0]?.id
+  const effectiveKbId = useMemo(() => {
+    const kbs = kbQuery.data
+    if (!kbs || kbs.length === 0) return selectedKbId
+    if (selectedKbId != null && kbs.some((kb) => kb.id === selectedKbId)) {
+      return selectedKbId
+    }
+    return kbs[0]?.id
+  }, [kbQuery.data, selectedKbId])
+  const effectiveKbRef = useRef<number | undefined>(effectiveKbId)
+  effectiveKbRef.current = effectiveKbId
 
   const sessionsQuery = useQuery({
     queryKey: ['rag', 'sessions', effectiveKbId],
@@ -90,13 +156,77 @@ export function KnowledgeRagPage() {
   }, [sessionsQuery.data])
 
   const activeSession: RagSession | undefined = sortedSessions.find((s) => s.id === activeSessionId)
+  const activeKb = (kbQuery.data ?? []).find((kb) => kb.id === effectiveKbId)
+
+  const resolvedInspectedMsgIdx = useMemo(() => {
+    if (inspectedMsgIdx != null) {
+      const candidate = messages[inspectedMsgIdx]
+      if (candidate?.role === 'assistant' && candidate.sources && candidate.sources.length > 0) {
+        return inspectedMsgIdx
+      }
+    }
+    return findLatestSourcedIndex(messages)
+  }, [inspectedMsgIdx, messages])
+
+  const activeInspectorSources: RagSource[] = useMemo(() => {
+    if (resolvedInspectedMsgIdx == null) return []
+    return messages[resolvedInspectedMsgIdx]?.sources ?? []
+  }, [resolvedInspectedMsgIdx, messages])
+
+  function resetInspector() {
+    setInspectedMsgIdx(null)
+    setInspectedSrcIdx(null)
+    setInspectorDesktopOpen(false)
+    setInspectorMobileOpen(false)
+  }
 
   function handleKbChange(nextKbId: number) {
     runRef.current?.invalidate()
+    historyReqRef.current += 1
+    setLoadingHistory(false)
+    setHistoryError(null)
     setStreaming(false)
+    setStatusText('')
     setSelectedKbId(nextKbId)
+    effectiveKbRef.current = nextKbId
     setActiveSessionId(undefined)
+    activeSessionRef.current = undefined
     setMessages([])
+    inspectorDismissedRef.current = false
+    resetInspector()
+  }
+
+  async function loadSessionMessages(sessionId: number, expectedKbId: number | undefined) {
+    const reqId = ++historyReqRef.current
+    setLoadingHistory(true)
+    setHistoryError(null)
+    try {
+      const list = await listRagMessages(sessionId)
+      if (
+        reqId === historyReqRef.current &&
+        activeSessionRef.current === sessionId &&
+        effectiveKbRef.current === expectedKbId
+      ) {
+        setMessages(list)
+        const latestIdx = findLatestSourcedIndex(list)
+        if (latestIdx != null) {
+          setInspectedMsgIdx(latestIdx)
+          setInspectedSrcIdx(null)
+          if (!inspectorDismissedRef.current) {
+            setInspectorDesktopOpen(true)
+          }
+        } else {
+          resetInspector()
+        }
+      }
+    } catch (err) {
+      if (reqId === historyReqRef.current && activeSessionRef.current === sessionId) {
+        const msg = err instanceof Error ? err.message : '加载问答历史失败'
+        setHistoryError(msg)
+      }
+    } finally {
+      if (reqId === historyReqRef.current) setLoadingHistory(false)
+    }
   }
 
   async function selectSession(session: RagSession) {
@@ -104,22 +234,12 @@ export function KnowledgeRagPage() {
     if (session.id === activeSessionId) return
     runRef.current?.invalidate()
     setStreaming(false)
+    setStatusText('')
     setActiveSessionId(session.id)
+    activeSessionRef.current = session.id
     setMessages([])
-    const reqId = ++historyReqRef.current
-    setLoadingHistory(true)
-    try {
-      const list = await listRagMessages(session.id)
-      if (reqId === historyReqRef.current && activeSessionRef.current === session.id) {
-        setMessages(list)
-      }
-    } catch (err) {
-      if (reqId === historyReqRef.current) {
-        toast.error(err instanceof Error ? err.message : '加载问答历史失败')
-      }
-    } finally {
-      if (reqId === historyReqRef.current) setLoadingHistory(false)
-    }
+    resetInspector()
+    await loadSessionMessages(session.id, effectiveKbId)
   }
 
   const createSessionMutation = useMutation({
@@ -130,11 +250,22 @@ export function KnowledgeRagPage() {
         modelName: newSessionModel || undefined,
       }),
     onSuccess: (created) => {
-      void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+      qc.setQueryData<RagSession[]>(['rag', 'sessions', created.kbId], (prev) => [
+        created,
+        ...(prev ?? []).filter((s) => s.id !== created.id),
+      ])
+      void qc.invalidateQueries({ queryKey: ['rag', 'sessions', created.kbId] })
+      if (effectiveKbRef.current !== created.kbId) return
       runRef.current?.invalidate()
+      historyReqRef.current += 1
+      setLoadingHistory(false)
+      setHistoryError(null)
       setStreaming(false)
+      setStatusText('')
       setActiveSessionId(created.id)
+      activeSessionRef.current = created.id
       setMessages([])
+      resetInspector()
     },
   })
 
@@ -143,10 +274,18 @@ export function KnowledgeRagPage() {
     onSuccess: (_, deletedId) => {
       if (activeSessionRef.current === deletedId) {
         runRef.current?.invalidate()
+        historyReqRef.current += 1
+        setLoadingHistory(false)
+        setHistoryError(null)
         setStreaming(false)
+        setStatusText('')
         setActiveSessionId(undefined)
+        activeSessionRef.current = undefined
         setMessages([])
+        resetInspector()
       }
+      setDeleteSessionTarget(null)
+      toast.success('问答会话已删除')
       void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
     },
   })
@@ -154,6 +293,7 @@ export function KnowledgeRagPage() {
   const renameMutation = useMutation({
     mutationFn: ({ id, title }: { id: number; title: string }) => renameRagSession(id, title),
     onSuccess: () => {
+      setRenameTarget(null)
       toast.success('会话名称已更新')
       void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
     },
@@ -177,7 +317,9 @@ export function KnowledgeRagPage() {
   const clearMutation = useMutation({
     mutationFn: () => clearRagMessages(activeSessionId!),
     onSuccess: () => {
+      setClearDialogOpen(false)
       setMessages([])
+      resetInspector()
       toast.success('已清空当前问答记录')
     },
   })
@@ -185,12 +327,27 @@ export function KnowledgeRagPage() {
   async function runTurn(
     sessionId: number,
     question: string,
-    opts?: { regenerateMessageId?: number; userMsgOverride?: UiRagMessage },
+    opts?: {
+      regenerateMessageId?: number
+      userMsgOverride?: ConversationMessage
+      boundModel?: string
+    },
   ) {
     const turn = runRef.current!.start(sessionId)
     setStreaming(true)
-    const userMsg: UiRagMessage = opts?.userMsgOverride ?? { role: 'user', content: question }
-    const assistantMsg: UiRagMessage = { role: 'assistant', content: '', sources: [], usage: null }
+    setStatusText('')
+
+    const userMsg: ConversationMessage = opts?.userMsgOverride ?? {
+      role: 'user',
+      content: question,
+    }
+    const assistantMsg: ConversationMessage = {
+      role: 'assistant',
+      content: '',
+      sources: [],
+      usage: null,
+    }
+
     setMessages((prev) =>
       opts?.userMsgOverride ? [...prev, assistantMsg] : [...prev, userMsg, assistantMsg],
     )
@@ -203,7 +360,7 @@ export function KnowledgeRagPage() {
         sessionId,
         question,
         regenerateMessageId: opts?.regenerateMessageId,
-        model: activeSession?.modelName || newSessionModel || undefined,
+        model: activeSession?.modelName || opts?.boundModel || newSessionModel || undefined,
       },
       (chunk) => {
         if (!turn.active()) return
@@ -222,25 +379,38 @@ export function KnowledgeRagPage() {
         pendingSources = sources
         setMessages((prev) => {
           const next = [...prev]
-          const last = next[next.length - 1]
+          const lastIdx = next.length - 1
+          const last = next[lastIdx]
           if (last && last.role === 'assistant') {
-            next[next.length - 1] = { ...last, sources }
+            next[lastIdx] = { ...last, sources }
           }
           return next
         })
+        if (sources.length > 0) {
+          setInspectedMsgIdx(null)
+          setInspectedSrcIdx(null)
+          if (!inspectorDismissedRef.current) {
+            setInspectorDesktopOpen(true)
+          }
+        }
       },
       () => {
         if (!turn.active()) return
         setStreaming(false)
+        setStatusText('')
       },
       (err) => {
         if (!turn.active()) return
         setStreaming(false)
+        setStatusText('')
         toast.error(err)
       },
       turn.signal,
       {
         isActive: turn.active,
+        onStatus: (s) => {
+          if (turn.active()) setStatusText(s)
+        },
         onUsage: (usage) => {
           if (!turn.active()) return
           accUsage = mergeUsage(accUsage, usage)
@@ -256,7 +426,7 @@ export function KnowledgeRagPage() {
         },
         onTitle: () => {
           if (turn.active()) {
-            void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+            void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbRef.current] })
           }
         },
         onMessageIds: (ids) => {
@@ -276,6 +446,9 @@ export function KnowledgeRagPage() {
               },
             ]
           })
+          if (pendingSources.length > 0) {
+            setInspectedMsgIdx(null)
+          }
         },
       },
     )
@@ -284,8 +457,10 @@ export function KnowledgeRagPage() {
   async function handleSend() {
     const text = input.trim()
     if (!text || !effectiveKbId || streaming || loadingHistory) return
+    if (activeSessionId && (!activeSession || activeSession.kbId !== effectiveKbId)) return
     setInput('')
     let sid = activeSessionId
+    let boundModel: string | undefined = activeSession?.modelName
     if (!sid) {
       try {
         const created = await createRagSession({
@@ -293,345 +468,328 @@ export function KnowledgeRagPage() {
           title: text.slice(0, 24),
           modelName: newSessionModel || undefined,
         })
+        if (effectiveKbRef.current !== created.kbId) return
         sid = created.id
+        boundModel = created.modelName
         activeSessionRef.current = sid
         setActiveSessionId(sid)
-        void qc.invalidateQueries({ queryKey: ['rag', 'sessions', effectiveKbId] })
+        qc.setQueryData<RagSession[]>(['rag', 'sessions', created.kbId], (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ])
+        void qc.invalidateQueries({ queryKey: ['rag', 'sessions', created.kbId] })
       } catch (err) {
         toast.error(err instanceof Error ? err.message : '创建问答会话失败')
         return
       }
     }
-    await runTurn(sid, text)
+    await runTurn(sid, text, { boundModel })
   }
 
-  return (
-    <div className="flex h-full min-h-0">
-      <aside className="flex w-68 shrink-0 flex-col border-r border-line bg-surface">
-        <div className="space-y-2 border-b border-line p-3">
-          <Select
-            aria-label="选择知识库"
-            value={effectiveKbId ?? ''}
-            onChange={(e) => handleKbChange(Number(e.target.value))}
-          >
-            {(kbQuery.data ?? []).map((kb) => (
-              <option key={kb.id} value={kb.id}>
-                {kb.kbName}
-              </option>
-            ))}
-          </Select>
-          <Button
-            className="w-full"
-            disabled={!effectiveKbId || createSessionMutation.isPending}
-            onClick={() => createSessionMutation.mutate()}
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-            新建问答会话
-          </Button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {sortedSessions.map((s) => (
-            <div
-              key={s.id}
-              className={cn(
-                'group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-sm',
-                s.id === activeSessionId
-                  ? 'bg-accent text-accent-fg font-medium'
-                  : 'text-ink-muted hover:bg-surface-sunken hover:text-ink',
-              )}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left cursor-pointer"
-                onClick={() => void selectSession(s)}
-              >
-                {s.pinned ? <Pin className="h-3 w-3 shrink-0 text-primary" /> : null}
-                {s.favorite ? (
-                  <Star className="h-3 w-3 shrink-0 text-warning fill-warning" />
-                ) : null}
-                <span className="truncate">{s.title || '未命名问答'}</span>
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                <button
-                  type="button"
-                  aria-label={s.pinned ? '取消置顶' : '置顶会话'}
-                  className="p-0.5 hover:text-ink cursor-pointer"
-                  onClick={() =>
-                    prefMutation.mutate({ id: s.id, pinned: !s.pinned, favorite: s.favorite })
-                  }
-                >
-                  <Pin className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={s.favorite ? '取消收藏' : '收藏会话'}
-                  className="p-0.5 hover:text-warning cursor-pointer"
-                  onClick={() =>
-                    prefMutation.mutate({ id: s.id, pinned: s.pinned, favorite: !s.favorite })
-                  }
-                >
-                  <Star className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="重命名问答会话"
-                  className="p-0.5 hover:text-ink cursor-pointer"
-                  onClick={() => {
-                    const next = window.prompt('输入新会话名称', s.title)
-                    if (next?.trim()) renameMutation.mutate({ id: s.id, title: next.trim() })
-                  }}
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="删除问答会话"
-                  className="p-0.5 hover:text-danger cursor-pointer"
-                  onClick={() => {
-                    if (window.confirm(`确认删除会话「${s.title}」？`)) {
-                      deleteSessionMutation.mutate(s.id)
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
+  async function handleRegenerate(index: number) {
+    if (!activeSessionId || !effectiveKbId || streaming || loadingHistory) return
+    if (activeSessionId && (!activeSession || activeSession.kbId !== effectiveKbId)) return
+    const target = regenerationTarget(messages, index)
+    if (!target) return
+    await runTurn(activeSessionId, target.user.content, {
+      regenerateMessageId: target.assistantId,
+      userMsgOverride: target.user,
+    })
+  }
+
+  async function handleConfirmDeleteMessage() {
+    if (!activeSessionId || deleteMessageId == null || streaming) return
+    setDeletingMessage(true)
+    try {
+      await deleteRagMessage(activeSessionId, deleteMessageId)
+      setMessages((prev) => prev.filter((m) => m.id !== deleteMessageId))
+      setInspectedMsgIdx(null)
+      setInspectedSrcIdx(null)
+      setDeleteMessageId(null)
+      toast.success('消息已删除')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '删除消息失败')
+    } finally {
+      setDeletingMessage(false)
+    }
+  }
+
+  function handleInspectSource(messageIndex: number, sourceIndex?: number) {
+    setInspectedMsgIdx(messageIndex)
+    setInspectedSrcIdx(sourceIndex ?? 0)
+    inspectorDismissedRef.current = false
+    if (isDesktopXl()) {
+      setInspectorDesktopOpen(true)
+    } else {
+      setInspectorMobileOpen(true)
+    }
+  }
+
+  function handleToggleInspector() {
+    if (isDesktopXl()) {
+      setInspectorDesktopOpen((prev) => {
+        const next = !prev
+        inspectorDismissedRef.current = !next
+        return next
+      })
+    } else {
+      setInspectorMobileOpen((prev) => !prev)
+    }
+  }
+
+  function handleSelectStarter(prompt: string) {
+    setInput(prompt)
+    composerRef.current?.focus()
+  }
+
+  const kbSelectorSlot = (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[11px] font-medium text-ink-muted">
+        <span>当前知识库</span>
+        {activeKb?.documentCount != null ? (
+          <span className="tabular-nums">{activeKb.documentCount} 篇文档</span>
+        ) : null}
+      </div>
+      {kbQuery.isLoading ? (
+        <Skeleton className="h-8 w-full bg-surface" />
+      ) : kbQuery.isError ? (
+        <ErrorState
+          compact
+          title="知识库加载失败"
+          message={kbQuery.error instanceof Error ? kbQuery.error.message : '无法获取知识库列表'}
+          onRetry={() => void kbQuery.refetch()}
+        />
+      ) : (kbQuery.data ?? []).length === 0 ? (
+        <InlineAlert variant="info">暂无可用知识库，请先创建知识库并导入文档</InlineAlert>
+      ) : (
+        <Select
+          size="sm"
+          aria-label="选择知识库"
+          value={effectiveKbId ?? ''}
+          onChange={(e) => handleKbChange(Number(e.target.value))}
+        >
+          {(kbQuery.data ?? []).map((kb) => (
+            <option key={kb.id} value={kb.id}>
+              {kb.kbName}
+            </option>
           ))}
-        </div>
-      </aside>
+        </Select>
+      )}
+    </div>
+  )
 
-      <section className="flex min-w-0 flex-1 flex-col bg-canvas">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-ink">
-              {activeSession?.title || '知识库问答'}
-            </span>
-            {activeSession?.modelName ? (
-              <Badge variant="outline">绑定模型：{activeSession.modelName}</Badge>
-            ) : (
-              <Select
-                aria-label="选择模型"
-                className="h-8 w-48 text-xs"
-                value={newSessionModel}
-                onChange={(e) => setNewSessionModel(e.target.value)}
-              >
-                <option value="">默认模型</option>
-                {(modelsQuery.data ?? []).map((m) => (
-                  <option key={m.modelName} value={m.modelName}>
-                    {m.modelName}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </div>
-          {activeSession ? (
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setPromptDraft(activeSession.systemPrompt ?? '')
-                  setPromptDialogOpen(true)
-                }}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                系统提示词
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={streaming || clearMutation.isPending}
-                onClick={() => {
-                  if (window.confirm('确认清空当前问答会话的全部消息？')) clearMutation.mutate()
-                }}
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                清空
-              </Button>
-            </div>
-          ) : null}
-        </div>
+  return (
+    <div className="flex h-full min-h-0 bg-surface">
+      <SessionSidebar
+        sessions={effectiveKbId ? sortedSessions : []}
+        activeSessionId={activeSessionId}
+        loading={Boolean(effectiveKbId) && sessionsQuery.isLoading}
+        error={
+          sessionsQuery.isError
+            ? sessionsQuery.error instanceof Error
+              ? sessionsQuery.error.message
+              : '加载问答会话失败'
+            : null
+        }
+        onRetry={() => void sessionsQuery.refetch()}
+        creating={createSessionMutation.isPending}
+        createDisabled={!effectiveKbId}
+        newButtonLabel="新建问答会话"
+        untitledLabel="未命名问答"
+        emptyTitle="当前知识库暂无会话"
+        emptyDescription="选择知识库后点击上方按钮或在右侧直接提问"
+        drawerTitle="知识库问答会话"
+        drawerDescription="切换知识库与历史问答记录"
+        desktopOpen={desktopSidebarOpen}
+        mobileOpen={mobileSidebarOpen}
+        onMobileOpenChange={setMobileSidebarOpen}
+        topSlot={kbSelectorSlot}
+        onCreate={() => createSessionMutation.mutate()}
+        onSelect={(session) => void selectSession(session)}
+        onTogglePin={(session) =>
+          prefMutation.mutate({
+            id: session.id,
+            pinned: !session.pinned,
+            favorite: session.favorite,
+          })
+        }
+        onToggleFavorite={(session) =>
+          prefMutation.mutate({
+            id: session.id,
+            pinned: session.pinned,
+            favorite: !session.favorite,
+          })
+        }
+        onRenameRequest={(session) => setRenameTarget(session)}
+        onDeleteRequest={(session) => setDeleteSessionTarget(session)}
+      />
 
-        <div className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto max-w-3xl space-y-5">
-            {loadingHistory ? (
-              <div className="py-12 text-center text-sm text-ink-muted">正在加载历史…</div>
-            ) : messages.length === 0 ? (
-              <div className="py-16 text-center text-sm text-ink-muted">
-                向选定知识库提问，回答将附带页码、Sheet、原文摘录与实体关系溯源
-              </div>
-            ) : (
-              messages.map((msg, idx) => {
-                const isLast = idx === messages.length - 1
-                const target = regenerationTarget(messages, idx)
-                return (
-                  <div
-                    key={msg.id ?? `${msg.role}-${idx}`}
-                    className={cn(
-                      'flex flex-col gap-2',
-                      msg.role === 'user' ? 'items-end' : 'items-start',
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'max-w-[88%] rounded-2xl px-4 py-3',
-                        msg.role === 'user'
-                          ? 'bg-primary text-primary-fg text-sm whitespace-pre-wrap'
-                          : 'border border-line bg-surface text-ink shadow-[var(--shadow-panel)]',
-                      )}
-                    >
-                      {msg.role === 'assistant' ? (
-                        <MarkdownView
-                          content={msg.content || (streaming && isLast ? '检索并生成中…' : '')}
-                          caret={streaming && isLast ? 'blink' : 'none'}
-                        />
-                      ) : (
-                        msg.content
-                      )}
-                    </div>
+      <section className="flex min-w-0 flex-1 flex-col bg-surface">
+        <ConversationHeader
+          title={activeSession?.title || (activeKb ? `${activeKb.kbName} · 问答` : '知识库问答')}
+          hasActiveSession={Boolean(activeSession)}
+          boundModelName={activeSession?.modelName}
+          newSessionModel={newSessionModel}
+          onNewSessionModelChange={setNewSessionModel}
+          models={modelsQuery.data ?? []}
+          modelsLoading={modelsQuery.isLoading}
+          desktopSidebarOpen={desktopSidebarOpen}
+          onToggleDesktopSidebar={() => setDesktopSidebarOpen((v) => !v)}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          hasSystemPrompt={Boolean(activeSession?.systemPrompt?.trim())}
+          onOpenSystemPrompt={() => {
+            setPromptDraft(activeSession?.systemPrompt ?? '')
+            setPromptDialogOpen(true)
+          }}
+          onClearMessages={() => setClearDialogOpen(true)}
+          clearDisabled={streaming || clearMutation.isPending || messages.length === 0}
+          clearing={clearMutation.isPending}
+          showInspectorToggle={activeInspectorSources.length > 0 || inspectorDesktopOpen}
+          inspectorOpen={inspectorDesktopOpen || inspectorMobileOpen}
+          inspectorSourceCount={activeInspectorSources.length}
+          onToggleInspector={handleToggleInspector}
+        />
 
-                    {msg.role === 'assistant' && msg.sources && msg.sources.length > 0 ? (
-                      <div className="w-full max-w-[88%] rounded-xl border border-line bg-surface-sunken/70 p-3 text-xs space-y-2">
-                        <div className="font-semibold text-ink">
-                          引用来源 ({msg.sources.length})
-                        </div>
-                        {msg.sources.map((src, sIdx) => (
-                          <div
-                            key={src.chunk_id ?? `${src.document_id}-${sIdx}`}
-                            className="rounded-lg border border-line bg-surface p-2.5 space-y-1"
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5 font-medium text-ink">
-                              <span>{src.file_name || `来源 #${sIdx + 1}`}</span>
-                              {src.source_kind ? (
-                                <Badge variant="outline">{src.source_kind}</Badge>
-                              ) : null}
-                              {src.page_no != null ? (
-                                <Badge variant="secondary">第 {src.page_no} 页</Badge>
-                              ) : null}
-                              {src.sheet_name ? (
-                                <Badge variant="secondary">Sheet: {src.sheet_name}</Badge>
-                              ) : null}
-                              {src.section_title ? (
-                                <Badge variant="secondary">{src.section_title}</Badge>
-                              ) : null}
-                              {src.start_offset != null && src.end_offset != null ? (
-                                <Badge variant="outline">
-                                  offset {src.start_offset}-{src.end_offset}
-                                </Badge>
-                              ) : null}
-                              {src.cited ? <Badge variant="success">已引用</Badge> : null}
-                            </div>
-                            <p className="line-clamp-3 text-ink-muted">
-                              {src.quote || src.content}
-                            </p>
-                            {src.entities && src.entities.length > 0 ? (
-                              <div className="flex flex-wrap gap-1 pt-1">
-                                {src.entities.map((ent) => (
-                                  <Badge key={ent} variant="secondary">
-                                    {ent}
-                                  </Badge>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    <div className="flex items-center gap-2 px-1 text-[11px] text-ink-muted">
-                      {target && !streaming ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void runTurn(activeSessionId!, target.user.content, {
-                              regenerateMessageId: target.assistantId,
-                              userMsgOverride: target.user,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          重新生成
-                        </button>
-                      ) : null}
-                      {msg.id && !streaming && activeSessionId ? (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await deleteRagMessage(activeSessionId, msg.id!)
-                            setMessages((prev) => prev.filter((m) => m.id !== msg.id))
-                          }}
-                          className="inline-flex items-center gap-1 hover:text-danger cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })
-            )}
-            <div ref={endRef} />
-          </div>
-        </div>
-
-        <div className="border-t border-line bg-surface p-4">
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
-            <Textarea
-              rows={2}
-              value={input}
-              disabled={!effectiveKbId || loadingHistory}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void handleSend()
+        {modelsQuery.isError && !activeSession ? (
+          <div className="shrink-0 border-b border-line bg-surface px-4 py-2 sm:px-6">
+            <div className="mx-auto max-w-[760px]">
+              <InlineAlert
+                variant="warning"
+                action={
+                  <Button variant="outline" size="xs" onClick={() => void modelsQuery.refetch()}>
+                    重试
+                  </Button>
                 }
-              }}
-              placeholder="输入知识库问题…"
-              className="min-h-[44px] flex-1 resize-none"
-            />
-            {streaming ? (
-              <Button variant="destructive" onClick={() => runRef.current?.stop()}>
-                <Square className="h-4 w-4" />
-                停止
-              </Button>
-            ) : (
-              <Button
-                disabled={!effectiveKbId || !input.trim() || loadingHistory}
-                onClick={() => void handleSend()}
               >
-                <Send className="h-4 w-4" />
-                提问
-              </Button>
-            )}
+                模型列表加载失败，新会话将暂使用默认模型
+              </InlineAlert>
+            </div>
           </div>
-        </div>
+        ) : null}
+
+        <MessageThread
+          messages={messages}
+          loadingHistory={loadingHistory}
+          historyError={historyError}
+          onRetryHistory={
+            activeSessionId
+              ? () => void loadSessionMessages(activeSessionId, effectiveKbId)
+              : undefined
+          }
+          streaming={streaming}
+          streamingPlaceholder="检索并生成中…"
+          statusText={statusText}
+          emptyIcon={<BookOpenCheck className="h-5 w-5" aria-hidden="true" />}
+          emptyTitle={activeKb ? `向「${activeKb.kbName}」提问` : '知识库 RAG 问答'}
+          emptyDescription="回答基于选定知识库文档检索生成，并自动附带页码、Sheet、原文偏移量、OCR 与实体关系溯源。"
+          starterPrompts={RAG_STARTER_PROMPTS}
+          starterDisabled={!effectiveKbId || loadingHistory || streaming}
+          onSelectStarter={handleSelectStarter}
+          onRegenerate={(idx) => void handleRegenerate(idx)}
+          onDeleteMessage={(msgId) => setDeleteMessageId(msgId)}
+          inspectedMessageIndex={resolvedInspectedMsgIdx}
+          inspectedSourceIndex={inspectedSrcIdx}
+          onInspectSource={handleInspectSource}
+          endRef={endRef}
+        />
+
+        <ConversationComposer
+          value={input}
+          onChange={setInput}
+          onSend={() => void handleSend()}
+          onStop={() => runRef.current?.stop()}
+          streaming={streaming}
+          disabled={!effectiveKbId || loadingHistory}
+          placeholder={
+            effectiveKbId
+              ? '输入知识库问题，Enter 发送，Shift+Enter 换行…'
+              : '请先在左侧选择知识库…'
+          }
+          submitLabel="提问"
+          textareaRef={composerRef}
+        />
       </section>
 
-      <Dialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>知识库问答系统提示词</DialogTitle>
-          </DialogHeader>
-          <Textarea
-            rows={6}
-            value={promptDraft}
-            onChange={(e) => setPromptDraft(e.target.value)}
-            placeholder="为当前知识库问答会话设定回答规范…"
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPromptDialogOpen(false)}>
-              取消
-            </Button>
-            <Button disabled={promptMutation.isPending} onClick={() => promptMutation.mutate()}>
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RagCitationInspector
+        sources={activeInspectorSources}
+        highlightedIndex={inspectedSrcIdx}
+        desktopOpen={inspectorDesktopOpen}
+        mobileOpen={inspectorMobileOpen}
+        onCloseDesktop={() => {
+          inspectorDismissedRef.current = true
+          setInspectorDesktopOpen(false)
+        }}
+        onMobileOpenChange={setInspectorMobileOpen}
+      />
+
+      <SystemPromptDialog
+        open={promptDialogOpen}
+        onOpenChange={setPromptDialogOpen}
+        title="知识库问答系统提示词"
+        description="为当前知识库问答会话设定回答风格、引用要求或拒答规则"
+        placeholder="为当前知识库问答会话设定回答规范（留空则使用默认行为）…"
+        value={promptDraft}
+        onChange={setPromptDraft}
+        saving={promptMutation.isPending}
+        onSave={() => promptMutation.mutate()}
+      />
+
+      <PromptDialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null)
+        }}
+        title="重命名问答会话"
+        label="会话名称"
+        placeholder="输入新的会话名称"
+        defaultValue={renameTarget?.title ?? ''}
+        maxLength={80}
+        loading={renameMutation.isPending}
+        onConfirm={(nextTitle) => {
+          if (!renameTarget) return
+          renameMutation.mutate({ id: renameTarget.id, title: nextTitle })
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteSessionTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteSessionTarget(null)
+        }}
+        title="删除问答会话"
+        description={`确认删除问答会话「${deleteSessionTarget?.title || '未命名问答'}」及其全部问答记录？此操作不可撤销。`}
+        confirmText="确认删除"
+        variant="destructive"
+        loading={deleteSessionMutation.isPending}
+        onConfirm={() => {
+          if (!deleteSessionTarget) return
+          deleteSessionMutation.mutate(deleteSessionTarget.id)
+        }}
+      />
+
+      <ConfirmDialog
+        open={clearDialogOpen}
+        onOpenChange={setClearDialogOpen}
+        title="清空问答记录"
+        description="确认清空当前问答会话的全部历史消息？清空后无法恢复。"
+        confirmText="确认清空"
+        variant="destructive"
+        loading={clearMutation.isPending}
+        onConfirm={() => clearMutation.mutate()}
+      />
+
+      <ConfirmDialog
+        open={deleteMessageId != null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteMessageId(null)
+        }}
+        title="删除消息"
+        description="确认删除此条问答消息？删除后将无法恢复。"
+        confirmText="确认删除"
+        variant="destructive"
+        loading={deletingMessage}
+        onConfirm={() => void handleConfirmDeleteMessage()}
+      />
     </div>
   )
 }

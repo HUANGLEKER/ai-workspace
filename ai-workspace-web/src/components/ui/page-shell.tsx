@@ -1,36 +1,52 @@
 import { cn } from '@/lib/cn'
+import { type PageWidth, pageWidths } from '@/styles/design'
 import type { ReactNode } from 'react'
+import { Skeleton } from './skeleton'
 
-export function PageShell({
-  children,
-  className,
-}: {
+export interface PageShellProps {
   children: ReactNode
+  width?: PageWidth
   className?: string
-}) {
+}
+
+export function PageShell({ children, width = 'wide', className }: PageShellProps) {
   return (
-    <div className={cn('mx-auto flex w-full max-w-7xl flex-col gap-6 p-6', className)}>
+    <div
+      className={cn('mx-auto flex w-full flex-col gap-5 p-4 md:p-5', pageWidths[width], className)}
+    >
       {children}
     </div>
   )
+}
+
+export interface PageHeaderProps {
+  title: string
+  description?: string
+  actions?: ReactNode
+  divided?: boolean
+  className?: string
 }
 
 export function PageHeader({
   title,
   description,
   actions,
-}: {
-  title: string
-  description?: string
-  actions?: ReactNode
-}) {
+  divided = false,
+  className,
+}: PageHeaderProps) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
-        {description ? <p className="text-sm text-ink-muted">{description}</p> : null}
+    <div
+      className={cn(
+        'flex flex-wrap items-start justify-between gap-3',
+        divided && 'border-b border-line pb-4',
+        className,
+      )}
+    >
+      <div className="min-w-0 space-y-1">
+        <h1 className="text-lg font-semibold leading-6 tracking-tight text-ink">{title}</h1>
+        {description ? <p className="text-[13px] leading-5 text-ink-muted">{description}</p> : null}
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   )
 }
@@ -40,18 +56,75 @@ export interface StatItem {
   label: string
   value: string | number
   hint?: string
+  tone?: 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
 }
 
-export function StatStrip({ items }: { items: StatItem[] }) {
+const statToneValueClass: Record<NonNullable<StatItem['tone']>, string> = {
+  default: 'text-ink',
+  primary: 'text-primary-text',
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-danger',
+  info: 'text-info',
+}
+
+export interface StatStripProps {
+  items: StatItem[]
+  loading?: boolean
+  skeletonCount?: number
+  columns?: 2 | 3 | 4
+  className?: string
+}
+
+export function StatStrip({
+  items,
+  loading = false,
+  skeletonCount,
+  columns = 4,
+  className,
+}: StatStripProps) {
+  const gridCols =
+    columns === 2
+      ? 'sm:grid-cols-2'
+      : columns === 3
+        ? 'sm:grid-cols-2 lg:grid-cols-3'
+        : 'sm:grid-cols-2 lg:grid-cols-4'
+
+  if (loading) {
+    const count = skeletonCount ?? Math.max(items.length, columns)
+    const placeholders = Array.from({ length: count }, (_, i) => `stat-skeleton-${i}`)
+    return (
+      <div className={cn('grid grid-cols-1 gap-4', gridCols, className)} aria-busy="true">
+        {placeholders.map((slotKey) => (
+          <div
+            key={slotKey}
+            className="rounded-[var(--radius-panel)] border border-line bg-surface p-4"
+          >
+            <Skeleton className="h-3.5 w-20" />
+            <Skeleton className="mt-2.5 h-7 w-24" />
+            <Skeleton className="mt-2 h-3 w-28" />
+          </div>
+        ))}
+      </div>
+    )
+  }
+
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={cn('grid grid-cols-1 gap-4', gridCols, className)}>
       {items.map((item) => (
         <div
           key={item.key}
-          className="rounded-[var(--radius-panel)] border border-line bg-surface p-4 shadow-[var(--shadow-panel)]"
+          className="rounded-[var(--radius-panel)] border border-line bg-surface p-4"
         >
           <div className="text-xs font-medium text-ink-muted">{item.label}</div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-ink">{item.value}</div>
+          <div
+            className={cn(
+              'mt-1.5 text-2xl font-semibold leading-[30px] tracking-tight tabular-nums',
+              statToneValueClass[item.tone ?? 'default'],
+            )}
+          >
+            {item.value}
+          </div>
           {item.hint ? <div className="mt-1 text-xs text-ink-muted">{item.hint}</div> : null}
         </div>
       ))}

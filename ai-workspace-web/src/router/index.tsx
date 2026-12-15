@@ -1,34 +1,64 @@
+import { Button, EmptyState, PageShell, Skeleton, SkeletonCards } from '@/components/ui'
 import { AppLayout } from '@/layout/AppLayout'
 import { DashboardPage } from '@/pages/DashboardPage'
-import { LoginPage } from '@/pages/LoginPage'
-import { ProfilePage } from '@/pages/ProfilePage'
 import { useAuthStore } from '@/stores/auth'
 import {
+  Link,
   Outlet,
   createRootRoute,
   createRoute,
   createRouter,
   redirect,
 } from '@tanstack/react-router'
+import { Compass } from 'lucide-react'
 import { type ComponentType, Suspense, lazy } from 'react'
+
+function RouteLoadingSkeleton() {
+  return (
+    <PageShell>
+      <div className="space-y-2" aria-busy="true" aria-label="页面加载中">
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-4 w-64" />
+      </div>
+      <SkeletonCards count={3} columns={3} />
+    </PageShell>
+  )
+}
+
+function NotFoundView() {
+  return (
+    <div className="flex min-h-[60vh] items-center justify-center bg-canvas px-4">
+      <EmptyState
+        icon={<Compass className="h-4 w-4" aria-hidden="true" />}
+        title="404 · 页面不存在"
+        description="您访问的路径不存在、已被移除或当前账号无权查看。"
+        action={
+          <Button asChild size="sm">
+            <Link to="/dashboard">返回工作台</Link>
+          </Button>
+        }
+      />
+    </div>
+  )
+}
 
 function lazyPage(loader: () => Promise<{ default: ComponentType }>) {
   const LazyComp = lazy(loader)
   return function LazyRouteWrapper() {
     return (
-      <Suspense
-        fallback={
-          <div className="flex h-64 items-center justify-center text-sm text-ink-muted">
-            正在加载模块…
-          </div>
-        }
-      >
+      <Suspense fallback={<RouteLoadingSkeleton />}>
         <LazyComp />
       </Suspense>
     )
   }
 }
 
+const LoginPage = lazyPage(() =>
+  import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })),
+)
+const ProfilePage = lazyPage(() =>
+  import('@/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+)
 const ChatPage = lazyPage(() => import('@/pages/ChatPage').then((m) => ({ default: m.ChatPage })))
 const KnowledgeBasePage = lazyPage(() =>
   import('@/pages/knowledge/KnowledgeBasePage').then((m) => ({ default: m.KnowledgeBasePage })),
@@ -112,6 +142,7 @@ async function requireAdmin(locationHref: string) {
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
+  notFoundComponent: NotFoundView,
 })
 
 const loginRoute = createRoute({
@@ -328,6 +359,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
+  defaultNotFoundComponent: NotFoundView,
 })
 
 declare module '@tanstack/react-router' {

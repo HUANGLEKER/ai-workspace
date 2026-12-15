@@ -20,7 +20,7 @@
 
 | 目录 | 职责与入口 |
 |---|---|
-| `ai-workspace-web/` | Vue 页面、Pinia 状态、REST/SSE 客户端；入口 `ai-workspace-web/src/main.ts` |
+| `ai-workspace-web/` | React 19 页面、TanStack Router/Query/Table、Zustand、Tailwind CSS v4、Radix UI、`@xyflow/react`、REST/SSE 客户端；入口 `ai-workspace-web/src/main.tsx` |
 | `ai-workspace-backend/` | Go Gateway：JWT/RBAC、归属、业务编排、MySQL、MinIO、限流、审计；入口 `ai-workspace-backend/cmd/server/main.go` |
 | `ai-service/` | Python Runtime：LLM、Embedding、RAG、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
 | `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口；配置 `nginx.conf` |
@@ -79,7 +79,7 @@ Repository 是 MySQL 数据访问和强制归属校验入口；service 只编排
 
 ## Web 工作台
 
-导航唯一配置为 `ai-workspace-web/src/layout/navigation.ts`；壳层组合 ProductRail、GlobalHeader、DomainNav。ContextPanel 与 ContentSection、StatStrip、SplitWorkspace、MobileActionBar 按需复用。布局偏好统一经 useWorkspacePreferences 校验持久化。保持响应式、焦点管理、键盘、图标按钮可访问名称和安全 Markdown 渲染。页面迁移不等于全站视觉/可访问性验收通过。
+设计契约见 `DESIGN.md`，运行时布局尺寸与语义令牌集中在 `ai-workspace-web/src/styles/design.ts` 与 `ai-workspace-web/src/styles/global.css`。导航唯一配置为 `ai-workspace-web/src/layout/navigation.ts`；壳层 `AppLayout` 组合 `BrandMark`、ProductRail、GlobalHeader、DomainNav、平板横向子导航条与 Radix `Sheet` 移动端抽屉。业务页按需复用 `PageShell`、`PageHeader`、`StatStrip`、`DataTable`、`Dialog`/`ConfirmDialog`/`PromptDialog`、`StatusBadge`、`Sheet` 等原语；对话与工作流编排拆分为 `ai-workspace-web/src/features/conversation/` 与 `ai-workspace-web/src/features/workflow/`。保持响应式、亮/暗色对比度、焦点管理、键盘、图标按钮可访问名称和安全 Markdown 渲染。页面实现不等于全站视觉/可访问性验收通过。
 
 ## 配置与 Docker
 
@@ -103,9 +103,10 @@ go build ./...
 
 # ai-workspace-web/
 pnpm run openapi:check
-pnpm exec vue-tsc --noEmit
+pnpm run typecheck
+pnpm run lint
 pnpm test
-pnpm build
+pnpm run build
 
 # ai-service/
 uv sync --frozen
@@ -117,7 +118,7 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 
 ## 文档导航
 
-项目各层维护文档见 [文档总目录](docs/README.md)，运行路径见 [架构说明](docs/architecture.md)，部署步骤见 [部署指南](docs/operations/deployment.md)。修改 Runtime 代理前阅读 [代理指南](ai-runtime-proxy/AGENTS.md)。
+项目各层维护文档见 [文档总目录](docs/README.md)，前端设计系统见 [设计规范](DESIGN.md)，运行路径见 [架构说明](docs/architecture.md)，部署步骤见 [部署指南](docs/operations/deployment.md)。修改 Runtime 代理前阅读 [代理指南](ai-runtime-proxy/AGENTS.md)。
 
 
 ## 2026-10 安全与用量修复约束

@@ -13,26 +13,52 @@ import {
 import {
   Badge,
   Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   DataTable,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  EmptyState,
+  ErrorState,
+  FormField,
+  InlineAlert,
   Input,
   PageHeader,
   PageShell,
+  PageToolbar,
+  SkeletonRows,
   StatStrip,
+  StatusBadge,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  Tooltip,
   toast,
 } from '@/components/ui'
+import { localizeRequestError } from '@/locales/zh-CN'
+import { useAuthStore } from '@/stores/auth'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Plus } from 'lucide-react'
+import { BarChart3, Pencil, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
+
+type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom'
+type RankingMetric = 'cost' | 'tokens' | 'calls'
+
+function formatLocalDate(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
 
 /** Convert YYYY-MM-DD local dates to RFC3339 [from, to) half-open boundaries to avoid UTC day drift. */
 function buildTimeRange(fromDate: string, toDate: string): { from?: string; to?: string } {
@@ -53,11 +79,20 @@ function buildTimeRange(fromDate: string, toDate: string): { from?: string; to?:
 
 export function ObservabilityPage() {
   const qc = useQueryClient()
+  const isAdmin = useAuthStore((s) => s.isAdmin)
   const [callPage, setCallPage] = useState(1)
   const [auditPage, setAuditPage] = useState(1)
+  const [preset, setPreset] = useState<DatePreset>('all')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
+  const [rankingMetric, setRankingMetric] = useState<RankingMetric>('cost')
   const [priceOpen, setPriceOpen] = useState(false)
+  const [priceErrors, setPriceErrors] = useState<{
+    provider?: string
+    modelName?: string
+    inputPricePer1k?: string
+    outputPricePer1k?: string
+  }>({})
   const [priceForm, setPriceForm] = useState({
     provider: 'openai',
     modelName: '',
@@ -94,8 +129,8 @@ export function ObservabilityPage() {
       saveModelPrice({
         provider: priceForm.provider.trim(),
         modelName: priceForm.modelName.trim(),
-        inputPricePer1k: Number(priceForm.inputPricePer1k),
-        outputPricePer1k: Number(priceForm.outputPricePer1k),
+        inputPricePer1k: Number(priceForm.inputPricePer1k.trim()),
+        outputPricePer1k: Number(priceForm.outputPricePer1k.trim()),
         currency: priceForm.currency.trim() || 'USD',
       }),
     onSuccess: () => {
@@ -103,19 +138,64 @@ export function ObservabilityPage() {
       toast.success('模型单价已保存')
       void qc.invalidateQueries({ queryKey: ['observability', 'prices'] })
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : '保存失败'),
+    onError: (err) =>
+      toast.error(localizeRequestError(err instanceof Error ? err.message : '保存失败')),
   })
+
+  function applyPreset(next: Exclude<DatePreset, 'custom'>) {
+    setPreset(next)
+    setCallPage(1)
+    setAuditPage(1)
+    if (next === 'all') {
+      setFromDate('')
+      setToDate('')
+      return
+    }
+    const today = new Date()
+    const start = new Date(today)
+    if (next === '7d') start.setDate(today.getDate() - 6)
+    if (next === '30d') start.setDate(today.getDate() - 29)
+    setFromDate(formatLocalDate(start))
+    setToDate(formatLocalDate(today))
+  }
+
+  function handleSavePrice() {
+    const nextErrors: typeof priceErrors = {}
+    if (!priceForm.provider.trim()) nextErrors.provider = '请输入 Provider'
+    if (!priceForm.modelName.trim()) nextErrors.modelName = '请输入模型名称'
+    const rawIn = priceForm.inputPricePer1k.trim()
+    const rawOut = priceForm.outputPricePer1k.trim()
+    const inVal = Number(rawIn)
+    const outVal = Number(rawOut)
+    if (!rawIn || Number.isNaN(inVal) || !Number.isFinite(inVal) || inVal < 0) {
+      nextErrors.inputPricePer1k = '请输入有效的非负数值'
+    }
+    if (!rawOut || Number.isNaN(outVal) || !Number.isFinite(outVal) || outVal < 0) {
+      nextErrors.outputPricePer1k = '请输入有效的非负数值'
+    }
+    setPriceErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) return
+    savePriceMutation.mutate()
+  }
 
   const summary = summaryQuery.data
   const unknownCalls = summary?.unknownCalls ?? 0
 
   const statItems = [
-    { key: 'totalCalls', label: '总调用数', value: summary?.totalCalls ?? '—' },
+    {
+      key: 'totalCalls',
+      label: '总调用数',
+      value: summary ? summary.totalCalls.toLocaleString() : '—',
+      hint:
+        summary && summary.errorCalls > 0
+          ? `失败 ${summary.errorCalls.toLocaleString()} 次`
+          : undefined,
+    },
     {
       key: 'knownTokens',
       label: '已知 Token 总量',
       value: summary ? summary.totalTokens.toLocaleString() : '—',
-      hint: unknownCalls > 0 ? `另有 ${unknownCalls} 次调用未采集用量` : undefined,
+      hint: unknownCalls > 0 ? `另有 ${unknownCalls.toLocaleString()} 次未采集用量` : undefined,
     },
     {
       key: 'knownCost',
@@ -126,9 +206,24 @@ export function ObservabilityPage() {
     {
       key: 'avgLatency',
       label: '平均延迟',
-      value: summary ? `${Math.round(summary.avgLatencyMs ?? summary.avgLatency ?? 0)} ms` : '—',
+      value: summary
+        ? `${Math.round(summary.avgLatencyMs ?? summary.avgLatency ?? 0).toLocaleString()} ms`
+        : '—',
     },
   ]
+
+  const rankingBreakdown = useMemo(() => {
+    const rows = rankingQuery.data ?? []
+    const getVal = (bucket: CostSummaryBucket) =>
+      rankingMetric === 'cost'
+        ? bucket.totalCost
+        : rankingMetric === 'tokens'
+          ? bucket.totalTokens
+          : bucket.totalCalls
+    const sorted = [...rows].sort((a, b) => getVal(b) - getVal(a))
+    const total = sorted.reduce((acc, item) => acc + Math.max(0, getVal(item)), 0)
+    return { items: sorted.slice(0, 8), total }
+  }, [rankingQuery.data, rankingMetric])
 
   const callColumns: ColumnDef<LLMCallLog>[] = [
     {
@@ -136,7 +231,13 @@ export function ObservabilityPage() {
       header: '模块',
       cell: ({ row }) => <Badge variant="outline">{row.original.module}</Badge>,
     },
-    { accessorKey: 'modelName', header: '模型' },
+    {
+      accessorKey: 'modelName',
+      header: '模型',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
+      ),
+    },
     {
       accessorKey: 'totalTokens',
       header: 'Token（输入/输出）',
@@ -146,8 +247,10 @@ export function ObservabilityPage() {
           return <span className="text-xs text-ink-muted">未采集</span>
         }
         return (
-          <span className="tabular-nums text-xs">
-            {totalTokens ?? '—'} ({promptTokens ?? '—'} / {completionTokens ?? '—'})
+          <span className="tabular-nums text-xs text-ink-secondary">
+            {totalTokens !== null ? totalTokens.toLocaleString() : '—'} (
+            {promptTokens !== null ? promptTokens.toLocaleString() : '—'} /{' '}
+            {completionTokens !== null ? completionTokens.toLocaleString() : '—'})
           </span>
         )
       },
@@ -159,104 +262,228 @@ export function ObservabilityPage() {
         row.original.cost === null ? (
           <span className="text-xs text-ink-muted">未采集</span>
         ) : (
-          <span className="tabular-nums text-xs">${row.original.cost.toFixed(5)}</span>
+          <span className="font-mono tabular-nums text-xs">${row.original.cost.toFixed(5)}</span>
         ),
     },
-    { accessorKey: 'latencyMs', header: '耗时(ms)' },
+    {
+      accessorKey: 'latencyMs',
+      header: '耗时(ms)',
+      cell: ({ row }) => (
+        <span className="tabular-nums text-xs text-ink-secondary">
+          {row.original.latencyMs.toLocaleString()}
+        </span>
+      ),
+    },
     {
       accessorKey: 'status',
       header: '状态',
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    },
+    {
+      accessorKey: 'createTime',
+      header: '时间',
       cell: ({ row }) => (
-        <Badge variant={row.original.status === 'SUCCESS' ? 'success' : 'danger'}>
-          {row.original.status}
-        </Badge>
+        <span className="tabular-nums text-xs text-ink-muted">{row.original.createTime}</span>
       ),
     },
-    { accessorKey: 'createTime', header: '时间' },
   ]
 
   const rankingColumns: ColumnDef<CostSummaryBucket>[] = [
-    { accessorKey: 'modelName', header: '模型', cell: ({ row }) => row.original.modelName || '—' },
-    { accessorKey: 'totalCalls', header: '调用次数' },
+    {
+      accessorKey: 'modelName',
+      header: '模型',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs font-medium text-ink">
+          {row.original.modelName || '—'}
+        </span>
+      ),
+    },
+    {
+      accessorKey: 'totalCalls',
+      header: '调用次数',
+      cell: ({ row }) => (
+        <span className="tabular-nums">{row.original.totalCalls.toLocaleString()}</span>
+      ),
+    },
     {
       accessorKey: 'unknownCalls',
       header: '未采集用量次数',
-      cell: ({ row }) => row.original.unknownCalls ?? 0,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-ink-secondary">
+          {(row.original.unknownCalls ?? 0).toLocaleString()}
+        </span>
+      ),
     },
     {
       accessorKey: 'totalTokens',
       header: '已知 Token',
-      cell: ({ row }) => row.original.totalTokens.toLocaleString(),
+      cell: ({ row }) => (
+        <span className="tabular-nums">{row.original.totalTokens.toLocaleString()}</span>
+      ),
     },
     {
       accessorKey: 'totalCost',
       header: '已知费用',
-      cell: ({ row }) => `$${row.original.totalCost.toFixed(4)}`,
+      cell: ({ row }) => (
+        <span className="font-mono tabular-nums text-xs">${row.original.totalCost.toFixed(4)}</span>
+      ),
     },
     {
       accessorKey: 'avgLatency',
       header: '平均延迟(ms)',
-      cell: ({ row }) => Math.round(row.original.avgLatency),
-    },
-  ]
-
-  const priceColumns: ColumnDef<ModelPrice>[] = [
-    { accessorKey: 'provider', header: 'Provider' },
-    { accessorKey: 'modelName', header: '模型名称' },
-    { accessorKey: 'inputPricePer1k', header: '输入单价 / 1k' },
-    { accessorKey: 'outputPricePer1k', header: '输出单价 / 1k' },
-    { accessorKey: 'currency', header: '币种' },
-    {
-      id: 'edit',
-      header: '操作',
-      enableSorting: false,
       cell: ({ row }) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setPriceForm({
-              provider: row.original.provider,
-              modelName: row.original.modelName,
-              inputPricePer1k: String(row.original.inputPricePer1k),
-              outputPricePer1k: String(row.original.outputPricePer1k),
-              currency: row.original.currency || 'USD',
-            })
-            setPriceOpen(true)
-          }}
-        >
-          编辑
-        </Button>
+        <span className="tabular-nums text-ink-secondary">
+          {Math.round(row.original.avgLatency).toLocaleString()}
+        </span>
       ),
     },
   ]
 
+  const priceColumns: ColumnDef<ModelPrice>[] = [
+    {
+      accessorKey: 'provider',
+      header: 'Provider',
+      cell: ({ row }) => <Badge variant="outline">{row.original.provider}</Badge>,
+    },
+    {
+      accessorKey: 'modelName',
+      header: '模型名称',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
+      ),
+    },
+    {
+      accessorKey: 'inputPricePer1k',
+      header: '输入单价 / 1k',
+      cell: ({ row }) => (
+        <span className="font-mono tabular-nums text-xs">{row.original.inputPricePer1k}</span>
+      ),
+    },
+    {
+      accessorKey: 'outputPricePer1k',
+      header: '输出单价 / 1k',
+      cell: ({ row }) => (
+        <span className="font-mono tabular-nums text-xs">{row.original.outputPricePer1k}</span>
+      ),
+    },
+    {
+      accessorKey: 'currency',
+      header: '币种',
+      cell: ({ row }) => <Badge variant="secondary">{row.original.currency || 'USD'}</Badge>,
+    },
+    ...(isAdmin
+      ? [
+          {
+            id: 'edit',
+            header: '操作',
+            enableSorting: false,
+            cell: ({ row }: { row: { original: ModelPrice } }) => (
+              <Tooltip content="编辑单价">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`编辑模型单价 ${row.original.modelName}`}
+                  onClick={() => {
+                    setPriceErrors({})
+                    setPriceForm({
+                      provider: row.original.provider,
+                      modelName: row.original.modelName,
+                      inputPricePer1k: String(row.original.inputPricePer1k),
+                      outputPricePer1k: String(row.original.outputPricePer1k),
+                      currency: row.original.currency || 'USD',
+                    })
+                    setPriceOpen(true)
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            ),
+          } satisfies ColumnDef<ModelPrice>,
+        ]
+      : []),
+  ]
+
   const auditColumns: ColumnDef<AuditLog>[] = [
-    { accessorKey: 'action', header: '动作' },
-    { accessorKey: 'resourceType', header: '资源类型' },
+    {
+      accessorKey: 'action',
+      header: '动作',
+      cell: ({ row }) => <Badge variant="outline">{row.original.action}</Badge>,
+    },
+    {
+      accessorKey: 'resourceType',
+      header: '资源类型',
+      cell: ({ row }) => (
+        <span className="text-xs text-ink-secondary">{row.original.resourceType}</span>
+      ),
+    },
     {
       accessorKey: 'resourceId',
       header: '资源 ID',
-      cell: ({ row }) => row.original.resourceId ?? '—',
+      cell: ({ row }) => (
+        <span className="font-mono tabular-nums text-xs text-ink-muted">
+          {row.original.resourceId ?? '—'}
+        </span>
+      ),
     },
-    { accessorKey: 'ip', header: '来源 IP', cell: ({ row }) => row.original.ip || '—' },
-    { accessorKey: 'createTime', header: '时间' },
+    {
+      accessorKey: 'ip',
+      header: '来源 IP',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs text-ink-muted">{row.original.ip || '—'}</span>
+      ),
+    },
+    {
+      accessorKey: 'createTime',
+      header: '时间',
+      cell: ({ row }) => (
+        <span className="tabular-nums text-xs text-ink-muted">{row.original.createTime}</span>
+      ),
+    },
   ]
 
   return (
     <PageShell>
       <PageHeader
         title="调用观测"
-        description="LLM 调用日志、模型排行、单价配置与操作审计（按本地时区 RFC3339 半开区间统计）"
-        actions={
+        description="LLM 调用日志、模型排行、单价配置与操作审计（按本地时区半开时间区间统计）"
+        divided
+      />
+
+      <PageToolbar
+        left={
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { key: 'today', label: '今天' },
+                { key: '7d', label: '近 7 天' },
+                { key: '30d', label: '近 30 天' },
+                { key: 'all', label: '全部' },
+              ] as const
+            ).map((item) => (
+              <Button
+                key={item.key}
+                size="xs"
+                variant={preset === item.key ? 'secondary' : 'ghost'}
+                aria-pressed={preset === item.key}
+                onClick={() => applyPreset(item.key)}
+              >
+                {item.label}
+              </Button>
+            ))}
+          </div>
+        }
+        right={
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="date"
+              size="sm"
               aria-label="开始日期"
-              className="h-8 w-36 text-xs"
+              className="w-36 tabular-nums"
               value={fromDate}
               onChange={(e) => {
                 setFromDate(e.target.value)
+                setPreset(e.target.value || toDate ? 'custom' : 'all')
                 setCallPage(1)
                 setAuditPage(1)
               }}
@@ -264,24 +491,19 @@ export function ObservabilityPage() {
             <span className="text-xs text-ink-muted">至</span>
             <Input
               type="date"
+              size="sm"
               aria-label="结束日期"
-              className="h-8 w-36 text-xs"
+              className="w-36 tabular-nums"
               value={toDate}
               onChange={(e) => {
                 setToDate(e.target.value)
+                setPreset(fromDate || e.target.value ? 'custom' : 'all')
                 setCallPage(1)
                 setAuditPage(1)
               }}
             />
             {fromDate || toDate ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setFromDate('')
-                  setToDate('')
-                }}
-              >
+              <Button variant="ghost" size="xs" onClick={() => applyPreset('all')}>
                 重置
               </Button>
             ) : null}
@@ -289,10 +511,29 @@ export function ObservabilityPage() {
         }
       />
 
-      <StatStrip items={statItems} />
+      {summaryQuery.isError ? (
+        <ErrorState
+          title="调用汇总加载失败"
+          message={summaryQuery.error instanceof Error ? summaryQuery.error.message : null}
+          onRetry={() => void summaryQuery.refetch()}
+        />
+      ) : (
+        <StatStrip items={statItems} loading={summaryQuery.isLoading} skeletonCount={4} />
+      )}
+
+      {unknownCalls > 0 ? (
+        <InlineAlert variant="warning" title="存在未采集到用量的调用">
+          当前统计窗口内共有{' '}
+          <span className="font-semibold tabular-nums text-ink">
+            {unknownCalls.toLocaleString()}
+          </span>{' '}
+          次调用未返回 Provider 用量帧，缺失用量不会按 0 计入；上方已知 Token
+          与费用汇总仅代表已采集到用量的部分，不可视为完整总计。
+        </InlineAlert>
+      ) : null}
 
       <Tabs defaultValue="calls">
-        <TabsList>
+        <TabsList variant="underline">
           <TabsTrigger value="calls">LLM 调用日志</TabsTrigger>
           <TabsTrigger value="ranking">模型排行</TabsTrigger>
           <TabsTrigger value="prices">模型定价</TabsTrigger>
@@ -304,6 +545,11 @@ export function ObservabilityPage() {
             columns={callColumns}
             data={callsQuery.data?.records ?? []}
             isLoading={callsQuery.isLoading}
+            isError={callsQuery.isError}
+            error={callsQuery.error instanceof Error ? callsQuery.error.message : null}
+            onRetry={() => void callsQuery.refetch()}
+            emptyTitle="暂无调用记录"
+            emptyDescription="当前时间范围内没有记录到 LLM 调用日志"
             pagination={{
               page: callPage,
               size: 15,
@@ -313,37 +559,148 @@ export function ObservabilityPage() {
           />
         </TabsContent>
 
-        <TabsContent value="ranking">
+        <TabsContent value="ranking" className="space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <div>
+                <CardTitle>模型用量占比分布</CardTitle>
+                <CardDescription>
+                  {rankingMetric === 'calls'
+                    ? '按当前筛选区间展示各模型占比（按调用次数统计）'
+                    : '按当前筛选区间展示各模型占比（仅统计已采集用量）'}
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { key: 'cost', label: '按费用' },
+                    { key: 'tokens', label: '按 Token' },
+                    { key: 'calls', label: '按调用数' },
+                  ] as const
+                ).map((item) => (
+                  <Button
+                    key={item.key}
+                    size="xs"
+                    variant={rankingMetric === item.key ? 'secondary' : 'ghost'}
+                    aria-pressed={rankingMetric === item.key}
+                    onClick={() => setRankingMetric(item.key)}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {rankingQuery.isLoading ? (
+                <SkeletonRows rows={4} />
+              ) : rankingQuery.isError ? (
+                <ErrorState
+                  title="模型分布加载失败"
+                  message={rankingQuery.error instanceof Error ? rankingQuery.error.message : null}
+                  onRetry={() => void rankingQuery.refetch()}
+                  compact
+                />
+              ) : rankingBreakdown.items.length === 0 ? (
+                <EmptyState
+                  icon={<BarChart3 className="h-4 w-4" aria-hidden="true" />}
+                  title="暂无模型排行数据"
+                  compact
+                />
+              ) : (
+                <div className="space-y-3">
+                  {rankingBreakdown.items.map((item) => {
+                    const value =
+                      rankingMetric === 'cost'
+                        ? item.totalCost
+                        : rankingMetric === 'tokens'
+                          ? item.totalTokens
+                          : item.totalCalls
+                    const pct =
+                      rankingBreakdown.total > 0
+                        ? Math.min(100, (value / rankingBreakdown.total) * 100)
+                        : 0
+                    const formattedValue =
+                      rankingMetric === 'cost'
+                        ? `$${item.totalCost.toFixed(4)}`
+                        : rankingMetric === 'tokens'
+                          ? `${item.totalTokens.toLocaleString()} Token`
+                          : `${item.totalCalls.toLocaleString()} 次`
+
+                    return (
+                      <div key={item.modelName || 'unknown'} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-mono font-medium text-ink">
+                            {item.modelName || '未命名模型'}
+                          </span>
+                          <span className="shrink-0 tabular-nums text-ink-secondary">
+                            {formattedValue} · {pct.toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+                          <div
+                            className="h-full rounded-full bg-primary transition-[width] duration-[var(--duration-standard)]"
+                            style={{ width: `${Math.max(pct, value > 0 ? 2 : 0)}%` }}
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <DataTable
             columns={rankingColumns}
             data={rankingQuery.data ?? []}
             isLoading={rankingQuery.isLoading}
+            isError={rankingQuery.isError}
+            error={rankingQuery.error instanceof Error ? rankingQuery.error.message : null}
+            onRetry={() => void rankingQuery.refetch()}
+            emptyTitle="暂无排行数据"
           />
         </TabsContent>
 
         <TabsContent value="prices" className="space-y-3">
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              onClick={() => {
-                setPriceForm({
-                  provider: 'openai',
-                  modelName: '',
-                  inputPricePer1k: '0.001',
-                  outputPricePer1k: '0.002',
-                  currency: 'USD',
-                })
-                setPriceOpen(true)
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              配置模型单价
-            </Button>
-          </div>
+          <PageToolbar
+            left={
+              <span className="text-xs text-ink-muted">
+                配置每千 Token 输入/输出单价以自动估算已知调用费用
+              </span>
+            }
+            right={
+              isAdmin ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setPriceErrors({})
+                    setPriceForm({
+                      provider: 'openai',
+                      modelName: '',
+                      inputPricePer1k: '0.001',
+                      outputPricePer1k: '0.002',
+                      currency: 'USD',
+                    })
+                    setPriceOpen(true)
+                  }}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  配置模型单价
+                </Button>
+              ) : null
+            }
+          />
           <DataTable
             columns={priceColumns}
             data={pricesQuery.data ?? []}
             isLoading={pricesQuery.isLoading}
+            isError={pricesQuery.isError}
+            error={pricesQuery.error instanceof Error ? pricesQuery.error.message : null}
+            onRetry={() => void pricesQuery.refetch()}
+            emptyTitle="暂无模型定价"
+            emptyDescription={
+              isAdmin ? '点击右上角「配置模型单价」新增计费规则' : '暂无已配置的模型计费规则'
+            }
           />
         </TabsContent>
 
@@ -352,6 +709,11 @@ export function ObservabilityPage() {
             columns={auditColumns}
             data={auditQuery.data?.records ?? []}
             isLoading={auditQuery.isLoading}
+            isError={auditQuery.isError}
+            error={auditQuery.error instanceof Error ? auditQuery.error.message : null}
+            onRetry={() => void auditQuery.refetch()}
+            emptyTitle="暂无审计日志"
+            emptyDescription="当前时间范围内未记录到写操作审计事件"
             pagination={{
               page: auditPage,
               size: 15,
@@ -363,80 +725,105 @@ export function ObservabilityPage() {
       </Tabs>
 
       <Dialog open={priceOpen} onOpenChange={setPriceOpen}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>配置模型单价</DialogTitle>
+            <DialogDescription>按每 1,000 Token 设置模型输入与输出参考单价</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="pr-provider" className="text-xs font-medium">
-                  Provider
-                </label>
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField
+                label="Provider"
+                htmlFor="pr-provider"
+                required
+                error={priceErrors.provider}
+              >
                 <Input
                   id="pr-provider"
                   value={priceForm.provider}
-                  onChange={(e) => setPriceForm((f) => ({ ...f, provider: e.target.value }))}
+                  invalid={Boolean(priceErrors.provider)}
+                  onChange={(e) => {
+                    setPriceForm((f) => ({ ...f, provider: e.target.value }))
+                    if (priceErrors.provider) {
+                      setPriceErrors((prev) => ({ ...prev, provider: undefined }))
+                    }
+                  }}
                 />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="pr-model" className="text-xs font-medium">
-                  模型名称
-                </label>
+              </FormField>
+              <FormField label="模型名称" htmlFor="pr-model" required error={priceErrors.modelName}>
                 <Input
                   id="pr-model"
                   value={priceForm.modelName}
-                  onChange={(e) => setPriceForm((f) => ({ ...f, modelName: e.target.value }))}
+                  invalid={Boolean(priceErrors.modelName)}
+                  onChange={(e) => {
+                    setPriceForm((f) => ({ ...f, modelName: e.target.value }))
+                    if (priceErrors.modelName) {
+                      setPriceErrors((prev) => ({ ...prev, modelName: undefined }))
+                    }
+                  }}
+                  className="font-mono text-xs"
                 />
-              </div>
+              </FormField>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="pr-in" className="text-xs font-medium">
-                  输入 / 1k
-                </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <FormField
+                label="输入单价 / 1k"
+                htmlFor="pr-in"
+                required
+                error={priceErrors.inputPricePer1k}
+              >
                 <Input
                   id="pr-in"
                   type="number"
                   step="0.0001"
+                  min="0"
+                  invalid={Boolean(priceErrors.inputPricePer1k)}
                   value={priceForm.inputPricePer1k}
-                  onChange={(e) => setPriceForm((f) => ({ ...f, inputPricePer1k: e.target.value }))}
+                  onChange={(e) => {
+                    setPriceForm((f) => ({ ...f, inputPricePer1k: e.target.value }))
+                    if (priceErrors.inputPricePer1k) {
+                      setPriceErrors((prev) => ({ ...prev, inputPricePer1k: undefined }))
+                    }
+                  }}
+                  className="font-mono tabular-nums"
                 />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="pr-out" className="text-xs font-medium">
-                  输出 / 1k
-                </label>
+              </FormField>
+              <FormField
+                label="输出单价 / 1k"
+                htmlFor="pr-out"
+                required
+                error={priceErrors.outputPricePer1k}
+              >
                 <Input
                   id="pr-out"
                   type="number"
                   step="0.0001"
+                  min="0"
+                  invalid={Boolean(priceErrors.outputPricePer1k)}
                   value={priceForm.outputPricePer1k}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setPriceForm((f) => ({ ...f, outputPricePer1k: e.target.value }))
-                  }
+                    if (priceErrors.outputPricePer1k) {
+                      setPriceErrors((prev) => ({ ...prev, outputPricePer1k: undefined }))
+                    }
+                  }}
+                  className="font-mono tabular-nums"
                 />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="pr-cur" className="text-xs font-medium">
-                  币种
-                </label>
+              </FormField>
+              <FormField label="币种" htmlFor="pr-cur">
                 <Input
                   id="pr-cur"
                   value={priceForm.currency}
                   onChange={(e) => setPriceForm((f) => ({ ...f, currency: e.target.value }))}
                 />
-              </div>
+              </FormField>
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPriceOpen(false)}>
               取消
             </Button>
-            <Button
-              disabled={savePriceMutation.isPending}
-              onClick={() => savePriceMutation.mutate()}
-            >
+            <Button loading={savePriceMutation.isPending} onClick={handleSavePrice}>
               保存
             </Button>
           </DialogFooter>

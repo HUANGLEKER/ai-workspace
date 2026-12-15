@@ -29,7 +29,7 @@ flowchart LR
 | 查找各层文档 | [文档总目录](docs/README.md) |
 | 首次部署或更新 Docker | [部署指南](docs/operations/deployment.md) |
 | 证书、mTLS 与代理故障 | [Runtime 代理](ai-runtime-proxy/README.md)、[证书运维](docs/operations/ai-runtime-mtls.md) |
-| 前端开发 | [Web README](ai-workspace-web/README.md) |
+| 前端开发与设计系统 | [Web README](ai-workspace-web/README.md)、[设计规范](DESIGN.md) |
 | 鉴权、业务和数据开发 | [Gateway README](ai-workspace-backend/README.md) |
 | LLM 与检索开发 | [Runtime README](ai-service/README.md) |
 | 数据初始化和升级 | [数据层](database/README.md)、[迁移说明](ai-workspace-backend/migrations/README.md) |
@@ -39,7 +39,7 @@ flowchart LR
 
 ## 环境与配置
 
-- Web：Node 22，pnpm 11.5.0，以 [package.json](ai-workspace-web/package.json) 和锁文件为准。
+- Web：React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Radix UI + TanStack Router/Query/Table + Zustand + `@xyflow/react`（Precision Slate 设计系统，见 [DESIGN.md](DESIGN.md)）；Node 22，pnpm 11.5.0，以 [package.json](ai-workspace-web/package.json) 和锁文件为准。
 - Gateway：当前 [go.mod](ai-workspace-backend/go.mod) 声明 Go 1.25.0；Docker 使用自己的构建镜像版本。
 - Runtime：Python 3.13+、uv，以 [pyproject.toml](ai-service/pyproject.toml) 和 uv.lock 为准。
 - Docker Desktop/Engine 与 Compose v2 用于整栈部署；Windows 命令示例使用 PowerShell。

@@ -1,48 +1,93 @@
 import { cn } from '@/lib/cn'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
-import type { HTMLAttributes, ReactNode } from 'react'
+import { type HTMLAttributes, type ReactNode, useRef } from 'react'
 
 export const Dialog = DialogPrimitive.Root
 export const DialogTrigger = DialogPrimitive.Trigger
 export const DialogClose = DialogPrimitive.Close
 
-export function DialogContent({
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'full'
+
+const dialogSizeClasses: Record<DialogSize, string> = {
+  sm: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  full: 'max-w-[calc(100vw-2rem)]',
+}
+
+export interface DialogContentProps extends DialogPrimitive.DialogContentProps {
+  size?: DialogSize
+  showClose?: boolean
+  children: ReactNode
+}
+
+function DialogContentInner({
   className,
+  size = 'md',
+  showClose = true,
+  onCloseAutoFocus,
   children,
   ...props
-}: DialogPrimitive.DialogContentProps & { children: ReactNode }) {
+}: DialogContentProps) {
+  const restoreFocusRef = useRef<HTMLElement | null | undefined>(undefined)
+  if (restoreFocusRef.current === undefined) {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    restoreFocusRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null
+  }
+
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" />
+    <>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)]" />
       <DialogPrimitive.Content
-        aria-describedby={undefined}
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[min(94vw,560px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-panel)] border border-line bg-surface p-6 text-ink shadow-[var(--shadow-float)] focus:outline-none',
+          'fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-dialog)] border border-line bg-surface-raised p-5 text-ink shadow-[var(--shadow-dialog)] focus:outline-none',
+          dialogSizeClasses[size],
           className,
         )}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          if (e.defaultPrevented) return
+          const target = restoreFocusRef.current
+          if (target?.isConnected && target !== document.body) {
+            e.preventDefault()
+            target.focus()
+          }
+        }}
         {...props}
       >
         {children}
-        <DialogPrimitive.Close
-          aria-label="关闭弹窗"
-          className="absolute right-4 top-4 rounded-lg p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink cursor-pointer"
-        >
-          <X className="h-4 w-4" />
-        </DialogPrimitive.Close>
+        {showClose ? (
+          <DialogPrimitive.Close
+            aria-label="关闭弹窗"
+            className="absolute right-3.5 top-3.5 rounded-[var(--radius-sm)] p-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </DialogPrimitive.Close>
+        ) : null}
       </DialogPrimitive.Content>
+    </>
+  )
+}
+
+export function DialogContent(props: DialogContentProps) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogContentInner {...props} />
     </DialogPrimitive.Portal>
   )
 }
 
 export function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('mb-4 space-y-1 pr-6', className)} {...props} />
+  return <div className={cn('mb-4 space-y-1 pr-7', className)} {...props} />
 }
 
 export function DialogTitle({ className, ...props }: DialogPrimitive.DialogTitleProps) {
   return (
     <DialogPrimitive.Title
-      className={cn('text-base font-semibold tracking-tight text-ink', className)}
+      className={cn('text-sm font-semibold tracking-tight text-ink', className)}
       {...props}
     />
   )
@@ -50,10 +95,13 @@ export function DialogTitle({ className, ...props }: DialogPrimitive.DialogTitle
 
 export function DialogDescription({ className, ...props }: DialogPrimitive.DialogDescriptionProps) {
   return (
-    <DialogPrimitive.Description className={cn('text-xs text-ink-muted', className)} {...props} />
+    <DialogPrimitive.Description
+      className={cn('text-xs leading-5 text-ink-muted', className)}
+      {...props}
+    />
   )
 }
 
 export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('mt-6 flex justify-end gap-2', className)} {...props} />
+  return <div className={cn('mt-5 flex flex-wrap justify-end gap-2', className)} {...props} />
 }

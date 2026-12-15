@@ -12,28 +12,41 @@ import {
   updateJob,
 } from '@/api/job'
 import {
-  Badge,
   Button,
+  ConfirmDialog,
   DataTable,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  FormField,
   Input,
   PageHeader,
   PageShell,
+  PageToolbar,
   Select,
+  StatusBadge,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  Textarea,
+  Tooltip,
   toast,
 } from '@/components/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Play, Plus, Power, Trash2 } from 'lucide-react'
+import { Pencil, Play, Plus, Power, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+
+const CRON_PRESETS = [
+  { label: '每分钟', value: '0 * * * * *' },
+  { label: '每小时', value: '0 0 * * * *' },
+  { label: '每日零点', value: '0 0 0 * * *' },
+  { label: '每周一', value: '0 0 0 * * 1' },
+] as const
 
 export function SystemJobPage() {
   const qc = useQueryClient()
@@ -41,6 +54,13 @@ export function SystemJobPage() {
   const [logPage, setLogPage] = useState(1)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<SysJob | null>(null)
+  const [deletingJob, setDeletingJob] = useState<SysJob | null>(null)
+  const [confirmCleanLogs, setConfirmCleanLogs] = useState(false)
+  const [formErrors, setFormErrors] = useState<{
+    jobName?: string
+    invokeTarget?: string
+    cronExpression?: string
+  }>({})
   const [form, setForm] = useState({
     jobName: '',
     invokeTarget: '',
@@ -63,7 +83,13 @@ export function SystemJobPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const payload: SysJob = { ...(editing ?? {}), ...form }
+      const payload: SysJob = {
+        ...(editing ?? {}),
+        jobName: form.jobName.trim(),
+        invokeTarget: form.invokeTarget.trim(),
+        cronExpression: form.cronExpression.trim(),
+        remark: form.remark.trim(),
+      }
       if (editing?.id) await updateJob(payload)
       else await addJob(payload)
     },
@@ -93,6 +119,7 @@ export function SystemJobPage() {
   const deleteMutation = useMutation({
     mutationFn: deleteJob,
     onSuccess: () => {
+      setDeletingJob(null)
       toast.success('任务已删除')
       void qc.invalidateQueries({ queryKey: ['system', 'jobs'] })
     },
@@ -101,22 +128,83 @@ export function SystemJobPage() {
   const cleanLogsMutation = useMutation({
     mutationFn: cleanJobLogs,
     onSuccess: () => {
+      setConfirmCleanLogs(false)
       toast.success('执行日志已清空')
       void qc.invalidateQueries({ queryKey: ['system', 'job-logs'] })
     },
   })
 
+  function openCreate() {
+    setEditing(null)
+    setFormErrors({})
+    setForm({
+      jobName: '',
+      invokeTarget: handlersQuery.data?.[0] ?? '',
+      cronExpression: '0 0 * * * *',
+      remark: '',
+    })
+    setDialogOpen(true)
+  }
+
+  function openEdit(j: SysJob) {
+    setEditing(j)
+    setFormErrors({})
+    setForm({
+      jobName: j.jobName,
+      invokeTarget: j.invokeTarget,
+      cronExpression: j.cronExpression,
+      remark: j.remark || '',
+    })
+    setDialogOpen(true)
+  }
+
+  function handleSave() {
+    const nextErrors: typeof formErrors = {}
+    if (!form.jobName.trim()) nextErrors.jobName = '请输入任务名称'
+    if (!form.invokeTarget.trim()) nextErrors.invokeTarget = '请选择调用 Handler'
+    if (!form.cronExpression.trim()) nextErrors.cronExpression = '请输入 6 段 Cron 表达式'
+    setFormErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) return
+    saveMutation.mutate()
+  }
+
   const jobColumns: ColumnDef<SysJob>[] = [
-    { accessorKey: 'jobName', header: '任务名称' },
-    { accessorKey: 'invokeTarget', header: 'Handler' },
-    { accessorKey: 'cronExpression', header: 'Cron 表达式' },
+    {
+      accessorKey: 'jobName',
+      header: '任务名称',
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <div className="font-medium text-ink">{row.original.jobName}</div>
+          {row.original.remark ? (
+            <div className="line-clamp-1 text-xs text-ink-muted">{row.original.remark}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'invokeTarget',
+      header: 'Handler',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
+      ),
+    },
+    {
+      accessorKey: 'cronExpression',
+      header: 'Cron 表达式',
+      cell: ({ row }) => (
+        <code className="whitespace-nowrap rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
+          {row.original.cronExpression}
+        </code>
+      ),
+    },
     {
       accessorKey: 'status',
       header: '状态',
       cell: ({ row }) => (
-        <Badge variant={row.original.status === 0 ? 'success' : 'secondary'}>
-          {row.original.status === 0 ? '运行中' : '已暂停'}
-        </Badge>
+        <StatusBadge
+          status={row.original.status === 0 ? 'RUNNING' : 'PAUSED'}
+          variant={row.original.status === 0 ? 'success' : 'secondary'}
+        />
       ),
     },
     {
@@ -125,49 +213,63 @@ export function SystemJobPage() {
       enableSorting: false,
       cell: ({ row }) => {
         const j = row.original
+        const toggleLabel = j.status === 0 ? '停用' : '启用'
         return (
           <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEditing(j)
-                setForm({
-                  jobName: j.jobName,
-                  invokeTarget: j.invokeTarget,
-                  cronExpression: j.cronExpression,
-                  remark: j.remark || '',
-                })
-                setDialogOpen(true)
-              }}
-            >
-              编辑
-            </Button>
+            <Tooltip content="编辑任务">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`编辑任务 ${j.jobName}`}
+                onClick={() => openEdit(j)}
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </Tooltip>
             {j.id ? (
               <>
-                <Button variant="ghost" size="sm" onClick={() => runMutation.mutate(j.id!)}>
-                  <Play className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    statusMutation.mutate({ id: j.id!, status: j.status === 0 ? 1 : 0 })
-                  }
-                >
-                  <Power className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-danger hover:text-danger"
-                  onClick={() => {
-                    if (window.confirm(`确认删除定时任务「${j.jobName}」？`))
-                      deleteMutation.mutate(j.id!)
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                <Tooltip content="立即执行">
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`立即执行 ${j.jobName}`}
+                      disabled={runMutation.isPending}
+                      onClick={() => runMutation.mutate(j.id!)}
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip content={toggleLabel}>
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`${toggleLabel} ${j.jobName}`}
+                      disabled={statusMutation.isPending}
+                      onClick={() =>
+                        statusMutation.mutate({ id: j.id!, status: j.status === 0 ? 1 : 0 })
+                      }
+                    >
+                      <Power
+                        className={`h-3.5 w-3.5 ${j.status === 0 ? 'text-success' : 'text-ink-muted'}`}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip content="删除">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除任务 ${j.jobName}`}
+                    className="text-danger hover:bg-danger-bg hover:text-danger"
+                    onClick={() => setDeletingJob(j)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
               </>
             ) : null}
           </div>
@@ -177,19 +279,43 @@ export function SystemJobPage() {
   ]
 
   const logColumns: ColumnDef<SysJobLog>[] = [
-    { accessorKey: 'jobName', header: '任务名称' },
-    { accessorKey: 'invokeTarget', header: 'Handler' },
+    {
+      accessorKey: 'jobName',
+      header: '任务名称',
+      cell: ({ row }) => <span className="font-medium text-ink">{row.original.jobName}</span>,
+    },
+    {
+      accessorKey: 'invokeTarget',
+      header: 'Handler',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
+      ),
+    },
     {
       accessorKey: 'status',
       header: '结果',
+      cell: ({ row }) => <StatusBadge status={row.original.status === 0 ? 'SUCCESS' : 'FAILED'} />,
+    },
+    {
+      accessorKey: 'costMs',
+      header: '耗时(ms)',
       cell: ({ row }) => (
-        <Badge variant={row.original.status === 0 ? 'success' : 'danger'}>
-          {row.original.status === 0 ? '成功' : '失败'}
-        </Badge>
+        <span className="tabular-nums text-xs text-ink-secondary">
+          {row.original.costMs !== undefined && row.original.costMs !== null
+            ? row.original.costMs.toLocaleString()
+            : '—'}
+        </span>
       ),
     },
-    { accessorKey: 'costMs', header: '耗时(ms)', cell: ({ row }) => row.original.costMs ?? '—' },
-    { accessorKey: 'createTime', header: '执行时间' },
+    {
+      accessorKey: 'createTime',
+      header: '执行时间',
+      cell: ({ row }) => (
+        <span className="tabular-nums text-xs text-ink-muted">
+          {row.original.createTime || '—'}
+        </span>
+      ),
+    },
   ]
 
   return (
@@ -197,27 +323,17 @@ export function SystemJobPage() {
       <PageHeader
         title="定时任务"
         description="基于 6 段 Cron 表达式的后台任务调度与执行日志"
+        divided
         actions={
-          <Button
-            onClick={() => {
-              setEditing(null)
-              setForm({
-                jobName: '',
-                invokeTarget: handlersQuery.data?.[0] ?? '',
-                cronExpression: '0 0 * * * *',
-                remark: '',
-              })
-              setDialogOpen(true)
-            }}
-          >
-            <Plus className="h-4 w-4" />
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
             新建任务
           </Button>
         }
       />
 
       <Tabs defaultValue="jobs">
-        <TabsList>
+        <TabsList variant="underline">
           <TabsTrigger value="jobs">任务列表</TabsTrigger>
           <TabsTrigger value="logs">执行日志</TabsTrigger>
         </TabsList>
@@ -227,6 +343,11 @@ export function SystemJobPage() {
             columns={jobColumns}
             data={jobsQuery.data?.records ?? []}
             isLoading={jobsQuery.isLoading}
+            isError={jobsQuery.isError}
+            error={jobsQuery.error instanceof Error ? jobsQuery.error.message : null}
+            onRetry={() => void jobsQuery.refetch()}
+            emptyTitle="暂无定时任务"
+            emptyDescription="点击右上角「新建任务」创建后台定时调度"
             pagination={{
               page,
               size: 10,
@@ -237,21 +358,35 @@ export function SystemJobPage() {
         </TabsContent>
 
         <TabsContent value="logs" className="space-y-3">
-          <div className="flex justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (window.confirm('确认清空全部执行日志？')) cleanLogsMutation.mutate()
-              }}
-            >
-              清空日志
-            </Button>
-          </div>
+          <PageToolbar
+            left={
+              logsQuery.data ? (
+                <span className="text-xs tabular-nums text-ink-muted">
+                  共 {logsQuery.data.total.toLocaleString()} 条执行记录
+                </span>
+              ) : null
+            }
+            right={
+              <Button
+                variant="destructive-outline"
+                size="sm"
+                disabled={(logsQuery.data?.total ?? 0) === 0}
+                onClick={() => setConfirmCleanLogs(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                清空日志
+              </Button>
+            }
+          />
           <DataTable
             columns={logColumns}
             data={logsQuery.data?.records ?? []}
             isLoading={logsQuery.isLoading}
+            isError={logsQuery.isError}
+            error={logsQuery.error instanceof Error ? logsQuery.error.message : null}
+            onRetry={() => void logsQuery.refetch()}
+            emptyTitle="暂无执行日志"
+            emptyDescription="任务调度或手动触发执行后，日志记录将显示在此处"
             pagination={{
               page: logPage,
               size: 10,
@@ -263,58 +398,145 @@ export function SystemJobPage() {
       </Tabs>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
+            <DialogDescription>
+              使用 6 段 Cron 表达式（秒 分 时 日 月 周）配置后台调度周期
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="job-name" className="text-xs font-medium text-ink">
-                任务名称
-              </label>
+          <div className="space-y-3.5">
+            <FormField label="任务名称" htmlFor="job-name" required error={formErrors.jobName}>
               <Input
                 id="job-name"
                 value={form.jobName}
-                onChange={(e) => setForm((f) => ({ ...f, jobName: e.target.value }))}
+                placeholder="请输入任务名称"
+                invalid={Boolean(formErrors.jobName)}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, jobName: e.target.value }))
+                  if (formErrors.jobName) setFormErrors((prev) => ({ ...prev, jobName: undefined }))
+                }}
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="job-handler" className="text-xs font-medium text-ink">
-                调用 Handler
-              </label>
+            </FormField>
+
+            <FormField
+              label="调用 Handler"
+              htmlFor="job-handler"
+              required
+              error={formErrors.invokeTarget}
+            >
               <Select
                 id="job-handler"
                 value={form.invokeTarget}
-                onChange={(e) => setForm((f) => ({ ...f, invokeTarget: e.target.value }))}
+                invalid={Boolean(formErrors.invokeTarget)}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, invokeTarget: e.target.value }))
+                  if (formErrors.invokeTarget) {
+                    setFormErrors((prev) => ({ ...prev, invokeTarget: undefined }))
+                  }
+                }}
               >
+                <option value="">请选择 Handler</option>
                 {(handlersQuery.data ?? []).map((h) => (
                   <option key={h} value={h}>
                     {h}
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="job-cron" className="text-xs font-medium text-ink">
-                Cron 表达式（秒 分 时 日 月 周）
-              </label>
-              <Input
-                id="job-cron"
-                value={form.cronExpression}
-                onChange={(e) => setForm((f) => ({ ...f, cronExpression: e.target.value }))}
+            </FormField>
+
+            <FormField
+              label="Cron 表达式（秒 分 时 日 月 周）"
+              htmlFor="job-cron"
+              required
+              error={formErrors.cronExpression}
+            >
+              <div className="space-y-2">
+                <Input
+                  id="job-cron"
+                  value={form.cronExpression}
+                  invalid={Boolean(formErrors.cronExpression)}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, cronExpression: e.target.value }))
+                    if (formErrors.cronExpression) {
+                      setFormErrors((prev) => ({ ...prev, cronExpression: undefined }))
+                    }
+                  }}
+                  className="font-mono text-xs tabular-nums"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CRON_PRESETS.map((preset) => {
+                    const isSelected = form.cronExpression.trim() === preset.value
+                    return (
+                      <Button
+                        key={preset.label}
+                        type="button"
+                        size="xs"
+                        variant={isSelected ? 'secondary' : 'outline'}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          setForm((f) => ({ ...f, cronExpression: preset.value }))
+                          if (formErrors.cronExpression) {
+                            setFormErrors((prev) => ({ ...prev, cronExpression: undefined }))
+                          }
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    )
+                  })}
+                </div>
+              </div>
+            </FormField>
+
+            <FormField label="备注说明" htmlFor="job-remark">
+              <Textarea
+                id="job-remark"
+                rows={3}
+                value={form.remark}
+                placeholder="可选，记录任务用途、负责人或调度注意事项"
+                onChange={(e) => setForm((f) => ({ ...f, remark: e.target.value }))}
               />
-            </div>
+            </FormField>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               取消
             </Button>
-            <Button disabled={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+            <Button loading={saveMutation.isPending} onClick={handleSave}>
               保存
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingJob)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingJob(null)
+        }}
+        title="确认删除定时任务"
+        description={
+          deletingJob ? `确认删除定时任务「${deletingJob.jobName}」？此操作不可撤销。` : undefined
+        }
+        confirmText="删除"
+        variant="destructive"
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deletingJob?.id) deleteMutation.mutate(deletingJob.id)
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmCleanLogs}
+        onOpenChange={setConfirmCleanLogs}
+        title="确认清空执行日志"
+        description="清空后将永久移除所有历史定时任务执行记录，此操作不可撤销。"
+        confirmText="清空日志"
+        variant="destructive"
+        loading={cleanLogsMutation.isPending}
+        onConfirm={() => cleanLogsMutation.mutate()}
+      />
     </PageShell>
   )
 }

@@ -9,8 +9,15 @@ interface SlideCaptchaProps {
   onReset?: () => void
 }
 
+const DEFAULT_MASTER_WIDTH = 300
+const DEFAULT_MASTER_HEIGHT = 150
+
 export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
   const [puzzle, setPuzzle] = useState<SlideCaptchaInit | null>(null)
+  const [masterSize, setMasterSize] = useState({
+    width: DEFAULT_MASTER_WIDTH,
+    height: DEFAULT_MASTER_HEIGHT,
+  })
   const [loading, setLoading] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [sliderX, setSliderX] = useState(0)
@@ -22,6 +29,7 @@ export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
     setVerified(false)
     setSliderX(0)
     setErrorText('')
+    setMasterSize({ width: DEFAULT_MASTER_WIDTH, height: DEFAULT_MASTER_HEIGHT })
     onReset?.()
     try {
       const data = await initSlideCaptcha()
@@ -58,30 +66,38 @@ export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
     }
   }
 
+  const maxSliderX = Math.max(200, masterSize.width - (puzzle?.tileWidth ?? 48))
+
   return (
-    <div className="space-y-2.5 rounded-xl border border-line bg-surface-sunken/60 p-3">
+    <div className="w-full space-y-2.5 rounded-[var(--radius-panel)] border border-line bg-surface-subtle p-3">
       <div className="flex items-center justify-between text-xs text-ink-muted">
         <span>安全验证：拖动滑块完成拼图</span>
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="xs"
           className="h-6 px-1.5 text-xs"
           disabled={loading}
           onClick={() => void loadPuzzle()}
         >
-          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           换一张
         </Button>
       </div>
 
       {puzzle ? (
-        <div className="relative mx-auto w-[300px] overflow-hidden rounded-lg border border-line bg-surface select-none">
+        <div className="relative mx-auto w-full max-w-[320px] overflow-hidden rounded-[var(--radius-control)] border border-line bg-surface select-none">
           <img
             src={puzzle.masterImage}
             alt="滑块验证背景"
-            className="block h-auto w-[300px]"
+            className="block h-auto w-full"
             draggable={false}
+            onLoad={(e) => {
+              const img = e.currentTarget
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setMasterSize({ width: img.naturalWidth, height: img.naturalHeight })
+              }
+            }}
           />
           <img
             src={puzzle.tileImage}
@@ -89,21 +105,25 @@ export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
             draggable={false}
             style={{
               position: 'absolute',
-              top: `${puzzle.tileY}px`,
-              left: `${sliderX}px`,
-              width: `${puzzle.tileWidth}px`,
+              top: `${(puzzle.tileY / masterSize.height) * 100}%`,
+              left: `${(sliderX / masterSize.width) * 100}%`,
+              width: `${(puzzle.tileWidth / masterSize.width) * 100}%`,
             }}
           />
         </div>
       ) : (
-        <div className="flex h-36 items-center justify-center text-xs text-ink-muted">
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : '验证码暂不可用'}
+        <div className="flex h-36 items-center justify-center rounded-[var(--radius-control)] border border-line bg-surface text-xs text-ink-muted">
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            '验证码暂不可用'
+          )}
         </div>
       )}
 
       {verified ? (
-        <div className="flex items-center justify-center gap-1.5 rounded-lg bg-success/12 py-2 text-xs font-medium text-success">
-          <CheckCircle2 className="h-4 w-4" />
+        <div className="flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] bg-success-bg py-2 text-xs font-medium text-success">
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           验证通过
         </div>
       ) : (
@@ -112,7 +132,7 @@ export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
             type="range"
             aria-label="拖动滑块对齐拼图"
             min={0}
-            max={Math.max(220, 300 - (puzzle?.tileWidth ?? 48))}
+            max={maxSliderX}
             value={sliderX}
             disabled={!puzzle || verifying}
             onChange={(e) => setSliderX(Number(e.target.value))}
@@ -123,7 +143,11 @@ export function SlideCaptcha({ onVerified, onReset }: SlideCaptchaProps) {
             }}
             className="w-full accent-primary cursor-pointer"
           />
-          {errorText ? <p className="text-xs text-danger">{errorText}</p> : null}
+          {errorText ? (
+            <p role="alert" className="text-xs text-danger">
+              {errorText}
+            </p>
+          ) : null}
         </div>
       )}
     </div>

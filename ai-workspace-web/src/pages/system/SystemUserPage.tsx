@@ -1,23 +1,30 @@
 import { addUser, deleteUser, pageUsers, toggleUserStatus, updateUser } from '@/api/system'
 import {
-  Badge,
   Button,
+  ConfirmDialog,
   DataTable,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  FormField,
   Input,
   PageHeader,
   PageShell,
+  PageToolbar,
+  StatusBadge,
+  Tooltip,
   toast,
 } from '@/components/ui'
 import type { SysUser } from '@/types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Plus, Power, Search, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function SystemUserPage() {
   const qc = useQueryClient()
@@ -25,6 +32,12 @@ export function SystemUserPage() {
   const [keyword, setKeyword] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<SysUser | null>(null)
+  const [deletingUser, setDeletingUser] = useState<SysUser | null>(null)
+  const [formErrors, setFormErrors] = useState<{
+    username?: string
+    email?: string
+    password?: string
+  }>({})
   const [form, setForm] = useState({ username: '', nickname: '', email: '', password: '' })
 
   const query = useQuery({
@@ -37,15 +50,15 @@ export function SystemUserPage() {
       if (editing?.id) {
         await updateUser({
           ...editing,
-          nickname: form.nickname,
-          email: form.email,
+          nickname: form.nickname.trim(),
+          email: form.email.trim(),
           ...(form.password ? { password: form.password } : {}),
         })
       } else {
         await addUser({
-          username: form.username,
-          nickname: form.nickname,
-          email: form.email,
+          username: form.username.trim(),
+          nickname: form.nickname.trim(),
+          email: form.email.trim(),
           password: form.password,
           status: 1,
         })
@@ -69,6 +82,7 @@ export function SystemUserPage() {
   const deleteMutation = useMutation({
     mutationFn: deleteUser,
     onSuccess: () => {
+      setDeletingUser(null)
       toast.success('用户已删除')
       void qc.invalidateQueries({ queryKey: ['system', 'users'] })
     },
@@ -76,12 +90,14 @@ export function SystemUserPage() {
 
   function openCreate() {
     setEditing(null)
+    setFormErrors({})
     setForm({ username: '', nickname: '', email: '', password: '' })
     setDialogOpen(true)
   }
 
   function openEdit(u: SysUser) {
     setEditing(u)
+    setFormErrors({})
     setForm({
       username: u.username,
       nickname: u.nickname || '',
@@ -91,18 +107,49 @@ export function SystemUserPage() {
     setDialogOpen(true)
   }
 
+  function handleSave() {
+    const nextErrors: { username?: string; email?: string; password?: string } = {}
+    if (!editing && !form.username.trim()) {
+      nextErrors.username = '请输入用户名'
+    }
+    if (form.email.trim() && !EMAIL_RE.test(form.email.trim())) {
+      nextErrors.email = '邮箱格式不正确'
+    }
+    if (!editing) {
+      if (!form.password) nextErrors.password = '请输入初始密码'
+      else if (form.password.length < 6) nextErrors.password = '初始密码至少 6 位'
+    } else if (form.password && form.password.length < 6) {
+      nextErrors.password = '新密码至少 6 位'
+    }
+    setFormErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) return
+    saveMutation.mutate()
+  }
+
   const columns: ColumnDef<SysUser>[] = [
-    { accessorKey: 'username', header: '用户名' },
-    { accessorKey: 'nickname', header: '昵称', cell: ({ row }) => row.original.nickname || '—' },
-    { accessorKey: 'email', header: '邮箱', cell: ({ row }) => row.original.email || '—' },
+    {
+      accessorKey: 'username',
+      header: '用户名',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs font-medium text-ink">{row.original.username}</span>
+      ),
+    },
+    {
+      accessorKey: 'nickname',
+      header: '昵称',
+      cell: ({ row }) => row.original.nickname || '—',
+    },
+    {
+      accessorKey: 'email',
+      header: '邮箱',
+      cell: ({ row }) => (
+        <span className="text-xs text-ink-secondary">{row.original.email || '—'}</span>
+      ),
+    },
     {
       accessorKey: 'status',
       header: '状态',
-      cell: ({ row }) => (
-        <Badge variant={row.original.status === 1 ? 'success' : 'secondary'}>
-          {row.original.status === 1 ? '启用' : '禁用'}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
     },
     {
       id: 'actions',
@@ -110,35 +157,49 @@ export function SystemUserPage() {
       enableSorting: false,
       cell: ({ row }) => {
         const u = row.original
+        const nextStatus = u.status === 1 ? 0 : 1
+        const toggleLabel = u.status === 1 ? '停用用户' : '启用用户'
         return (
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" onClick={() => openEdit(u)}>
-              编辑
-            </Button>
+          <div className="flex items-center gap-1">
+            <Tooltip content="编辑用户">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`编辑用户 ${u.username}`}
+                onClick={() => openEdit(u)}
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </Tooltip>
             {u.id ? (
               <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    toggleMutation.mutate({ id: u.id!, status: u.status === 1 ? 0 : 1 })
-                  }
-                >
-                  <Power className="h-3.5 w-3.5" />
-                  {u.status === 1 ? '禁用' : '启用'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-danger hover:text-danger"
-                  onClick={() => {
-                    if (window.confirm(`确认删除用户「${u.username}」？`)) {
-                      deleteMutation.mutate(u.id!)
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                <Tooltip content={toggleLabel}>
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`${toggleLabel} ${u.username}`}
+                      disabled={toggleMutation.isPending}
+                      onClick={() => toggleMutation.mutate({ id: u.id!, status: nextStatus })}
+                    >
+                      <Power
+                        className={`h-3.5 w-3.5 ${u.status === 1 ? 'text-success' : 'text-ink-muted'}`}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip content="删除用户">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除用户 ${u.username}`}
+                    className="text-danger hover:bg-danger-bg hover:text-danger"
+                    onClick={() => setDeletingUser(u)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
               </>
             ) : null}
           </div>
@@ -151,34 +212,54 @@ export function SystemUserPage() {
     <PageShell>
       <PageHeader
         title="用户管理"
-        description="管理员维护平台账号与启用状态"
+        description="管理员维护平台账号信息与启用状态"
+        divided
         actions={
           <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             新建用户
           </Button>
         }
       />
 
-      <div className="flex items-center gap-2">
-        <div className="relative w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-          <Input
-            value={keyword}
-            onChange={(e) => {
-              setKeyword(e.target.value)
-              setPage(1)
-            }}
-            placeholder="按用户名搜索…"
-            className="pl-9"
-          />
-        </div>
-      </div>
+      <PageToolbar
+        left={
+          <div className="relative w-64">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+              aria-hidden="true"
+            />
+            <Input
+              size="sm"
+              aria-label="按用户名搜索"
+              value={keyword}
+              onChange={(e) => {
+                setKeyword(e.target.value)
+                setPage(1)
+              }}
+              placeholder="按用户名搜索…"
+              className="pl-8"
+            />
+          </div>
+        }
+        right={
+          query.data ? (
+            <span className="text-xs tabular-nums text-ink-muted">
+              共 {query.data.total.toLocaleString()} 位用户
+            </span>
+          ) : null
+        }
+      />
 
       <DataTable
         columns={columns}
         data={query.data?.records ?? []}
         isLoading={query.isLoading}
+        isError={query.isError}
+        error={query.error instanceof Error ? query.error.message : null}
+        onRetry={() => void query.refetch()}
+        emptyTitle={keyword ? '未找到匹配用户' : '暂无用户数据'}
+        emptyDescription={keyword ? '请尝试调整搜索关键词' : '点击右上角「新建用户」添加账号'}
         pagination={{
           page,
           size: 10,
@@ -188,65 +269,108 @@ export function SystemUserPage() {
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑用户' : '新建用户'}</DialogTitle>
+            <DialogDescription>
+              {editing ? '更新用户昵称、邮箱或重置登录密码' : '创建平台用户账号并设置初始登录密码'}
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="sys-user-name" className="text-xs font-medium text-ink">
-                用户名
-              </label>
+          <div className="space-y-3.5">
+            <FormField
+              label="用户名"
+              htmlFor="sys-user-name"
+              required={!editing}
+              error={formErrors.username}
+            >
               <Input
                 id="sys-user-name"
-                disabled={!!editing}
+                disabled={Boolean(editing)}
                 value={form.username}
-                onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+                placeholder="请输入登录用户名"
+                invalid={Boolean(formErrors.username)}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, username: e.target.value }))
+                  if (formErrors.username)
+                    setFormErrors((prev) => ({ ...prev, username: undefined }))
+                }}
+                className="font-mono text-xs"
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="sys-user-nick" className="text-xs font-medium text-ink">
-                昵称
-              </label>
+            </FormField>
+
+            <FormField label="昵称" htmlFor="sys-user-nick">
               <Input
                 id="sys-user-nick"
                 value={form.nickname}
+                placeholder="请输入显示昵称"
                 onChange={(e) => setForm((f) => ({ ...f, nickname: e.target.value }))}
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="sys-user-email" className="text-xs font-medium text-ink">
-                邮箱
-              </label>
+            </FormField>
+
+            <FormField label="邮箱" htmlFor="sys-user-email" error={formErrors.email}>
               <Input
                 id="sys-user-email"
                 type="email"
                 value={form.email}
-                onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                placeholder="请输入邮箱地址"
+                invalid={Boolean(formErrors.email)}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, email: e.target.value }))
+                  if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: undefined }))
+                }}
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="sys-user-pwd" className="text-xs font-medium text-ink">
-                {editing ? '新密码（留空则不修改）' : '初始密码'}
-              </label>
+            </FormField>
+
+            <FormField
+              label={editing ? '新密码（留空则不修改）' : '初始密码'}
+              htmlFor="sys-user-pwd"
+              required={!editing}
+              hint="密码长度不少于 6 位"
+              error={formErrors.password}
+            >
               <Input
                 id="sys-user-pwd"
                 type="password"
+                autoComplete="new-password"
                 value={form.password}
-                onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                invalid={Boolean(formErrors.password)}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, password: e.target.value }))
+                  if (formErrors.password)
+                    setFormErrors((prev) => ({ ...prev, password: undefined }))
+                }}
               />
-            </div>
+            </FormField>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               取消
             </Button>
-            <Button disabled={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+            <Button loading={saveMutation.isPending} onClick={handleSave}>
               {saveMutation.isPending ? '保存中…' : '保存'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deletingUser)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingUser(null)
+        }}
+        title="确认删除用户"
+        description={
+          deletingUser
+            ? `确认删除用户「${deletingUser.username}」？删除后该账号将无法继续登录平台。`
+            : undefined
+        }
+        confirmText="删除"
+        variant="destructive"
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deletingUser?.id) deleteMutation.mutate(deletingUser.id)
+        }}
+      />
     </PageShell>
   )
 }

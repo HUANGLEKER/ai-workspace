@@ -10,65 +10,81 @@ import {
   updateSessionPreferences,
   updateSessionPrompt,
 } from '@/api/chat'
-import { MarkdownView } from '@/components/MarkdownView'
-import {
-  Badge,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Select,
-  Textarea,
-  toast,
-} from '@/components/ui'
+import { Button, ConfirmDialog, InlineAlert, PromptDialog, Tooltip, toast } from '@/components/ui'
 import {
   bindTurnIds,
   createConversationRun,
   mergeUsage,
   regenerationTarget,
 } from '@/composables/conversationRun'
-import { cn } from '@/lib/cn'
-import type { ChatMessage, ChatSession, MemoryReference, TokenUsage } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Brain,
-  Globe,
-  MessageSquarePlus,
-  Pencil,
-  Pin,
-  RotateCcw,
-  Send,
-  Settings2,
-  Square,
-  Star,
-  Trash2,
-} from 'lucide-react'
+  ConversationComposer,
+  ConversationHeader,
+  type ConversationMessage,
+  MessageThread,
+  SessionSidebar,
+  type StarterPrompt,
+  SystemPromptDialog,
+} from '@/features/conversation'
+import { cn } from '@/lib/cn'
+import type { ChatSession, MemoryReference, TokenUsage } from '@/types'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Brain, Globe, MessageSquareText } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-type UiChatMessage = ChatMessage & { usage?: TokenUsage | null }
+const CHAT_STARTER_PROMPTS: StarterPrompt[] = [
+  {
+    title: '梳理系统架构方案',
+    description: '对比微服务与模块化单体在高并发场景下的演进权衡',
+    prompt: '请帮我对比微服务架构与模块化单体在中小团队中的工程权衡，并给出分阶段演进建议。',
+  },
+  {
+    title: '绘制 Mermaid 流程图',
+    description: '生成包含重试、熔断与降级路径的服务调用时序图',
+    prompt: '请用 Mermaid 绘制一个包含鉴权、限流、超时重试与降级兜底的网关请求时序图。',
+  },
+  {
+    title: '排查接口性能瓶颈',
+    description: '按数据库索引、缓存命中与并发锁三个维度给出诊断清单',
+    prompt: '线上核心查询接口 P99 延迟突然升高，请给我一份系统化的排查步骤与指标清单。',
+  },
+  {
+    title: '编写边界测试用例',
+    description: '针对异步流式接口设计取消、断连与竞态恢复测试矩阵',
+    prompt: '请为一个支持 SSE 流式输出和手动停止的对话接口设计完整的边界与竞态测试用例。',
+  },
+]
 
 export function ChatPage() {
   const qc = useQueryClient()
   const [activeSessionId, setActiveSessionId] = useState<number | undefined>()
   const [newSessionModel, setNewSessionModel] = useState('')
-  const [messages, setMessages] = useState<UiChatMessage[]>([])
+  const [messages, setMessages] = useState<ConversationMessage[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [statusText, setStatusText] = useState('')
   const [webSearch, setWebSearch] = useState(false)
   const [useMemory, setUseMemory] = useState(false)
   const [lastMemories, setLastMemories] = useState<MemoryReference[]>([])
+
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+
   const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const [promptDraft, setPromptDraft] = useState('')
+  const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null)
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<ChatSession | null>(null)
+  const [deleteMessageId, setDeleteMessageId] = useState<number | null>(null)
+  const [deletingMessage, setDeletingMessage] = useState(false)
 
   const activeSessionRef = useRef<number | undefined>(activeSessionId)
   activeSessionRef.current = activeSessionId
   const historyReqRef = useRef(0)
   const runRef = useRef<ReturnType<typeof createConversationRun> | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
 
   if (!runRef.current) {
     runRef.current = createConversationRun(() => activeSessionRef.current)
@@ -92,37 +108,53 @@ export function ChatPage() {
     (s) => s.id === activeSessionId,
   )
 
-  async function selectSession(id: number) {
-    if (id === activeSessionId) return
-    runRef.current?.invalidate()
-    setStreaming(false)
-    setStatusText('')
-    setLastMemories([])
-    setActiveSessionId(id)
-    setMessages([])
+  async function loadSessionMessages(id: number) {
     const reqId = ++historyReqRef.current
     setLoadingHistory(true)
+    setHistoryError(null)
     try {
       const list = await listMessages(id)
       if (reqId === historyReqRef.current && activeSessionRef.current === id) {
         setMessages(list)
       }
     } catch (err) {
-      if (reqId === historyReqRef.current) {
-        toast.error(err instanceof Error ? err.message : '加载历史消息失败')
+      if (reqId === historyReqRef.current && activeSessionRef.current === id) {
+        const msg = err instanceof Error ? err.message : '加载历史消息失败'
+        setHistoryError(msg)
       }
     } finally {
       if (reqId === historyReqRef.current) setLoadingHistory(false)
     }
   }
 
+  async function selectSession(session: ChatSession) {
+    if (session.id === activeSessionId) return
+    runRef.current?.invalidate()
+    setStreaming(false)
+    setStatusText('')
+    setLastMemories([])
+    setActiveSessionId(session.id)
+    activeSessionRef.current = session.id
+    setMessages([])
+    await loadSessionMessages(session.id)
+  }
+
   const createSessionMutation = useMutation({
     mutationFn: () => createSession({ title: '新对话', modelName: newSessionModel || undefined }),
     onSuccess: (created) => {
+      qc.setQueryData<ChatSession[]>(['chat', 'sessions'], (prev) => [
+        created,
+        ...(prev ?? []).filter((s) => s.id !== created.id),
+      ])
       void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
       runRef.current?.invalidate()
+      historyReqRef.current += 1
+      setLoadingHistory(false)
+      setHistoryError(null)
       setStreaming(false)
+      setStatusText('')
       setActiveSessionId(created.id)
+      activeSessionRef.current = created.id
       setMessages([])
       setLastMemories([])
     },
@@ -133,10 +165,18 @@ export function ChatPage() {
     onSuccess: (_, deletedId) => {
       if (activeSessionRef.current === deletedId) {
         runRef.current?.invalidate()
+        historyReqRef.current += 1
+        setLoadingHistory(false)
+        setHistoryError(null)
         setStreaming(false)
+        setStatusText('')
         setActiveSessionId(undefined)
+        activeSessionRef.current = undefined
         setMessages([])
+        setLastMemories([])
       }
+      setDeleteSessionTarget(null)
+      toast.success('会话已删除')
       void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     },
   })
@@ -144,6 +184,7 @@ export function ChatPage() {
   const renameMutation = useMutation({
     mutationFn: ({ id, title }: { id: number; title: string }) => renameSession(id, title),
     onSuccess: () => {
+      setRenameTarget(null)
       toast.success('会话名称已更新')
       void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     },
@@ -167,17 +208,17 @@ export function ChatPage() {
   async function runTurn(
     sessionId: number,
     content: string,
-    opts?: { regenerateMessageId?: number; userMsgOverride?: UiChatMessage },
+    opts?: { regenerateMessageId?: number; userMsgOverride?: ConversationMessage },
   ) {
     const turn = runRef.current!.start(sessionId)
     setStreaming(true)
     setStatusText('')
 
-    const userMsg: UiChatMessage = opts?.userMsgOverride ?? {
+    const userMsg: ConversationMessage = opts?.userMsgOverride ?? {
       role: 'user',
       content,
     }
-    const assistantMsg: UiChatMessage = {
+    const assistantMsg: ConversationMessage = {
       role: 'assistant',
       content: '',
       usage: null,
@@ -251,7 +292,7 @@ export function ChatPage() {
             const bound = bindTurnIds(draft, userMsg, ids)
             if (!bound) return prev
             const last = prev[prev.length - 1]
-            const updatedAssistant: UiChatMessage = {
+            const updatedAssistant: ConversationMessage = {
               ...(last?.role === 'assistant' ? last : assistantMsg),
               id: bound.id,
               replyToMessageId: bound.replyToMessageId,
@@ -277,6 +318,10 @@ export function ChatPage() {
         sid = created.id
         activeSessionRef.current = sid
         setActiveSessionId(sid)
+        qc.setQueryData<ChatSession[]>(['chat', 'sessions'], (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ])
         void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
       } catch (err) {
         toast.error(err instanceof Error ? err.message : '创建会话失败')
@@ -296,307 +341,232 @@ export function ChatPage() {
     })
   }
 
-  async function handleDeleteMessage(messageId: number) {
-    if (!activeSessionId || streaming) return
+  async function handleConfirmDeleteMessage() {
+    if (!activeSessionId || deleteMessageId == null || streaming) return
+    setDeletingMessage(true)
     try {
-      await deleteChatMessage(activeSessionId, messageId)
-      setMessages((prev) => prev.filter((m) => m.id !== messageId))
+      await deleteChatMessage(activeSessionId, deleteMessageId)
+      setMessages((prev) => prev.filter((m) => m.id !== deleteMessageId))
+      setDeleteMessageId(null)
       toast.success('消息已删除')
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '删除失败')
+      toast.error(err instanceof Error ? err.message : '删除消息失败')
+    } finally {
+      setDeletingMessage(false)
     }
   }
 
+  function handleSelectStarter(prompt: string) {
+    setInput(prompt)
+    composerRef.current?.focus()
+  }
+
   return (
-    <div className="flex h-full min-h-0">
-      <aside className="flex w-68 shrink-0 flex-col border-r border-line bg-surface">
-        <div className="border-b border-line p-3">
-          <Button
-            className="w-full"
-            disabled={createSessionMutation.isPending}
-            onClick={() => createSessionMutation.mutate()}
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-            新建对话
-          </Button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {sortedSessions.map((s) => (
-            <div
-              key={s.id}
-              className={cn(
-                'group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-sm transition-colors',
-                s.id === activeSessionId
-                  ? 'bg-accent text-accent-fg font-medium'
-                  : 'text-ink-muted hover:bg-surface-sunken hover:text-ink',
-              )}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left cursor-pointer"
-                onClick={() => void selectSession(s.id)}
-              >
-                {s.pinned ? <Pin className="h-3 w-3 shrink-0 text-primary" /> : null}
-                {s.favorite ? (
-                  <Star className="h-3 w-3 shrink-0 text-warning fill-warning" />
-                ) : null}
-                <span className="truncate">{s.title || '未命名对话'}</span>
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                <button
-                  type="button"
-                  aria-label={s.pinned ? '取消置顶' : '置顶会话'}
-                  className="p-0.5 hover:text-ink cursor-pointer"
-                  onClick={() =>
-                    prefMutation.mutate({ id: s.id, pinned: !s.pinned, favorite: s.favorite })
-                  }
+    <div className="flex h-full min-h-0 bg-surface">
+      <SessionSidebar
+        sessions={sortedSessions}
+        activeSessionId={activeSessionId}
+        loading={sessionsQuery.isLoading}
+        error={
+          sessionsQuery.isError
+            ? sessionsQuery.error instanceof Error
+              ? sessionsQuery.error.message
+              : '加载会话列表失败'
+            : null
+        }
+        onRetry={() => void sessionsQuery.refetch()}
+        creating={createSessionMutation.isPending}
+        newButtonLabel="新建对话"
+        untitledLabel="未命名对话"
+        emptyTitle="暂无对话记录"
+        emptyDescription="点击上方按钮或在右侧输入问题即可开始新对话"
+        drawerTitle="对话列表"
+        drawerDescription="切换历史会话或管理置顶与收藏"
+        desktopOpen={desktopSidebarOpen}
+        mobileOpen={mobileSidebarOpen}
+        onMobileOpenChange={setMobileSidebarOpen}
+        onCreate={() => createSessionMutation.mutate()}
+        onSelect={(session) => void selectSession(session)}
+        onTogglePin={(session) =>
+          prefMutation.mutate({
+            id: session.id,
+            pinned: !session.pinned,
+            favorite: session.favorite,
+          })
+        }
+        onToggleFavorite={(session) =>
+          prefMutation.mutate({
+            id: session.id,
+            pinned: session.pinned,
+            favorite: !session.favorite,
+          })
+        }
+        onRenameRequest={(session) => setRenameTarget(session)}
+        onDeleteRequest={(session) => setDeleteSessionTarget(session)}
+      />
+
+      <section className="flex min-w-0 flex-1 flex-col bg-surface">
+        <ConversationHeader
+          title={activeSession?.title || '新对话'}
+          hasActiveSession={Boolean(activeSession)}
+          boundModelName={activeSession?.modelName}
+          newSessionModel={newSessionModel}
+          onNewSessionModelChange={setNewSessionModel}
+          models={modelsQuery.data ?? []}
+          modelsLoading={modelsQuery.isLoading}
+          desktopSidebarOpen={desktopSidebarOpen}
+          onToggleDesktopSidebar={() => setDesktopSidebarOpen((v) => !v)}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          hasSystemPrompt={Boolean(activeSession?.systemPrompt?.trim())}
+          onOpenSystemPrompt={() => {
+            setPromptDraft(activeSession?.systemPrompt ?? '')
+            setPromptDialogOpen(true)
+          }}
+          extraActions={
+            <>
+              <Tooltip content={webSearch ? '已开启联网检索' : '开启联网检索增强实时信息'}>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  aria-pressed={webSearch}
+                  aria-label="联网搜索"
+                  className={cn(
+                    webSearch && 'border-primary/30 bg-accent text-accent-fg hover:bg-accent',
+                  )}
+                  onClick={() => setWebSearch((v) => !v)}
                 >
-                  <Pin className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={s.favorite ? '取消收藏' : '收藏会话'}
-                  className="p-0.5 hover:text-warning cursor-pointer"
-                  onClick={() =>
-                    prefMutation.mutate({ id: s.id, pinned: s.pinned, favorite: !s.favorite })
-                  }
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">联网搜索</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content={useMemory ? '已开启长期记忆召回' : '开启长期记忆上下文增强'}>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  aria-pressed={useMemory}
+                  aria-label="记忆增强"
+                  className={cn(
+                    useMemory && 'border-primary/30 bg-accent text-accent-fg hover:bg-accent',
+                  )}
+                  onClick={() => setUseMemory((v) => !v)}
                 >
-                  <Star className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="重命名会话"
-                  className="p-0.5 hover:text-ink cursor-pointer"
-                  onClick={() => {
-                    const next = window.prompt('输入新会话名称', s.title)
-                    if (next?.trim()) renameMutation.mutate({ id: s.id, title: next.trim() })
-                  }}
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="删除会话"
-                  className="p-0.5 hover:text-danger cursor-pointer"
-                  onClick={() => {
-                    if (window.confirm(`确认删除会话「${s.title}」？`)) {
-                      deleteSessionMutation.mutate(s.id)
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </aside>
+                  <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">记忆增强</span>
+                </Button>
+              </Tooltip>
+            </>
+          }
+        />
 
-      <section className="flex min-w-0 flex-1 flex-col bg-canvas">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-ink">{activeSession?.title || '新对话'}</span>
-            {activeSession?.modelName ? (
-              <Badge variant="outline">绑定模型：{activeSession.modelName}</Badge>
-            ) : (
-              <Select
-                aria-label="选择模型"
-                className="h-8 w-48 text-xs"
-                value={newSessionModel}
-                onChange={(e) => setNewSessionModel(e.target.value)}
-              >
-                <option value="">默认模型</option>
-                {(modelsQuery.data ?? []).map((m) => (
-                  <option key={m.modelName} value={m.modelName}>
-                    {m.modelName}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {activeSession ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setPromptDraft(activeSession.systemPrompt ?? '')
-                  setPromptDialogOpen(true)
-                }}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                系统提示词
-              </Button>
-            ) : null}
-            <Button
-              variant={webSearch ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setWebSearch((v) => !v)}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              联网搜索
-            </Button>
-            <Button
-              variant={useMemory ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setUseMemory((v) => !v)}
-            >
-              <Brain className="h-3.5 w-3.5" />
-              记忆增强
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto max-w-3xl space-y-5">
-            {loadingHistory ? (
-              <div className="py-12 text-center text-sm text-ink-muted">正在加载历史消息…</div>
-            ) : messages.length === 0 ? (
-              <div className="py-16 text-center text-sm text-ink-muted">
-                输入问题开始对话，支持流式输出、Mermaid 图表、联网检索与长期记忆增强
-              </div>
-            ) : (
-              messages.map((msg, idx) => {
-                const isLast = idx === messages.length - 1
-                const canRegen = msg.role === 'assistant' && !!regenerationTarget(messages, idx)
-                const tokenText =
-                  msg.usage?.totalTokens !== undefined
-                    ? msg.usage.totalTokens === null
-                      ? '未采集'
-                      : String(msg.usage.totalTokens)
-                    : msg.tokenCount !== undefined
-                      ? msg.tokenCount === null
-                        ? '未采集'
-                        : String(msg.tokenCount)
-                      : null
-
-                return (
-                  <div
-                    key={msg.id ?? `${msg.role}-${idx}`}
-                    className={cn(
-                      'flex flex-col gap-1.5',
-                      msg.role === 'user' ? 'items-end' : 'items-start',
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'max-w-[85%] rounded-2xl px-4 py-3',
-                        msg.role === 'user'
-                          ? 'bg-primary text-primary-fg text-sm whitespace-pre-wrap'
-                          : 'border border-line bg-surface text-ink shadow-[var(--shadow-panel)]',
-                      )}
-                    >
-                      {msg.role === 'assistant' ? (
-                        <MarkdownView
-                          content={msg.content || (streaming && isLast ? '思考中…' : '')}
-                          caret={streaming && isLast ? 'blink' : 'none'}
-                        />
-                      ) : (
-                        msg.content
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 px-1 text-[11px] text-ink-muted">
-                      {msg.role === 'assistant' && tokenText !== null ? (
-                        <span>Tokens: {tokenText}</span>
-                      ) : null}
-                      {canRegen && !streaming ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleRegenerate(idx)}
-                          className="inline-flex items-center gap-1 hover:text-ink cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          重新生成
-                        </button>
-                      ) : null}
-                      {msg.id && !streaming ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteMessage(msg.id!)}
-                          className="inline-flex items-center gap-1 hover:text-danger cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })
-            )}
-
-            {statusText ? (
-              <div className="text-xs text-ink-muted animate-pulse">{statusText}</div>
-            ) : null}
-
-            {lastMemories.length > 0 ? (
-              <div className="rounded-xl border border-line bg-surface p-3 text-xs">
-                <div className="mb-1.5 font-medium text-ink">召回记忆 ({lastMemories.length})</div>
-                <ul className="space-y-1 text-ink-muted">
-                  {lastMemories.map((m, i) => (
-                    <li key={m.memoryId ?? m.memory_id ?? `mem-${i}`}>· {m.title || m.content}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <div ref={endRef} />
-          </div>
-        </div>
-
-        <div className="border-t border-line bg-surface p-4">
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
-            <Textarea
-              rows={2}
-              value={input}
-              disabled={loadingHistory}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void handleSend()
+        {modelsQuery.isError && !activeSession ? (
+          <div className="shrink-0 border-b border-line bg-surface px-4 py-2 sm:px-6">
+            <div className="mx-auto max-w-[760px]">
+              <InlineAlert
+                variant="warning"
+                action={
+                  <Button variant="outline" size="xs" onClick={() => void modelsQuery.refetch()}>
+                    重试
+                  </Button>
                 }
-              }}
-              placeholder="输入消息，Enter 发送，Shift+Enter 换行…"
-              className="min-h-[44px] flex-1 resize-none"
-            />
-            {streaming ? (
-              <Button variant="destructive" onClick={() => runRef.current?.stop()}>
-                <Square className="h-4 w-4" />
-                停止
-              </Button>
-            ) : (
-              <Button disabled={!input.trim() || loadingHistory} onClick={() => void handleSend()}>
-                <Send className="h-4 w-4" />
-                发送
-              </Button>
-            )}
+              >
+                模型列表加载失败，新会话将暂使用默认模型
+              </InlineAlert>
+            </div>
           </div>
-        </div>
+        ) : null}
+
+        <MessageThread
+          messages={messages}
+          loadingHistory={loadingHistory}
+          historyError={historyError}
+          onRetryHistory={
+            activeSessionId ? () => void loadSessionMessages(activeSessionId) : undefined
+          }
+          streaming={streaming}
+          streamingPlaceholder="思考中…"
+          statusText={statusText}
+          emptyIcon={<MessageSquareText className="h-5 w-5" aria-hidden="true" />}
+          emptyTitle="开始新的 AI 对话"
+          emptyDescription="支持流式输出、Markdown 代码高亮、Mermaid 图表渲染、联网搜索与长期记忆增强。"
+          starterPrompts={CHAT_STARTER_PROMPTS}
+          starterDisabled={loadingHistory || streaming}
+          onSelectStarter={handleSelectStarter}
+          onRegenerate={(idx) => void handleRegenerate(idx)}
+          onDeleteMessage={(msgId) => setDeleteMessageId(msgId)}
+          memories={lastMemories}
+          endRef={endRef}
+        />
+
+        <ConversationComposer
+          value={input}
+          onChange={setInput}
+          onSend={() => void handleSend()}
+          onStop={() => runRef.current?.stop()}
+          streaming={streaming}
+          disabled={loadingHistory}
+          placeholder="输入消息，Enter 发送，Shift+Enter 换行…"
+          submitLabel="发送"
+          textareaRef={composerRef}
+        />
       </section>
 
-      <Dialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>会话系统提示词</DialogTitle>
-          </DialogHeader>
-          <Textarea
-            rows={6}
-            value={promptDraft}
-            onChange={(e) => setPromptDraft(e.target.value)}
-            placeholder="为当前会话设定角色或输出规范（留空则使用默认行为）…"
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPromptDialogOpen(false)}>
-              取消
-            </Button>
-            <Button disabled={promptMutation.isPending} onClick={() => promptMutation.mutate()}>
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SystemPromptDialog
+        open={promptDialogOpen}
+        onOpenChange={setPromptDialogOpen}
+        title="会话系统提示词"
+        description="为当前对话设定角色定位、输出格式或约束规则"
+        placeholder="为当前会话设定角色或输出规范（留空则使用默认行为）…"
+        value={promptDraft}
+        onChange={setPromptDraft}
+        saving={promptMutation.isPending}
+        onSave={() => promptMutation.mutate()}
+      />
+
+      <PromptDialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null)
+        }}
+        title="重命名会话"
+        label="会话名称"
+        placeholder="输入新的会话名称"
+        defaultValue={renameTarget?.title ?? ''}
+        maxLength={80}
+        loading={renameMutation.isPending}
+        onConfirm={(nextTitle) => {
+          if (!renameTarget) return
+          renameMutation.mutate({ id: renameTarget.id, title: nextTitle })
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteSessionTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteSessionTarget(null)
+        }}
+        title="删除会话"
+        description={`确认删除会话「${deleteSessionTarget?.title || '未命名对话'}」及其全部消息记录？此操作不可撤销。`}
+        confirmText="确认删除"
+        variant="destructive"
+        loading={deleteSessionMutation.isPending}
+        onConfirm={() => {
+          if (!deleteSessionTarget) return
+          deleteSessionMutation.mutate(deleteSessionTarget.id)
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteMessageId != null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteMessageId(null)
+        }}
+        title="删除消息"
+        description="确认删除此条消息？删除后将无法在当前会话中恢复。"
+        confirmText="确认删除"
+        variant="destructive"
+        loading={deletingMessage}
+        onConfirm={() => void handleConfirmDeleteMessage()}
+      />
     </div>
   )
 }

@@ -7,6 +7,7 @@ import DOMPurify from 'dompurify'
  * 即便 MarkdownIt 已设 html:false，仍保留清洗作为纵深防御（如 linkify 产生的危险协议链接）。
  */
 import MarkdownIt from 'markdown-it'
+import hljs from './highlight'
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: true })
 
@@ -19,19 +20,31 @@ const md = new MarkdownIt({ html: false, linkify: true, typographer: true })
  *       <span class="code-block__lang">java</span>
  *       <button data-copy>Copy</button>
  *     </div>
- *     <pre><code class="language-java">...</code></pre>
+ *     <pre><code class="hljs language-java">...</code></pre>
  *   </div>
  *
  * 复制逻辑不在此处实现：渲染产物经 v-html 注入，复制按钮的点击由 MarkdownView
  * 通过事件委托统一处理（读取兄弟 <code> 的 textContent），避免把代码正文重复
- * 编码进 data 属性。正文用 md.utils.escapeHtml 转义，防注入；<button>/data-* 均在
- * DOMPurify 默认白名单内，净化后保留。
+ * 编码进 data 属性。已注册语言经 highlight.js 着色，其余退回 md.utils.escapeHtml
+ * 转义防注入；最终产物仍经 DOMPurify 净化。
  */
 md.renderer.rules.fence = (tokens, idx) => {
   const token = tokens[idx]
   const info = (token.info || '').trim()
-  const lang = md.utils.escapeHtml(info.split(/\s+/)[0] || 'text')
-  const code = md.utils.escapeHtml(token.content)
+  const rawLang = info.split(/\s+/)[0] || ''
+  const lang = md.utils.escapeHtml(rawLang || 'text')
+  let code: string
+  let codeClass = `language-${lang}`
+  if (rawLang && hljs.getLanguage(rawLang)) {
+    try {
+      code = hljs.highlight(token.content, { language: rawLang, ignoreIllegals: true }).value
+      codeClass = `hljs language-${lang}`
+    } catch {
+      code = md.utils.escapeHtml(token.content)
+    }
+  } else {
+    code = md.utils.escapeHtml(token.content)
+  }
   return [
     `<div class="code-block" data-lang="${lang}">`,
     '<div class="code-block__toolbar">',
@@ -40,7 +53,7 @@ md.renderer.rules.fence = (tokens, idx) => {
     '<span class="code-block__copy-text">复制</span>',
     '</button>',
     '</div>',
-    `<pre><code class="language-${lang}">${code}</code></pre>`,
+    `<pre><code class="${codeClass}">${code}</code></pre>`,
     '</div>',
   ].join('')
 }

@@ -1,8 +1,8 @@
 # Web 使用与维护
 
-[项目目录](../docs/README.md) · [编码约束](AGENTS.md)
+[项目目录](../docs/README.md) · [设计规范](../DESIGN.md) · [编码约束](AGENTS.md)
 
-React 19 / TypeScript 提供页面和客户端状态。目录职责：`src/pages` 为产品页，`src/layout` 为工作台壳层与 `Cmd/Ctrl+K` 命令面板，`src/components` 为 Radix UI + TanStack Table 复用控件，`src/api` 为 REST/SSE，`src/stores` 为 Zustand 认证/主题与 `userScope`，`src/lib/queryClient.ts` 为 TanStack Query 客户端，`src/composables` 为对话轮次控制，`src/router` 为 TanStack Router 路由与 RBAC 守卫，`e2e/` 为 Playwright 端到端测试。
+React 19 / TypeScript + Tailwind CSS v4 + Radix UI + TanStack Router/Query/Table + Zustand + `@xyflow/react` 构建工作台页面与状态（Precision Slate 设计系统，见 [DESIGN.md](../DESIGN.md)）。目录职责：`src/pages` 为 24 条产品路由页，`src/features` 为领域复合模块（`conversation/` 共享 Chat/RAG 分栏与引用检查器、`workflow/` 全屏 DAG 编排 Studio），`src/layout` 为 `AppLayout` 壳层、`BrandMark`、平板子导航条、Radix `Sheet` 移动端抽屉与 `Cmd/Ctrl+K` 命令面板，`src/styles` 为 `global.css` 语义令牌与 `design.ts` 尺寸契约，`src/components/ui` 为 Radix + CVA + TanStack Table 复用控件（`PageShell`/`PageHeader`/`PageToolbar`/`StatStrip`/`DataTable`/`Dialog`/`ConfirmDialog`/`PromptDialog`/`Sheet`/`StatusBadge`/`EmptyState`/`ErrorState`/`InlineAlert`/`Skeleton`/`Tooltip`/`FormField`），`src/api` 为 REST/SSE，`src/stores` 为 Zustand 认证/主题与 `userScope`，`src/lib/queryClient.ts` 为 TanStack Query 客户端，`src/composables` 为对话轮次控制，`src/router` 为 TanStack Router 路由与 RBAC 守卫，`e2e/` 为 Playwright 端到端测试。
 
 ## 开发
 
@@ -19,13 +19,13 @@ Node 22、pnpm 11.5.0；精确依赖见 [package.json](package.json)。[vite.con
 
 ## 状态与操作
 
-- 导航唯一入口为 [navigation.ts](src/layout/navigation.ts)，新增页同步 TanStack Router 与管理员守卫。
+- 导航唯一入口为 [navigation.ts](src/layout/navigation.ts)，新增页同步 TanStack Router 与管理员守卫；壳层与页面宽度统一消费 [design.ts](src/styles/design.ts)。
 - 普通请求用 `request.ts`，流用 `sse.ts`；`authSession.ts` 共用刷新，`userScope.ts` 在注销或跨标签页切号时同步清理 Zustand 与 `queryClient`。
 - `conversationRun.ts` 将流绑定会话/轮次；切换、卸载先失效再 abort，手动停止保留部分回答。
 - 重生成传服务端消息 ID，删除请求成功才更新界面；已有会话模型显示绑定值。消息 ID metadata 与账户 ID 不同。
 - Team 运行结果以 `status`/`errorMsg` 为准。Evaluation 先解析 JSON 编码字符串，未知 usage 显示“未采集”。
 - Workflow 基于 `@xyflow/react` 编排，保持幂等键与事件重放游标。
-- Markdown 走 `DOMPurify` 清理管道；图标按钮应有可访问名称，抽屉/弹窗基于 Radix 原语保持焦点与键盘语义。
+- Markdown 走 `DOMPurify` 清理管道并同步亮/暗色 Mermaid 主题；确认/输入交互统一使用 `ConfirmDialog`/`PromptDialog`（不用原生 `window.confirm`/`window.prompt`）；图标按钮提供 `aria-label` 与 `Tooltip`，抽屉/弹窗基于 Radix `Dialog`/`Sheet` 原语保持焦点与键盘语义。
 
 ## 检查与排查
 
@@ -34,6 +34,7 @@ pnpm run openapi:check
 pnpm run typecheck
 pnpm run lint
 pnpm test
+pnpm run test:language
 pnpm run test:e2e
 pnpm run build
 ```

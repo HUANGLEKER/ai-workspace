@@ -5,7 +5,7 @@
 | 层 | 使用与维护文档 | 代理约束 |
 |---|---|---|
 | 整体项目 | [项目首页](../README.md)、[架构](architecture.md) | [根指南](../AGENTS.md) |
-| Web | [README](../ai-workspace-web/README.md) | [AGENTS](../ai-workspace-web/AGENTS.md) |
+| Web | [README](../ai-workspace-web/README.md)、[设计规范](../DESIGN.md) | [AGENTS](../ai-workspace-web/AGENTS.md) |
 | Gateway | [README](../ai-workspace-backend/README.md) | [AGENTS](../ai-workspace-backend/AGENTS.md) |
 | AI Runtime | [README](../ai-service/README.md) | [AGENTS](../ai-service/AGENTS.md) |
 | Runtime 代理 | [README](../ai-runtime-proxy/README.md) | [AGENTS](../ai-runtime-proxy/AGENTS.md) |

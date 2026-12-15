@@ -4,97 +4,156 @@
 /* 暗色模式采用 class 策略：祖先元素带 .dark 时 dark: 变体生效（由 theme store 切换 documentElement）。 */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ── 设计令牌（单一来源）─────────────────────────────────────────────
- * 品牌色与中性面板色统一抽成 CSS 变量，并经 @theme 注册为 Tailwind 工具类
- * （bg-primary / text-ink / border-line / bg-canvas / bg-surface 等）。
- * 亮/暗值在 :root 与 .dark 下切换，dark: 前缀无需再逐处书写中性色。
- * 换肤：只改下方 :root / .dark 的变量即可，未来可由 theme store 运行时 setProperty。 */
+/* ── Direction A "Precision Slate" 设计令牌（单一来源）────────────────────
+ * 所有表面、线条、文字、语义状态色由 CSS 自定义属性驱动，并通过 @theme 暴露为
+ * Tailwind CSS v4 工具类（bg-canvas / bg-surface / bg-surface-subtle / border-line 等）。
+ * 亮/暗模式在 :root 与 .dark 下同步切换，业务页面禁止使用 raw palette（zinc/violet/slate）。 */
 @theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-surface-subtle: var(--c-surface-subtle);
+  --color-surface-raised: var(--c-surface-raised);
+  --color-surface-hover: var(--c-surface-hover);
+  --color-overlay: var(--c-overlay);
+
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-ink: var(--c-ink);
+  --color-ink-secondary: var(--c-ink-secondary);
+  --color-ink-muted: var(--c-ink-muted);
+
   --color-primary: var(--c-primary);
   --color-primary-hover: var(--c-primary-hover);
   --color-primary-fg: var(--c-primary-fg);
+  --color-primary-text: var(--c-primary-text);
   --color-accent: var(--c-accent);
   --color-accent-fg: var(--c-accent-fg);
-  --color-canvas: var(--c-canvas);
-  --color-surface: var(--c-surface);
-  --color-surface-raised: var(--surface-raised);
-  --color-surface-sunken: var(--surface-sunken);
-  --color-surface-overlay: var(--surface-overlay);
-  --color-rail-surface: var(--rail-surface);
-  --color-header-surface: var(--header-surface);
-  --color-line: var(--c-line);
-  --color-ink: var(--c-ink);
-  --color-ink-muted: var(--c-ink-muted);
+  --color-focus: var(--c-focus-ring);
+
   --color-success: var(--c-success);
+  --color-success-bg: var(--c-success-bg);
   --color-warning: var(--c-warning);
+  --color-warning-bg: var(--c-warning-bg);
   --color-danger: var(--c-danger);
-  --radius-control: var(--radius-control);
-  --radius-panel: var(--radius-panel);
-  --shadow-panel: var(--shadow-panel);
-  --shadow-float: var(--shadow-float);
-  --shadow-rail: var(--shadow-rail);
-  --duration-fast: var(--motion-fast);
-  --duration-standard: var(--motion-standard);
+  --color-danger-bg: var(--c-danger-bg);
+  --color-danger-solid: var(--c-danger-solid);
+  --color-danger-solid-hover: var(--c-danger-solid-hover);
+  --color-danger-fg: var(--c-danger-fg);
+  --color-info: var(--c-info);
+  --color-info-bg: var(--c-info-bg);
 }
 
-/* 主题色对齐 ChatGPT 2025 品牌焕新：弃用旧标志绿 #10A37F，改为黑白单色（monochrome）——
- * 主操作色亮色为黑、暗色为白；暗色背景更接近纯黑（沿用 ChatGPT 新版 #171717/#212121 层级）。 */
 :root {
-  --c-primary: #4f46e5;
-  --c-primary-hover: #4338ca;
-  --c-primary-fg: #ffffff;
-  --c-accent: #eef2ff;
-  --c-accent-fg: #3730a3;
-  --c-canvas: #f7f8fc;
+  /* Core Surfaces */
+  --c-canvas: #f8fafc;
   --c-surface: #ffffff;
-  --surface-base: #ffffff;
-  --surface-raised: #ffffff;
-  --surface-sunken: #f1f3f9;
-  --surface-overlay: rgb(255 255 255 / 0.92);
-  --rail-surface: #f1f3f9;
-  --header-surface: rgb(247 248 252 / 0.88);
-  --c-line: #e4e7ef;
-  --c-ink: #171a27;
-  --c-ink-muted: #667085;
-  --c-success: #07825d;
-  --c-warning: #b54708;
-  --c-danger: #d92d20;
-  --focus-ring: #6366f1;
-  --radius-control: 0.75rem;
-  --radius-panel: 1rem;
-  --shadow-panel: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px -12px rgb(16 24 40 / 0.12);
-  --shadow-float: 0 18px 48px -18px rgb(16 24 40 / 0.2);
-  --shadow-rail: 1px 0 0 rgb(16 24 40 / 0.06), 8px 0 24px -20px rgb(16 24 40 / 0.2);
-  --motion-fast: 160ms;
-  --motion-standard: 220ms;
+  --c-surface-subtle: #f1f5f9;
+  --c-surface-raised: #ffffff;
+  --c-surface-hover: #eef2f6;
+  --c-overlay: rgb(15 23 42 / 0.42);
+
+  /* Hairlines & Ink */
+  --c-line: #e2e8f0;
+  --c-line-strong: #cbd5e1;
+  --c-ink: #0f172a;
+  --c-ink-secondary: #475569;
+  --c-ink-muted: #52627a;
+
+  /* Interactive Intent (Restrained Cobalt) */
+  --c-primary: #2563eb;
+  --c-primary-hover: #1d4ed8;
+  --c-primary-fg: #ffffff;
+  --c-primary-text: #2563eb;
+  --c-accent: #eff6ff;
+  --c-accent-fg: #1d4ed8;
+  --c-focus-ring: #2563eb;
+
+  /* Semantic Status & Destructive (WCAG AA) */
+  --c-success: #047857;
+  --c-success-bg: #ecfdf5;
+  --c-warning: #b45309;
+  --c-warning-bg: #fffbeb;
+  --c-danger: #b91c1c;
+  --c-danger-bg: #fef2f2;
+  --c-danger-solid: #dc2626;
+  --c-danger-solid-hover: #b91c1c;
+  --c-danger-fg: #ffffff;
+  --c-info: #0369a1;
+  --c-info-bg: #f0f9ff;
+
+  /* Syntax Highlight Tokens (Light AA ≥ 4.5:1) */
+  --hl-text: #1e293b;
+  --hl-comment: #64748b;
+  --hl-keyword: #1d4ed8;
+  --hl-string: #047857;
+  --hl-number: #b45309;
+  --hl-var: #0369a1;
+
+  /* Geometry, Elevation & Motion */
+  --radius-sm: 6px;
+  --radius-control: 8px;
+  --radius-panel: 10px;
+  --radius-dialog: 12px;
+  --shadow-popover: 0 4px 16px -4px rgb(15 23 42 / 0.1), 0 1px 3px rgb(15 23 42 / 0.06);
+  --shadow-dialog: 0 16px 40px -12px rgb(15 23 42 / 0.18), 0 2px 6px rgb(15 23 42 / 0.06);
+  --duration-fast: 120ms;
+  --duration-standard: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
 .dark {
-  --c-primary: #a5b4fc;
-  --c-primary-hover: #c7d2fe;
-  --c-primary-fg: #1e1b4b;
-  --c-accent: #242541;
-  --c-accent-fg: #c7d2fe;
-  --c-canvas: #10121c;
-  --c-surface: #191c2a;
-  --surface-base: #191c2a;
-  --surface-raised: #202438;
-  --surface-sunken: #141725;
-  --surface-overlay: rgb(32 36 56 / 0.92);
-  --rail-surface: #141725;
-  --header-surface: rgb(16 18 28 / 0.88);
-  --c-line: #2d3246;
-  --c-ink: #f1f3f9;
-  --c-ink-muted: #a7afc4;
-  --c-success: #47cd89;
-  --c-warning: #fec84b;
-  --c-danger: #fda29b;
-  --focus-ring: #a5b4fc;
-  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 28px -12px rgb(0 0 0 / 0.38);
-  --shadow-float: 0 22px 52px -20px rgb(0 0 0 / 0.55);
-  --shadow-rail: 1px 0 0 rgb(255 255 255 / 0.05), 8px 0 24px -20px rgb(0 0 0 / 0.7);
-  --motion-fast: 160ms;
-  --motion-standard: 220ms;
+  /* Core Surfaces */
+  --c-canvas: #0b0e14;
+  --c-surface: #11151e;
+  --c-surface-subtle: #161b26;
+  --c-surface-raised: #1b2230;
+  --c-surface-hover: #1e2636;
+  --c-overlay: rgb(2 6 14 / 0.68);
+
+  /* Hairlines & Ink */
+  --c-line: #232b3a;
+  --c-line-strong: #334155;
+  --c-ink: #f1f5f9;
+  --c-ink-secondary: #94a3b8;
+  --c-ink-muted: #7d8da6;
+
+  /* Interactive Intent (Cobalt — zero purple/indigo) */
+  --c-primary: #2563eb;
+  --c-primary-hover: #1d4ed8;
+  --c-primary-fg: #ffffff;
+  --c-primary-text: #60a5fa;
+  --c-accent: rgb(59 130 246 / 0.14);
+  --c-accent-fg: #93c5fd;
+  --c-focus-ring: #60a5fa;
+
+  /* Semantic Status & Destructive (WCAG AA Fixed) */
+  --c-success: #34d399;
+  --c-success-bg: rgb(16 185 129 / 0.14);
+  --c-warning: #fbbf24;
+  --c-warning-bg: rgb(245 158 11 / 0.14);
+  --c-danger: #f87171;
+  --c-danger-bg: rgb(239 68 68 / 0.14);
+  --c-danger-solid: #dc2626;
+  --c-danger-solid-hover: #b91c1c;
+  --c-danger-fg: #ffffff;
+  --c-info: #38bdf8;
+  --c-info-bg: rgb(14 165 233 / 0.14);
+
+  /* Syntax Highlight Tokens (Dark AA ≥ 4.5:1) */
+  --hl-text: #e2e8f0;
+  --hl-comment: #8b9bb4;
+  --hl-keyword: #60a5fa;
+  --hl-string: #34d399;
+  --hl-number: #fbbf24;
+  --hl-var: #38bdf8;
+
+  /* Elevation */
+  --shadow-popover: 0 8px 24px -4px rgb(0 0 0 / 0.45);
+  --shadow-dialog: 0 24px 56px -12px rgb(0 0 0 / 0.6);
 }
 
 html,
@@ -102,8 +161,15 @@ body,
 #app {
   width: 100%;
   height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
+}
+
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 body {
@@ -111,6 +177,8 @@ body {
   background: var(--c-canvas);
   color: var(--c-ink);
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 *,
@@ -119,9 +187,13 @@ body {
   border-color: var(--c-line);
 }
 
-:where(button, a, input, select, textarea, [role="button"]):focus-visible {
-  outline: 2px solid var(--focus-ring);
+:where(button, a, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--c-focus-ring);
   outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -135,16 +207,7 @@ body {
   }
 }
 
-/* 主题间颜色过渡，避免切换瞬间生硬跳变 */
-html {
-  color-scheme: light;
-  transition: background-color 0.2s ease;
-}
-html.dark {
-  color-scheme: dark;
-}
-
-/* 流式输出光标（ChatGPT 风格）：内联跟随内容末尾，currentColor 自动适配亮/暗色 */
+/* ─── 流式输出光标 ─── */
 .streaming-caret {
   display: inline-block;
   margin-left: 1px;
@@ -153,11 +216,9 @@ html.dark {
   line-height: 1;
   transform: translateY(0.06em);
 }
-/* 闪烁：step-end 让光标呈现硬切的「显/隐」节奏，而非平滑脉冲 */
 .streaming-caret--blink {
   animation: streaming-caret-blink 1.05s step-end infinite;
 }
-/* 淡出：流结束时由 --blink 切到 --fade，opacity 1→0 平滑过渡 300ms */
 .streaming-caret--fade {
   opacity: 0;
   transition: opacity 300ms ease-out;
@@ -173,50 +234,14 @@ html.dark {
   }
 }
 
-/* Thinking... 标题微光扫过效果（仅进行中时） */
-.thinking-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--color-zinc-400) 0%,
-    var(--color-zinc-900) 50%,
-    var(--color-zinc-400) 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: thinking-shimmer 1.6s linear infinite;
-}
-.dark .thinking-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--color-zinc-500) 0%,
-    var(--color-zinc-100) 50%,
-    var(--color-zinc-500) 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-@keyframes thinking-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-/* ─── highlight.js 语法高亮 ─── */
-/* 适配明/暗模式，明色下采用深色字体，暗色下采用浅色字体。 */
+/* ─── highlight.js 语法高亮（亮/暗双模 AA 语义令牌） ─── */
 .hljs {
-  color: var(--color-zinc-800);
+  color: var(--hl-text);
   background: transparent;
 }
 .hljs-comment,
 .hljs-quote {
-  color: var(--color-zinc-500);
+  color: var(--hl-comment);
   font-style: italic;
 }
 .hljs-keyword,
@@ -224,7 +249,7 @@ html.dark {
 .hljs-built_in,
 .hljs-name,
 .hljs-tag {
-  color: var(--color-violet-600);
+  color: var(--hl-keyword);
 }
 .hljs-string,
 .hljs-title,
@@ -235,18 +260,18 @@ html.dark {
 .hljs-template-variable,
 .hljs-type,
 .hljs-addition {
-  color: var(--color-emerald-600);
+  color: var(--hl-string);
 }
 .hljs-number,
 .hljs-symbol,
 .hljs-bullet,
 .hljs-meta,
 .hljs-link {
-  color: var(--color-amber-600);
+  color: var(--hl-number);
 }
 .hljs-variable,
 .hljs-params {
-  color: var(--color-sky-600);
+  color: var(--hl-var);
 }
 .hljs-emphasis {
   font-style: italic;
@@ -255,153 +280,140 @@ html.dark {
   font-weight: 600;
 }
 
-/* 暗色模式高亮覆盖 */
-.dark .hljs {
-  color: var(--color-zinc-100);
-}
-.dark .hljs-comment,
-.dark .hljs-quote {
-  color: var(--color-zinc-400);
-}
-.dark .hljs-keyword,
-.dark .hljs-selector-tag,
-.dark .hljs-built_in,
-.dark .hljs-name,
-.dark .hljs-tag {
-  color: var(--color-violet-300);
-}
-.dark .hljs-string,
-.dark .hljs-title,
-.dark .hljs-section,
-.dark .hljs-attribute,
-.dark .hljs-literal,
-.dark .hljs-template-tag,
-.dark .hljs-template-variable,
-.dark .hljs-type,
-.dark .hljs-addition {
-  color: var(--color-emerald-300);
-}
-.dark .hljs-number,
-.dark .hljs-symbol,
-.dark .hljs-bullet,
-.dark .hljs-meta,
-.dark .hljs-link {
-  color: var(--color-amber-300);
-}
-.dark .hljs-variable,
-.dark .hljs-params {
-  color: var(--color-sky-300);
-}
-
-/* ─── vue-virtual-scroller 基础样式（包内 CSS 在 main.ts 引入；此处仅补滚动容器尺寸） ─── */
-.chat-virtual-scroller {
-  height: 100%;
-}
-.chat-virtual-scroller .vue-recycle-scroller__item-wrapper {
-  width: 100%;
-}
-
-/* ─── Markdown 代码块工具栏（语言标签 + 复制按钮，支持 Dark Mode） ─── */
-/* 容器接管圆角与边框；覆盖 prose 默认 pre 的外边距/圆角/底色，使工具栏与代码无缝拼接 */
+/* ─── Markdown 代码块工具栏（语义令牌 + 1px 细线框架） ─── */
 .prose .code-block {
-  margin: 1.25em 0;
+  margin: 1rem 0;
   overflow: hidden;
-  border: 1px solid var(--color-zinc-200);
-  border-radius: var(--radius-xl);
-  background: var(--color-zinc-50);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-panel);
+  background: var(--c-surface);
+}
+.dark .prose .code-block {
+  background: var(--c-surface-subtle);
 }
 .prose .code-block__toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.35rem 0.5rem 0.35rem 0.85rem;
-  border-bottom: 1px solid var(--color-zinc-200);
-  background: var(--color-zinc-100);
+  padding: 0.35rem 0.5rem 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-surface-subtle);
+}
+.dark .prose .code-block__toolbar {
+  background: var(--c-surface-raised);
 }
 .prose .code-block__lang {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: var(--color-zinc-500);
+  color: var(--c-ink-muted);
 }
 .prose .code-block__copy {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.18rem 0.6rem;
-  border-radius: var(--radius-lg);
-  font-size: 0.72rem;
+  gap: 0.25rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
   font-weight: 500;
-  color: var(--color-zinc-500);
+  color: var(--c-ink-muted);
   cursor: pointer;
-  transition: all 0.2s ease-out;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast)
+    var(--ease-standard);
 }
 .prose .code-block__copy:hover {
-  background: var(--color-zinc-200);
-  color: var(--color-zinc-800);
+  background: var(--c-surface-hover);
+  color: var(--c-ink);
 }
-
-/* 暗色模式代码块框架 */
-.dark .prose .code-block {
-  border-color: var(--color-zinc-800);
-  background: var(--color-zinc-900);
-}
-.dark .prose .code-block__toolbar {
-  border-color: var(--color-zinc-800);
-  background: var(--color-zinc-800);
-}
-.dark .prose .code-block__lang {
-  color: var(--color-zinc-400);
-}
-.dark .prose .code-block__copy {
-  color: var(--color-zinc-400);
-}
-.dark .prose .code-block__copy:hover {
-  background: var(--color-zinc-700);
-  color: var(--color-zinc-100);
-}
-/* 复制成功态：品牌强调色，给出明确反馈 */
 .prose .code-block__copy--done {
-  color: var(--color-emerald-600);
+  color: var(--c-success);
 }
-.dark .prose .code-block__copy--done {
-  color: var(--color-emerald-400);
-}
-/* pre 嵌在容器内，去掉自身边框/圆角/外边距，避免与容器重叠 */
 .prose .code-block pre {
   margin: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--color-zinc-800);
+  color: var(--hl-text);
+  font-family: var(--font-mono);
 }
 .prose .code-block pre code {
   color: inherit;
-}
-.dark .prose .code-block pre {
-  color: var(--color-zinc-100);
+  font-family: var(--font-mono);
 }
 
+/* ─── @xyflow/react Light & Dark 主题变量 ─── */
+.react-flow {
+  --xy-background-color: var(--c-canvas);
+  --xy-background-pattern-dots-color: var(--c-line-strong);
+  --xy-node-background-color: var(--c-surface);
+  --xy-node-color: var(--c-ink);
+  --xy-node-border-default: 1px solid var(--c-line);
+  --xy-node-border-selected: 1.5px solid var(--c-primary);
+  --xy-node-boxshadow-hover-default: none;
+  --xy-node-boxshadow-selected-default: 0 0 0 2px var(--c-accent);
+  --xy-edge-stroke-default: var(--c-ink-muted);
+  --xy-edge-stroke-selected: var(--c-primary);
+  --xy-edge-label-background-color: var(--c-surface);
+  --xy-edge-label-color: var(--c-ink);
+  --xy-connectionline-stroke-default: var(--c-primary);
+  --xy-handle-background-color-default: var(--c-surface);
+  --xy-handle-border-color-default: var(--c-line-strong);
+  --xy-controls-button-background-color: var(--c-surface);
+  --xy-controls-button-background-color-hover: var(--c-surface-hover);
+  --xy-controls-button-color: var(--c-ink);
+  --xy-controls-button-color-hover: var(--c-ink);
+  --xy-controls-button-border-color: var(--c-line);
+  --xy-minimap-background-color: var(--c-surface);
+  --xy-minimap-mask-background-color: var(--c-overlay);
+  --xy-minimap-node-background-color: var(--c-surface-subtle);
+  --xy-minimap-node-stroke-color: var(--c-line-strong);
+  --xy-attribution-background-color: var(--c-surface);
+}
+.react-flow__controls {
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+}
+.react-flow__minimap {
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+}
+.react-flow .react-flow__edge-textbg {
+  fill: var(--c-surface);
+  stroke: var(--c-line);
+  stroke-width: 1;
+  rx: 4;
+  ry: 4;
+}
+.react-flow .react-flow__edge-text {
+  fill: var(--c-ink);
+  font-size: 11px;
+  font-weight: 500;
+}
+.react-flow__attribution {
+  color: var(--c-ink-muted);
+}
+.react-flow__attribution a {
+  color: var(--c-ink-muted);
+}
+
+/* ─── 语义滚动条 ─── */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-zinc-300);
+  background: var(--c-line-strong);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-zinc-400);
+  background: var(--c-ink-muted);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
-}
-
-.dark ::-webkit-scrollbar-thumb {
-  background: var(--color-zinc-600);
-}
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-zinc-500);
 }

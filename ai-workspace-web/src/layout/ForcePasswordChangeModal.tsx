@@ -1,5 +1,5 @@
 import { updatePassword } from '@/api/auth'
-import { Button, Input, toast } from '@/components/ui'
+import { Button, FormField, InlineAlert, Input, toast } from '@/components/ui'
 import { useAuthStore } from '@/stores/auth'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ShieldAlert } from 'lucide-react'
@@ -14,7 +14,7 @@ export function ForcePasswordChangeModal() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
-  const open = !!userInfo?.mustChangePwd
+  const open = Boolean(userInfo?.mustChangePwd)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -45,61 +45,56 @@ export function ForcePasswordChangeModal() {
   return (
     <Dialog.Root open={open}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)]" />
         <Dialog.Content
-          aria-describedby={undefined}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-panel)] border border-line bg-surface p-6 text-ink shadow-[var(--shadow-float)] focus:outline-none"
+          className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-dialog)] border border-line bg-surface-raised p-5 text-ink shadow-[var(--shadow-dialog)] focus:outline-none"
         >
-          <div className="mb-4 flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-warning/15 text-warning">
-              <ShieldAlert className="h-5 w-5" />
+          <div className="mb-4 flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-warning/25 bg-warning-bg text-warning">
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <Dialog.Title className="text-base font-semibold">首次登录安全提示</Dialog.Title>
-              <p className="text-xs text-ink-muted">当前账号仍在使用默认密码，请先修改密码</p>
+            <div className="min-w-0 space-y-0.5">
+              <Dialog.Title className="text-sm font-semibold text-ink">
+                首次登录安全提示
+              </Dialog.Title>
+              <Dialog.Description className="text-xs text-ink-muted">
+                当前账号仍在使用默认密码，请先修改密码
+              </Dialog.Description>
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {error ? (
-              <div className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{error}</div>
-            ) : null}
-            <div className="space-y-1">
-              <label htmlFor="force-pwd-old" className="text-xs font-medium">
-                当前密码
-              </label>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            {error ? <InlineAlert variant="danger">{error}</InlineAlert> : null}
+            <FormField label="当前密码" htmlFor="force-pwd-old" required>
               <Input
                 id="force-pwd-old"
                 type="password"
+                autoComplete="current-password"
                 value={oldPassword}
                 onChange={(e) => setOldPassword(e.target.value)}
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="force-pwd-new" className="text-xs font-medium">
-                新密码（至少 6 位）
-              </label>
+            </FormField>
+            <FormField label="新密码（至少 6 位）" htmlFor="force-pwd-new" required>
               <Input
                 id="force-pwd-new"
                 type="password"
+                autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
               />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="force-pwd-confirm" className="text-xs font-medium">
-                确认新密码
-              </label>
+            </FormField>
+            <FormField label="确认新密码" htmlFor="force-pwd-confirm" required>
               <Input
                 id="force-pwd-confirm"
                 type="password"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
               />
-            </div>
-            <Button type="submit" className="w-full" disabled={submitting}>
+            </FormField>
+            <Button type="submit" className="w-full" loading={submitting}>
               {submitting ? '提交中…' : '确认修改密码'}
             </Button>
           </form>

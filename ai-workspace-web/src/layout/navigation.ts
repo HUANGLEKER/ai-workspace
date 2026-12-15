@@ -13,7 +13,7 @@ import {
   Plug,
   Puzzle,
   Radio,
-  Sparkles,
+  ScrollText,
   Timer,
   Users,
   Workflow,
@@ -81,7 +81,7 @@ export const navDomains: NavDomain[] = [
     label: 'Agent',
     icon: Cpu,
     items: [
-      { path: '/prompt', title: '提示词中心', icon: Sparkles },
+      { path: '/prompt', title: '提示词中心', icon: ScrollText },
       { path: '/agent', title: 'Agent 智能体', icon: Cpu },
     ],
   },
