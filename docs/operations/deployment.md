@@ -6,6 +6,8 @@
 
 ## 1. 环境与配置
 
+Runtime 镜像构建使用 `uv sync --frozen`，按 `ai-service/uv.lock` 的地址从阿里云 PyPI 镜像下载依赖。构建环境需能通过 HTTPS 访问 `mirrors.aliyun.com/pypi/`。切换镜像时同步更新 `ai-service/pyproject.toml` 与锁文件，并核对版本和哈希。
+
 ```powershell
 docker context show
 docker compose ls

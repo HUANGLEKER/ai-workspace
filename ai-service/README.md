@@ -8,6 +8,8 @@ Python/FastAPI 承担模型、解析、检索、Memory、Agent/Team、Workflow �
 
 Python 3.13+，依赖由 [pyproject.toml](pyproject.toml) 与 uv.lock 冻结。仅在不存在时从 [.env.example](.env.example) 创建 `.env`，填写实际 LLM/Embedding 配置并核对 Redis、Chroma、MinIO 地址和凭据。Compose 使用服务名覆盖部分地址，但不会自动同步所有存储密钥。
 
+默认使用[阿里云 PyPI 镜像](https://mirrors.aliyun.com/pypi/simple)。本地 `UV_DEFAULT_INDEX` 或 `UV_INDEX_URL` 可能覆盖项目设置。运行 `uv lock --check` 前请确认这些变量未指定其他镜像，避免后续 `uv run` 改写锁文件。
+
 在本目录执行：
 
 ```bash
