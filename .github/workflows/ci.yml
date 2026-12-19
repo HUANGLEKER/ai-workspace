@@ -35,7 +35,7 @@ jobs:
         working-directory: ai-workspace-web
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 12.30.1
       - uses: actions/setup-node@v4
