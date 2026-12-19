@@ -21,13 +21,13 @@
 | 目录 | 职责与入口 |
 |---|---|
 | `ai-workspace-web/` | React 19 页面、TanStack Router/Query/Table、Zustand、Tailwind CSS v4、Radix UI、`@xyflow/react`、REST/SSE 客户端；入口 `ai-workspace-web/src/main.tsx` |
-| `ai-workspace-backend/` | Go Gateway：JWT/RBAC、归属、业务编排、MySQL、MinIO、限流、审计；入口 `ai-workspace-backend/cmd/server/main.go` |
-| `ai-service/` | Python Runtime：LLM、Embedding、RAG、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
-| `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口；配置 `nginx.conf` |
+| `ai-workspace-backend/` | Go Gateway：JWT/RBAC、归属、业务编排、PostgreSQL 18（`workspace_core`）、Redis（限流/额度）、MinIO、审计；入口 `ai-workspace-backend/cmd/server/main.go` |
+| `ai-service/` | Python Runtime：LLM、Embedding、RAG（pgvector 1.0.0）、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
+| `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口（`nginx:1.30.9-alpine3.24`，非 root uid 101）；配置 `nginx.conf` |
 | `openapi/`、`sdk/`、`scripts/` | 外部契约、客户端生成说明和契约检查 |
-| `database/sql/init.sql` | 新数据库初始化快照 |
+| `database/sql/init_postgres.sql` | PG18 新库快照（48 表）；与 `ai-workspace-backend/migrations_postgres/000001_init_core.{up,down}.sql` 保持一致 |
 
-Go 不直接调用 LLM；FastAPI 不直接读取 MySQL。Gateway 的 Runtime 调用统一经过 `ai-workspace-backend/pkg/fastapi/`。业务请求从浏览器进入 `/api/*`，不可绕过 Gateway。
+Go 不直接调用 LLM；FastAPI 不直接读取业务库 `workspace_core`。Gateway 的 Runtime 调用统一经过 `ai-workspace-backend/pkg/fastapi/`。业务请求从浏览器进入 `/api/*`，不可绕过 Gateway。
 
 ## 对外 API 与流
 
@@ -51,7 +51,7 @@ Go 不直接调用 LLM；FastAPI 不直接读取 MySQL。Gateway 的 Runtime 调
 
 ## 持久化与归属
 
-Repository 是 MySQL 数据访问和强制归属校验入口；service 只编排，不手写 GORM 查询或归属条件。
+Repository 是业务库（PostgreSQL 18 `workspace_core.core`；单元测试使用 SQLite）数据访问和强制归属校验入口；service 只编排，不手写 GORM 查询或归属条件。
 
 | 归属依据 | 资源 |
 |---|---|
@@ -61,25 +61,25 @@ Repository 是 MySQL 数据访问和强制归属校验入口；service 只编排
 
 管理员身份不自动授予他人私有资源访问权。保持既有 404/403 语义，避免新增可探测资源存在性的错误差异。
 
-- 服务启动不自动迁移。schema 变更同步 model、repository、migration up/down、init.sql、测试和 API 消费者。
+- 服务启动不自动迁移。PG18 schema 变更同步 model、repository、`migrations_postgres` up/down、`database/sql/init_postgres.sql`、测试和 API 消费者；不可改写已发布迁移。
 - GORM 软删除为 milli 模式：`deleted=0` 有效，非零为删除毫秒时间戳；不要改成布尔或默认日期类型。
 - 可软删重建的唯一键遵循已有 deleted 组合约束；不可改写已发布迁移。
 - 重新生成/删除使摘要失效；异步摘要落库需核对历史快照。被删除分支的迟到回复不能恢复历史。
-- MySQL JSON 列写合法 JSON，未知值与空字符串不同；缺失 usage 不得伪造为零。
+- JSON/JSONB 列写合法 JSON，未知值与空字符串不同；缺失 usage 不得伪造为零。
 
 ## AI 业务约束
 
 - 文档 build：Go 管元数据与任务，Runtime 管解析、切片、Embedding 和索引。文档状态 PENDING/PROCESSING/DONE/FAILED，任务状态 PENDING/RUNNING/SUCCESS/FAILED。
-- 检索使用 Go 提供的 active_versions；删除同步清理 ChromaDB、MeiliSearch。Neo4j 仅可选索引，失败降级，不能替代 MySQL 事实源。
+- 检索使用 Go 提供的 active_versions；删除同步清理 pgvector（`workspace_vector`）与 MeiliSearch。Neo4j 仅可选索引，失败降级，不能替代业务事实源。
 - 上传类型必须同时匹配 Go upload.doc_exts、Python loader/OCR、Web accept；不要只改一层。
-- Memory 向量结果必须经 Go 按当前 MySQL 归属、启用状态、scope/type 再过滤。内部上下文可包含当前 scope 与 global，并保持用户隔离；索引删除失败记录任务状态，不得召回禁用内容。
+- Memory 向量结果必须经 Go 按当前业务库归属、启用状态、scope/type 再过滤。内部上下文可包含当前 scope 与 global，并保持用户隔离；内部 `/memory/delete` 支持可选 `user_id` 保护。索引删除失败记录任务状态，不得召回禁用内容。
 - Team 由 Go 解析已授权成员配置，Runtime 实际执行 sequential/round_robin/supervisor；步骤预算和失败必须传回，终态与步骤原子持久化。
 - Workflow 区分可靠 operation 与旧同步评测调用；保持幂等键、检查点、generation/fencing、副作用不确定性、审批和事件重放，不能直接重跑失败 operation。
 - Evaluation 从所属目标构建配置快照，不信任浏览器传入定义或凭据；失败 Workflow 不计成功。目标 usage 和 judge usage 分开，未知为 null。过期 RUNNING 收敛为 FAILED，不自动重放副作用。
 
 ## Web 工作台
 
-设计契约见 `DESIGN.md`，运行时布局尺寸与语义令牌集中在 `ai-workspace-web/src/styles/design.ts` 与 `ai-workspace-web/src/styles/global.css`。导航唯一配置为 `ai-workspace-web/src/layout/navigation.ts`；壳层 `AppLayout` 组合 `BrandMark`、ProductRail、GlobalHeader、DomainNav、平板横向子导航条与 Radix `Sheet` 移动端抽屉。业务页按需复用 `PageShell`、`PageHeader`、`StatStrip`、`DataTable`、`Dialog`/`ConfirmDialog`/`PromptDialog`、`StatusBadge`、`Sheet` 等原语；对话与工作流编排拆分为 `ai-workspace-web/src/features/conversation/` 与 `ai-workspace-web/src/features/workflow/`。保持响应式、亮/暗色对比度、焦点管理、键盘、图标按钮可访问名称和安全 Markdown 渲染。页面实现不等于全站视觉/可访问性验收通过。
+v3.0（Architectural Cobalt Slate）设计契约见 `DESIGN.md`，运行时布局尺寸与语义令牌集中在 `ai-workspace-web/src/styles/design.ts` 与 `ai-workspace-web/src/styles/global.css`。导航唯一配置为 `ai-workspace-web/src/layout/navigation.ts`；壳层 `AppLayout` 组合 `BrandMark`、ProductRail（管理员 `系统` 域锚定底部）、GlobalHeader（含 `/knowledge/rag` 头部内联知识域切换）、DomainNav、平板横向子导航条与 Radix `Sheet` 移动端抽屉。业务页按需复用 `PageShell`、`PageHeader`、`StatStrip`、`SegmentedControl`、`DataTable`、`Dialog`/`ConfirmDialog`/`PromptDialog`、`StatusBadge`、`Sheet` 等原语；对话、工作流编排与智能体模块分别拆分为 `ai-workspace-web/src/features/conversation/`、`ai-workspace-web/src/features/workflow/` 与 `ai-workspace-web/src/features/agent/`。保持响应式、亮/暗色对比度、焦点管理、键盘、图标按钮可访问名称和安全 Markdown 渲染。页面实现不等于全站视觉/可访问性验收通过。
 
 ## 配置与 Docker
 
@@ -95,23 +95,26 @@ Repository 是 MySQL 数据访问和强制归属校验入口；service 只编排
 分别在服务目录执行，按改动范围选择；跨服务变更覆盖所有受影响服务。
 
 ```bash
-# ai-workspace-backend/
+# ai-workspace-backend/ (Go 1.27.5)
 gofmt -l .
+go mod verify
 go vet ./...
 go test ./...
 go build ./...
 
-# ai-workspace-web/
+# ai-workspace-web/ (Node 26.15.1, pnpm 12.30.1, TS 6.0.3, Biome 2.6.11)
 pnpm run openapi:check
 pnpm run typecheck
+pnpm exec tsc -p tsconfig.node.json --noEmit
 pnpm run lint
 pnpm test
 pnpm run build
 
-# ai-service/
+# ai-service/ (Python 3.14.11, uv 0.14.0; Windows 本地 psycopg async 需 SelectorEventLoop)
+uv lock --check
 uv sync --frozen
-uv run python -m unittest discover -s tests
-uv run python -c "import main; print('routes:', len(main.app.routes))"
+uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python -c "import main; print('routes:', len(main.app.routes), 'openapi_paths:', len(main.app.openapi()['paths']))"
 ```
 
 涉及页面行为还需真实浏览器验证；涉及依赖故障、权限、取消和竞态需相应回归。外部服务或浏览器不可用时说明范围，不把 mock 测试声明为端到端通过。完成前确认 diff 仅含预期变更、文档配置同步、无私密文件，并附真实验证证据。
@@ -128,10 +131,17 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 - Workflow 的 RAG/Agent 节点由 Gateway 按运行用户归属解析执行快照。快照与 llm_config 仅在内部调用中传递，不写入 definition、input、checkpoint 或公共评测配置；运行及恢复时重新核对资源和模型。工作流不委托 stdio MCP。
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
-- 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+- 历史用量可空语义已并入 `migrations_postgres/000001_init_core.up.sql`；不重跑初始化 SQL，也不把历史零值猜测改成未知。
 
 ## 2026-12 执行与一致性回归
 
-- 现有库升级至 000016_conversation_reply_link，旧回答不猜测关联。仅在原问题仍有效且范围无交错时回退。
+- 回复按 `reply_to_message_id` 回退，旧回答不猜测关联。仅在原问题仍有效且范围无交错时回退。
 - Agent、Team、Evaluation、Webhook 和可靠 Workflow 的执行请求使用 PostForDataOnce，禁止自动重放或跟随重定向。同步路径不接受审批，可靠模式的 retry 不允许嵌套审批或等待。
-- KB 零切片不得发布。Meilisearch 主键独立编码，Chroma 以同次命中元数据判定版本。跨标签凭据改变先使旧页面状态失效。
+- KB 零切片不得发布。Meilisearch 主键独立编码，pgvector 按 `active_versions` 过滤文档与版本。跨标签凭据改变先使旧页面状态失效。
+
+## 2026-12-19 P0–P8 技术栈升级与旧后端退役约束
+
+- 运行时基线：Go 1.27.5（GORM 1.31.2、`pgx/v5` 5.13.0、`migrate/v4` 4.20.1 `pgx5://`，无 `lib/pq`、`gorm.io/driver/mysql`、`go-sql-driver/mysql`；`DetectDatabaseDriver` 默认 `"postgres"` 并拒绝非支持驱动；GORM logger 开启 `IgnoreRecordNotFoundError: true`、`SlowThreshold: 200ms`）、Python 3.14.11（`uv.lock` 120 个锁定包；`fastapi==0.141.1` 保留冻结 OTel `1.42.1`/`0.63b1`、`langgraph==1.3.4`、`mcp==1.30.0` 非 2.x、`psycopg[binary]==3.3.10`、`psycopg-pool==3.3.4`、`pgvector==0.5.1`；已移除 `unstructured`、`redis` 与 `chromadb` 及其 32 个传递依赖）、Node 26.15.1 LTS / pnpm 12.30.1 / Vite 8.4.4 / TypeScript 6.0.3（非 7.x）/ Biome 2.6.11 / Zod 4.6.7 / Vitest 4.1.12（移除 `happy-dom`/`@tanstack/react-virtual`；`.gitignore` 忽略 `*.tsbuildinfo`）。
+- PostgreSQL 18.7 双库隔离（`ai-workspace-postgres`）：`workspace_core`（schema `core`，`core_owner`/`core_migrator`/`core_app`，`migrations_postgres/000001_init_core.{up,down}.sql` + `database/sql/init_postgres.sql`，48 表）与 `workspace_vector`（schema `vector_store`，仅此库启用 `vector 1.0.0`，`vector_owner`/`vector_migrator`/`vector_app`，`migrations_vector/000001_init_vector.sql`，`PgVectorRepository`）。运行角色无 DDL 与跨库权限；迁移须由对应 migrator 角色显式执行。
+- P8 已彻底退役 MySQL 8.0 与 ChromaDB（容器、`mysql-data`/`chroma-data` 卷、`database/sql/init.sql`、`ai-workspace-backend/migrations/` 000001–000016、`NormalizeMySQLDSN`、`chroma_client.py`、`VECTOR_STORE_BACKEND`/`VECTOR_STORE_SHADOW_READ` 与 `ai-service` 未使用的 `REDIS_*` 配置全部移除）；整栈为 8 容器 PG18 架构（Redis 仅用于 Go Gateway 限流/额度，Neo4j 仍按 `--profile graph` 可选启用）。
+- 容器加固：固定基础镜像 digest，`backend`/`ai-service` 以非 root `app` (uid 10001) 运行，`ai-runtime-proxy` 以 `nginx` (uid 101) 运行且 `server_tokens off`，基础设施端口绑定 `127.0.0.1`。对外 OpenAPI 契约保持不变。

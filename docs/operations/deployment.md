@@ -1,12 +1,12 @@
 # Docker 部署与更新
 
-[运维目录](README.md) · [证书准备](ai-runtime-mtls.md) · [迁移](../../ai-workspace-backend/migrations/README.md)
+[运维目录](README.md) · [证书准备](ai-runtime-mtls.md) · [迁移](../../ai-workspace-backend/migrations_postgres/README.md)
 
 以下 PowerShell 命令在仓库根目录运行。示例项目名 aiworkspace 仅用于已采用该名称的环境或新建环境；已有部署先执行 docker compose ls，沿用其项目名和配置文件组合，避免误建另一组卷。本文提供操作流程，不代表本轮已执行部署。
 
 ## 1. 环境与配置
 
-Runtime 镜像构建使用 `uv sync --frozen`，按 `ai-service/uv.lock` 的地址从阿里云 PyPI 镜像下载依赖。构建环境需能通过 HTTPS 访问 `mirrors.aliyun.com/pypi/`。切换镜像时同步更新 `ai-service/pyproject.toml` 与锁文件，并核对版本和哈希。
+Runtime 镜像采用多阶段构建（`python:3.14.11-slim-trixie` + `ghcr.io/astral-sh/uv:0.14.0`，digest 固定）：构建阶段使用 `uv sync --frozen`，按 `ai-service/uv.lock` 从阿里云 PyPI 镜像下载依赖（需 HTTPS 访问 `mirrors.aliyun.com/pypi/`）；运行时镜像不携带 `uv`，直接以非 root `app` (uid 10001) 运行 `/app/.venv/bin/python main.py`。Go 后端镜像使用 `golang:1.27.5-alpine3.24` → `alpine:3.24.4`（非 root uid 10001），`proxy.golang.org` 不可达时可传 `--build-arg GOPROXY=https://goproxy.cn,direct`（见 [Go 构建代理](go-build-proxy.md)）。Nginx 代理与 Web 均固定 `nginx:1.30.9-alpine3.24` digest，`ai-runtime-proxy` 以 `nginx` (uid 101) 运行且开启 `server_tokens off`；`web` 因监听 80 端口保持 root master。
 
 ```powershell
 docker context show
@@ -15,11 +15,11 @@ docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 $deployProject = 'aiworkspace'
 ```
 
-需要 Docker daemon/Compose v2、可用镜像仓库网络、端口和磁盘。默认发布 Web 3000、Gateway 8080；基础设施端口见 [infra Compose](../../docker-compose.infra.yml)。这些默认映射不应直接作为公网安全配置。
+需要 Docker daemon/Compose v2、可用镜像仓库网络、端口和磁盘。默认发布 Web `3000:80`、Gateway `127.0.0.1:8080:8080`；所有基础设施端口（5432/6379/9000/9011/7700/7474/7687）均收敛至 `127.0.0.1`，见 [infra Compose](../../docker-compose.infra.yml)。这些默认映射不应直接作为公网安全配置。
 
-仅在文件缺失时从 [根示例](../../.env.example) 和 [AI 示例](../../ai-service/.env.example) 创建相应 `.env`。填写实际 JWT/加密密钥、MySQL、MinIO、模型和索引设置，准备五项证书文件路径；不覆盖已有文件。AI MinIO 凭据需与根 Compose MinIO 凭据一致。MeiliSearch key、可选 Neo4j 配置也要核对 Compose 的覆盖关系。
+仅在文件缺失时从 [根示例](../../.env.example) 和 [AI 示例](../../ai-service/.env.example) 创建相应 `.env`。填写实际 JWT/加密密钥、PostgreSQL 18 管理员与四个登录角色密码（`POSTGRES_USER`/`POSTGRES_PASSWORD`、`PG_CORE_MIGRATOR_PASSWORD`、`PG_CORE_APP_PASSWORD`、`PG_VECTOR_MIGRATOR_PASSWORD`、`PG_VECTOR_APP_PASSWORD`）、MinIO、模型和索引设置，准备五项证书文件路径；不覆盖已有文件。AI MinIO 凭据需与根 Compose MinIO 凭据一致。MeiliSearch key、可选 Neo4j 配置也要核对 Compose 的覆盖关系。
 
-Gateway 使用 config.docker.yaml，通过 Compose 的 APP_* 注入数据库和安全配置。已有 MySQL 卷必须使用其当前密码；修改环境变量不会轮换存量数据库密码。模型 key 加密密钥改变后，旧密文需要受控迁移，不能随意重新生成。
+Gateway 使用 `config.docker.yaml`，通过 Compose 的 `APP_*` 注入 PostgreSQL `core_app` 最小权限 DSN（指向 `workspace_core?sslmode=disable&search_path=core&TimeZone=UTC`）和安全配置。Runtime 通过 Compose 注入 `PGVECTOR_DSN`（`vector_app` 指向 `workspace_vector`，连接池 min 2 / max 8）。已有 PG18 数据卷必须使用其当前密码；修改环境变量不会轮换存量数据库密码。模型 key 加密密钥改变后，旧密文需要受控迁移，不能随意重新生成。
 
 ```powershell
 docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.infra.yml config --quiet
@@ -33,13 +33,18 @@ docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.inf
 docker compose -p $deployProject -f docker-compose.infra.yml up -d
 ```
 
-新 MySQL 卷挂载 init.sql 初始化。已有卷不重新导入，更新 schema 前核对 migration version/dirty 和实际结构。快照建库与 migration 版本基线不同，详见迁移指南；不要在未经核对的快照库直接从版本 1 重跑全部 DDL。
+新 PostgreSQL 18 卷（`postgres-data:/var/lib/postgresql`）由 [01-init-databases-and-roles.sh](../../database/sql/postgres-init/01-init-databases-and-roles.sh) 首次初始化 `workspace_core`/`workspace_vector` 双库、最小权限角色与 `vector 1.0.0` 扩展（仅 `workspace_vector`）。随后使用独立迁移角色执行基线迁移（应用运行角色无 DDL 权限）：
+
+- 核心业务库：`core_migrator` 执行 `go run ./cmd/migrate -config config.docker.yaml -action up`（使用 `pgx5://` 与 `migrations_postgres`，建立 48 张表与种子数据；新空库也可直接导入 [init_postgres.sql](../../database/sql/init_postgres.sql)）。
+- 向量库：`vector_migrator` 幂等执行 [000001_init_vector.sql](../../ai-service/migrations_vector/000001_init_vector.sql)（建立 `embedding_spaces`、`kb_chunks`、`memory_vectors`）。
+
+已有 PG18 卷不重新导入初始化 SQL，更新 schema 前核对 migration version/dirty 和实际结构。P8 已移除 `mysql`/`chroma` 服务与 `mysql-data`/`chroma-data` 卷，不再提供双后端回滚路径。
 
 Neo4j 仅在使用 Graph RAG 时，通过同一项目的 infra Compose 加 `--profile graph` 启动并配置 Runtime 功能开关。
 
 ## 3. 构建与启动应用
 
-Web 使用 Compose 2.17+ 的 `dockerfile_inline`。在构建机准备 Node.js 22.13+ 和 pnpm 11.5.0。每次构建 Web 镜像前都要重新生成 React 静态文件，避免打包旧版本。只更新后端时可跳过前端编译并从下方命令中移除 web。
+Web 使用 Compose 2.17+ 的 `dockerfile_inline`。在构建机准备 Node.js 26.15.1 LTS 和 pnpm 12.30.1。每次构建 Web 镜像前都要重新生成 React 静态文件，避免打包旧版本。只更新后端时可跳过前端编译并从下方命令中移除 web。
 
 ```powershell
 pnpm --dir ai-workspace-web install --frozen-lockfile
@@ -62,11 +67,11 @@ docker compose -p $deployProject -f docker-compose.app.yml -f docker-compose.inf
 (Invoke-WebRequest http://localhost:3000/ -TimeoutSec 15).StatusCode
 Invoke-RestMethod http://localhost:8080/health -TimeoutSec 15
 docker exec ai-workspace-ai-runtime-proxy nginx -t
-docker exec ai-workspace-ai uv run python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8001/health/live').status)"
+docker exec ai-workspace-ai /app/.venv/bin/python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8001/health/live').status)"
 docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_runtime_ca --certificate=/run/secrets/gateway_client_cert --private-key=/run/secrets/gateway_client_key https://ai-runtime-proxy:8443/health/ready
 ```
 
-期望 Web HTTP 200、Gateway UP、Runtime live 200、mTLS ready code=200。代理无独立 healthcheck；Compose running 只能表示进程启动。ready 是配置检查，不保证外部 LLM/存储连通，还需 [业务验收](../verification/README.md)。
+期望 Web HTTP 200、Gateway UP、Runtime live 200、mTLS ready code=200。`ai-runtime-proxy` 自带 `nc -z 127.0.0.1 8443` HEALTHCHECK 仅确认监听存活，不代表上游就绪。ready 无条件校验 `PGVECTOR_DSN` 并执行连接池 `SELECT 1` 探活，但不保证外部 LLM/对象存储连通，还需 [业务验收](../verification/README.md)。
 
 核对容器实际 Image ID 与刚构建镜像一致，浏览器刷新使用新资源。查看日志时限定服务、时间和条数，禁止把密钥或用户内容复制到公开报告。
 
@@ -74,35 +79,34 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 
 应用回滚采用记录的上一版镜像和兼容配置，重建相应容器并重新验证。若涉及 schema，先确认旧代码兼容性和备份恢复方案，不能盲目 down migration。证书回滚见 mTLS 指南。
 
-应用更新不执行 down -v，不删除 MySQL/MinIO/索引卷。备份需覆盖业务数据库、对象文件、关键配置和恢复所需加密密钥；存放在仓库外的受控位置。索引可重建不等于可以忽略文档活动版本与存储的一致性。
+应用更新不执行 down -v，不删除 PostgreSQL/Redis/MinIO/MeiliSearch 卷。备份需覆盖 `workspace_core`、`workspace_vector`、对象文件、关键配置和恢复所需加密密钥；存放在仓库外的受控位置。索引可重建不等于可以忽略文档活动版本与存储的一致性。
 
 ## 常见问题
 
 | 表现 | 排查 |
 |---|---|
 | Compose 缺变量或文件 | 检查根 .env 必填值与 secret 路径，不打印内容 |
-| 数据库认证失败 | 比对存量卷真实密码与 Gateway DSN，不靠改 MYSQL_ROOT_PASSWORD 重置 |
+| 数据库认证失败 | 比对存量 PG18 卷真实密码与 Gateway/Runtime DSN，改 `POSTGRES_PASSWORD` 不会自动轮换存量密码 |
 | Runtime 502 | AI 监听、共享网络和代理上游；AI 重建后代理需重新关联 |
 | TLS 失败 | CA/SAN/有效期/client-auth，禁止 insecure 跳过 |
 | 页面正常但生成失败 | 查模型、实际运行 status 与 Runtime 错误；ready 不是模型测试 |
 | 修改后仍旧行为 | 确认重新构建、容器 Image ID 和浏览器资源刷新 |
 
 
-2026-10 更新：新增 000015_nullable_llm_usage，保留已有数据并允许 llm_call_log 的 token/cost 与 chat_message、rag_message 的 token_count 为 NULL。部署前核对迁移版本、备份并显式升级；不要重跑 init.sql。down 将 NULL 转为零，会丢失“未采集”语义。公开日志与消息字段可空，成本汇总增加 unknownCalls；SDK/客户端必须保留 null，不能转成零。Memory 抽取禁止公共 llm_config，工作流嵌套资源与凭据只在内部执行请求传递。
+历史约束说明（已整合进 PostgreSQL 18 基线 `migrations_postgres/000001_init_core.up.sql`）：`llm_call_log` 的 token/cost 与 `chat_message`/`rag_message` 的 `token_count` 允许 `NULL`，成本汇总通过 `unknownCalls` 标注缺失量，SDK/客户端必须保留 `null`；两张消息表均包含可空 `reply_to_message_id`。工作流 JSON 持久化要求合法 JSON（初始检查点 `{}`、尚无结果 JSON `null`）。Memory 抽取禁止公共 `llm_config`，工作流嵌套资源与凭据只在内部执行请求传递。构建依赖下载受限时见 [Go 构建代理](go-build-proxy.md)。
 
-工作流 JSON 持久化修复仅需重建并更新 backend，无额外数据库迁移。验收需实际执行工作流至终态；初始检查点为 `{}`、尚无结果为 JSON `null`，不能写空字符串。构建依赖下载受限时见 [Go 构建代理](go-build-proxy.md)。
-
-## 从 000015 升级至 000016
-
-1. 核对现有项目、镜像和私密配置。确认 migration version=15、dirty=false，备份数据库，记录两张消息表行数。按 [迁移指南](../../ai-workspace-backend/migrations/README.md#000016_conversation_reply_link) 升级一个版本。验证两表新增可空列 reply_to_message_id，行数不变。
-2. 重建 backend、ai-service、web。在同一次 Compose 更新中重建 ai-service 容器和共享网络的 ai-runtime-proxy 容器，核对代理上游与 mTLS ready。应用回滚可保留新增列。
-3. 旧回答缺少显式关联时不可回退。若已有活动文档缺少关键词索引，授权用户可在知识库中重建文档，或通过 POST /api/rag/rebuild 提交 kbId。可先验证单个文档的关键词命中及版本切换，再按需批量执行。重建会使用模型额度，不要清空 Chroma、Meilisearch 或业务卷。
-4. 检查 Webhook 不同事件的 runId 和业务状态。若出现 UNKNOWN 或接收后未收尾的事件，先对账再处理，不能通过更换 event ID 自动重放。
-
-已有数据库若为 000016、dirty=false 且两张消息表均存在关联列，合并本轮修复可直接更新四个应用容器。无需重跑迁移或初始化 SQL。发布后用独立测试端点按 [SDK 签名约定](../../sdk/README.md) 分别验证两种签名头，同一事件跨头重发也应返回 409。核对成本页的失败调用数、未知用量和输入输出合计。
+已有活动文档缺少关键词索引时，授权用户可在知识库中重建文档，或通过 `POST /api/rag/rebuild` 提交 `kbId`。重建会使用模型额度，不要清空 PostgreSQL、Meilisearch 或 MinIO 卷。Webhook 不同事件的 `runId` 和业务状态出现 `UNKNOWN` 或未收尾时，先对账再处理，禁止通过更换 event ID 自动重放。按 [SDK 签名约定](../../sdk/README.md) 验证两种签名头时，同一事件跨头重发应返回 409。
 
 ## 2026-12 执行一致性更新
 
-沿用 000016 数据库版本和现有私密配置。先排空旧的索引构建与工作流执行，再一起更新 backend、ai-service、ai-runtime-proxy 和 web。构建请求仅投递一次，Gateway 超时 300 秒，代理对 /embedding/build 的读取超时 310 秒。失败后通过新版本重建，避免重放旧操作。升级前检查现有 condition 和 switch 节点的出边，补全以前依赖边顺序的分支值。
+先排空旧的索引构建与工作流执行，再一起更新 backend、ai-service、ai-runtime-proxy 和 web。构建请求仅投递一次，Gateway 超时 300 秒，代理对 `/embedding/build` 的读取超时 310 秒。失败后通过新版本重建，避免重放旧操作。检查 condition/switch 节点的出边分支值。
 
-部署后验证 mTLS、重新生成中断时的历史、取消后迟到的 Webhook、旧索引在重建失败时的检索，以及空知识库删除后的集合清理。检查缺价模型的费用为空，零价模型的费用为零。
+部署后验证 mTLS、重新生成中断时的历史、取消后迟到的 Webhook、旧索引在重建失败时的检索，以及空知识库删除后的索引清理。检查缺价模型的费用为空，零价模型的费用为零。
+
+## 2026-12-19 P0–P8 全栈切换与旧后端退役
+
+- 数据库与向量层：`ai-workspace-postgres`（`pgvector/pgvector:1.0.0-pg18-trixie` digest 固定，`127.0.0.1:5432`）为唯一数据库，`core_migrator` 基线迁移 `version=1, dirty=false`（48 表 + 种子数据），`vector_migrator` 幂等应用 `000001_init_vector.sql`（`embedding_spaces`、`kb_chunks`、`memory_vectors`，`vector 1.0.0` 仅在 `workspace_vector`）。6 个角色权限隔离验证通过。
+- P8 旧后端退役：已移除 `ai-workspace-mysql`、`ai-workspace-chroma` 容器、`mysql-data`/`chroma-data` 卷、`database/sql/init.sql`、`ai-workspace-backend/migrations/`（000001–000016）、Go MySQL 驱动与 `NormalizeMySQLDSN`、Python `chromadb` 与 32 个传递依赖（`uv.lock` 120 个锁定包）、`chroma_client.py`、`VECTOR_STORE_BACKEND`/`VECTOR_STORE_SHADOW_READ` 及 `ai-service` 未使用的 `REDIS_*` 配置；`docker-compose.infra.yml` 保留 PG18/Redis（仅 Go Gateway 限流与额度）/MinIO/MeiliSearch 与可选 `graph` profile Neo4j，构成 8 容器运行栈。
+- 应用层：`backend`、`ai-service`、`ai-runtime-proxy`、`web` 均非 root 加固（`backend`/`ai-service` uid 10001，`ai-runtime-proxy` uid 101）。`backend` 使用 `--build-arg GOPROXY=https://goproxy.cn,direct` 构建（宿主机 `proxy.golang.org` 易超时，Dockerfile 默认值未改）。Go Gateway 的 GORM logger 已开启 `IgnoreRecordNotFoundError: true`（`SlowThreshold: 200ms`），消除空队列轮询 `async_operation` 时的 `record not found` 噪声日志。
+- 验收基准：`GET http://localhost:8080/health` 返回 `{"status":"UP"}`，Web `http://localhost:3000/` 返回 200，mTLS `/health/ready` 200（无条件探测 `pgvector` `SELECT 1`）、`/health/live` 404、无客户端证书 400；`scripts/docker-security-acceptance.py` 已收敛为 PG18-only。
+- 提示：Windows 本机测试 `psycopg` 异步连接池需使用 `SelectorEventLoop`；Linux Docker 容器原生支持。

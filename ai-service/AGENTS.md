@@ -1,10 +1,10 @@
 # AI Runtime 编码代理指南
 
-适用 `ai-service/`，同时遵循根目录指南。同目录 `AGENTS.md` 与 `CLAUDE.md` 必须一致。Runtime 负责全部 AI 执行，只消费 Gateway 传入的已授权数据，不直接查询 MySQL 或建立另一套业务状态事实源。
+适用 `ai-service/`，同时遵循根目录指南。同目录 `AGENTS.md` 与 `CLAUDE.md` 必须一致。Runtime 负责全部 AI 执行，只消费 Gateway 传入的已授权数据，不直接查询业务库 `workspace_core` 或建立另一套业务状态事实源。
 
 ## 技术与启动
 
-Python >=3.13、FastAPI、LangChain/LangGraph、ChromaDB、MeiliSearch、OpenAI-compatible provider；精确依赖以 `pyproject.toml` 和 `uv.lock` 为准。依赖变更同步锁文件，不在任务中无关升级。
+Python >=3.13,<3.15（目标 3.14.11）、FastAPI 0.141.1（兼容冻结 OpenTelemetry 1.42.1/0.63b1）、LangChain 1.7.0/LangGraph 1.3.4、MCP 1.30.0、pgvector 1.0.0（`psycopg[binary]==3.3.10` + `psycopg-pool==3.3.4` + `pgvector==0.5.1`，`PgVectorRepository`）、MeiliSearch、OpenAI-compatible provider；精确依赖以 `pyproject.toml` 和 `uv.lock`（120 个锁定包；P8 已移除 `chromadb` 及 32 个传递依赖和未使用的 `REDIS_*` 配置）为准。依赖变更同步锁文件，不在任务中无关升级。
 
 ```bash
 uv sync --frozen
@@ -23,7 +23,7 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 | `main.py`、`app/api/router.py` | 生命周期、健康探测、路由聚合 |
 | `app/chat/`、`app/rag/` | 对话、摘要、检索与答案生成 |
 | `app/embedding/`、`app/ocr/` | 解析、切片、嵌入、OCR |
-| `app/vectorstore/`、`app/graphstore/` | Chroma/MeiliSearch、可选 Neo4j |
+| `app/vectorstore/`、`app/graphstore/` | pgvector（`PgVectorRepository`） / MeiliSearch、可选 Neo4j |
 | `app/memory/` | 抽取、向量召回和上下文 |
 | `app/agent/` | 工具 Agent 与真实 Team 调度 |
 | `app/workflow/` | 可靠 operation 与旧同步工作流 |
@@ -59,16 +59,16 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 - build 输出 chunk、精确引用、表格、OCR、实体关系 metadata 供 Go 保存；不自行操作业务数据库。
 - active_versions 由 Gateway 提供；空版本映射不可假装已检索全部有效文档。普通 RAG 与评测都遵守版本过滤。
 - 向量/关键词候选经 RRF，按配置 rerank；MeiliSearch 不可用降为向量，rerank 不可用保持融合顺序，Neo4j 不可用降为空图候选。
-- 删除同时清理 ChromaDB 和 MeiliSearch。在新 embedding 配置通过校验前不能删除现有索引；空/占位凭据快速失败。
+- 删除同时清理 pgvector 与 MeiliSearch。在新 embedding 配置通过校验前不能删除现有索引；空/占位凭据快速失败。
 - 支持类型以 loader、Go upload.doc_exts 和 Web accept 三方为准；当前 pdf/txt/md/doc/docx/xls/xlsx/png/jpg/jpeg/bmp/tif/tiff/webp。
 - OCR 沿用 OpenAI-compatible DeepSeek OCR；保留 source_kind=ocr 和页码。不引入 PaddleOCR、本地模型缓存卷或 GPU 强依赖。
-- OCR/可选图索引失败允许降级并可诊断；ChromaDB、Embedding provider 或主 LLM 的主流程失败必须明确返回。
+- OCR/可选图索引失败允许降级并可诊断；pgvector、Embedding provider 或主 LLM 的主流程失败必须明确返回。
 
 ## Memory
 
-- memory_center collection 按 user_id 隔离；scope/type/status 过滤不能因引入 global 而扩大到其他用户。
+- `memory_vectors` 表按 `user_id` 隔离；scope/type/status 过滤不能因引入 global 而扩大到其他用户。
 - include_global=true 时允许指定 scope 与 global 的并集；未开启时保持精确 scope 语义。
-- extract 返回候选，由 Go 授权落库；build/delete 仅修改向量索引。Go 会按当前 MySQL 元数据复核搜索结果，不能把旧向量 metadata 当作当前事实。
+- extract 返回候选，由 Go 授权落库；build/delete 仅修改向量索引。Go 会按当前 PostgreSQL `workspace_core` 元数据复核搜索结果，不能把旧向量 metadata 当作当前事实。
 - Context Builder 保持 scope、优先级和长度预算。记忆解析失败应可诊断，不把任意模型文本当可信 JSON。
 
 ## Agent 与 Team
@@ -91,14 +91,14 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 
 ## Evaluation 与测试
 
-- runner 只执行 Go 的目标快照：Prompt 正文、RAG active_versions、Agent/工具/MCP、Workflow definition 及受控模型配置。Runtime 不靠 target_id 查询 MySQL。
+- runner 只执行 Go 的目标快照：Prompt 正文、RAG active_versions、Agent/工具/MCP、Workflow definition 及受控模型配置。Runtime 不靠 target_id 查询业务库。
 - 单用例失败保留 error、已知输出和 usage，不增加 successful_cases；汇总与逐条结果一致，不能把 FAILED Workflow 计成功。
 - 返回稳定 caseId、metrics、latency、tokenUsage；目标 usage 和 judge_token_usage 分开，无法收集时 null，汇总保持 usage_complete 语义。
 - 评测任务恢复/过期由 Go 管理；Runtime 不自动重启可能有副作用的整轮实验。
 
-测试在 `tests/`；重点覆盖 `test_review_regressions.py`、`test_agent_team.py`、`test_memory.py`、`test_evaluation.py`、`test_workflow_runtime.py`、`test_health.py`，以及 RAG/embedding/provider 相关测试。
+测试在 `tests/`；重点覆盖 `test_review_regressions.py`、`test_agent_team.py`、`test_memory.py`、`test_evaluation.py`、`test_workflow_runtime.py`、`test_health.py`、`test_pgvector_repository.py`，以及 RAG/embedding/provider 相关测试。
 
-行为变更先写回归。使用 fake/mock 替代真实 LLM、Redis、MinIO、ChromaDB、MeiliSearch、Neo4j、MCP；避免测试产生账单或修改用户数据。覆盖并发配置隔离、缺失 usage、失败状态、可选降级及取消。
+行为变更先写回归。使用 fake/mock 替代真实 LLM、MinIO、pgvector、MeiliSearch、Neo4j、MCP；避免测试产生账单或修改用户数据。覆盖并发配置隔离、缺失 usage、失败状态、可选降级及取消。
 
 完成前执行 frozen 同步、unittest 与 main 导入，检查 Gateway 和 Web 消费者、配置示例与 `git diff --check`。真实依赖联调和浏览器验收单独报告，不能用单元测试或健康探针代替。
 
@@ -114,9 +114,10 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 - Workflow 的 RAG/Agent 节点由 Gateway 按运行用户归属解析执行快照。快照与 llm_config 仅在内部调用中传递，不写入 definition、input、checkpoint 或公共评测配置；运行及恢复时重新核对资源和模型。工作流不委托 stdio MCP。
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
-- 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+- 历史用量可空语义已并入 `migrations_postgres/000001_init_core.up.sql`；不重跑初始化 SQL，也不把历史零值猜测改成未知。
 
 ## 2026-12 执行与一致性回归
 
 - Legacy 图含审批时执行前拒绝，可靠模式的 retry 子节点递归拒绝审批和等待。Agent SSE 缺失用量保留 null，异常不回传原始详情。
-- 零切片在清理前失败。Meilisearch 的 id 与 chunk_id 分开。Chroma 查询按命中元数据核对版本，阻塞调用放在线程池。
+- 零切片在清理前失败。Meilisearch 的 id 与 chunk_id 分开。pgvector 按 `active_versions` 过滤文档与版本；阻塞解析放在线程池。
+- P8 已彻底移除 ChromaDB（`chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ`）与未使用的 `REDIS_*` 配置，仅使用 `PgVectorRepository`；`/health/ready` 无条件校验 `pgvector_dsn` 并执行 `SELECT 1` 探活。`migrations_vector/000001_init_vector.sql` 为 `workspace_vector` 幂等 DDL。`kb_chunks` 保留 `fencing_token` 单调守卫；`DELETE /memory/delete` 支持可选 `user_id` 守卫。`with_keepalive` 必须在 `finally` 中取消并等待底层任务并关闭源生成器。

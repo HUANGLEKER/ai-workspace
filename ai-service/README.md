@@ -2,11 +2,13 @@
 
 [项目目录](../docs/README.md) · [编码约束](AGENTS.md)
 
-Python/FastAPI 承担模型、解析、检索、Memory、Agent/Team、Workflow 和评测执行，不直接访问 MySQL。路由入口为 [app/api/router.py](app/api/router.py)，请求/响应在 [app/models](app/models/)，模型与用量逻辑在 [app/llm](app/llm/)。
+Python/FastAPI 承担模型、解析、检索、Memory、Agent/Team、Workflow 和评测执行，不直接访问业务库 `workspace_core`。路由入口为 [app/api/router.py](app/api/router.py)，请求/响应在 [app/models](app/models/)，模型与用量逻辑在 [app/llm](app/llm/)。
 
 ## 配置与启动
 
-Python 3.13+，依赖由 [pyproject.toml](pyproject.toml) 与 uv.lock 冻结。仅在不存在时从 [.env.example](.env.example) 创建 `.env`，填写实际 LLM/Embedding 配置并核对 Redis、Chroma、MinIO 地址和凭据。Compose 使用服务名覆盖部分地址，但不会自动同步所有存储密钥。
+Python 3.14（`requires-python = ">=3.13,<3.15"`），依赖由 [pyproject.toml](pyproject.toml) 与 `uv.lock`（120 个锁定包）冻结。仅在不存在时从 [.env.example](.env.example) 创建 `.env`，填写实际 LLM/Embedding 配置并核对 `PGVECTOR_DSN`、MinIO 与 MeiliSearch 地址和凭据。Compose 使用服务名覆盖部分地址，但不会自动同步所有存储密钥。
+
+Windows 本地直接连接 `pgvector` 时，`psycopg` 异步模式需要 `SelectorEventLoop`（不支持默认 `ProactorEventLoop`）；Linux 容器环境默认兼容。
 
 默认使用[阿里云 PyPI 镜像](https://mirrors.aliyun.com/pypi/simple)。本地 `UV_DEFAULT_INDEX` 或 `UV_INDEX_URL` 可能覆盖项目设置。运行 `uv lock --check` 前请确认这些变量未指定其他镜像，避免后续 `uv run` 改写锁文件。
 
@@ -23,7 +25,7 @@ uv run python main.py
 
 - chat/rag：输出 token 与旁路帧；sources 在首个 token 前，引用 metadata 完整保留。
 - embedding/ocr/vectorstore/graphstore：下载、解析、切片和索引；校验 embedding 配置后才更新索引，删除处理向量与关键词两端。
-- memory：向量候选按用户/scope 过滤，最终状态由 Gateway/MySQL 复核。
+- memory：向量候选按用户/scope 过滤，最终状态由 Gateway（PostgreSQL `workspace_core`）复核。
 - agent：执行已解析工具与成员，Team 有步骤预算和真实失败状态。
 - workflow：可靠 operation 与旧同步评测请求分开；Gateway 保存 checkpoint 和审批，不重放未知副作用。
 - evaluation：执行 Go 传入的目标快照，失败用例不计成功；目标与 judge 用量分别记录，缺失为 null。
@@ -32,15 +34,18 @@ uv run python main.py
 
 ## 健康检查与验证
 
-GET /health/live 仅表示应用存活；GET /health/ready 按 [app/health.py](app/health.py) 检查必需配置，**不是远端 provider、向量库或对象存储的实时连通测试**。ready 不通过时日志只定位缺失字段，不打印密钥。
+GET /health/live 仅表示应用存活；GET /health/ready 按 [app/health.py](app/health.py) 无条件检查 `pgvector_dsn` 等必需配置并执行连接池 `SELECT 1` 探活。ready 不通过时日志仅记录脱敏原因，不打印密钥或完整 DSN。
 
 ```bash
+uv lock --check
 uv sync --frozen
-uv run python -m unittest discover -s tests
-uv run python -c "import main; print('routes:', len(main.app.routes))"
+uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python -c "import main; print('openapi_paths:', len(main.app.openapi()['paths']))"
 ```
 
-[CI](../.github/workflows/ci.yml) 使用 Python 3.13，依次执行 frozen 同步、完整 unittest 和应用导入检查。测试使用 mock 替代外部模型、工具和存储，避免产生真实费用或写入用户数据。
+注意：FastAPI 0.141+ 将 `include_router` 延迟封装在 `app.routes` 中，`len(main.app.routes)` 不再展开子路由，校验全部内部接口请使用 `main.app.openapi()['paths']`。
+
+[CI](../.github/workflows/ci.yml) 使用 Python 3.14 与 uv 0.14.0，依次执行锁校验、frozen 同步、完整 unittest 和应用导入检查。单元测试使用 mock 替代外部模型、工具和存储；真实 pgvector 集成测试通过环境变量 `TEST_PGVECTOR_DSN` 显式启用（`migrations_vector/000001_init_vector.sql`）。
 
 索引失败先查 embedding 凭据与活动版本；TLS 失败查 [代理运维](../ai-runtime-proxy/README.md)；可选检索增强降级与主 LLM 失败分别处理，不吞掉主流程错误。
 
@@ -55,7 +60,7 @@ Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 mo
 
 Chat 的 `max_tokens` 只作用于当前请求的每轮模型调用，不改变共享客户端。Chat/RAG 每个 provider 轮次发送一帧 usage，未采集的字段保留 null。RAG 评测会累计完整帧，任一轮用量不完整时该用例总量为 null。调用日志 promptTokens/completionTokens/totalTokens/cost 及消息 tokenCount 可空。成本汇总的 unknownCalls 表示用量未采集调用数，汇总仅包含已知部分。
 
-既有数据库按版本依次应用 000015_nullable_llm_usage 和 000016_conversation_reply_link，详见[迁移说明](../ai-workspace-backend/migrations/README.md)。
+PG18 基线已包含可空用量列与 `reply_to_message_id`（见 [迁移说明](../ai-workspace-backend/migrations_postgres/README.md)）。
 
 ## 执行与索引约束
 
@@ -65,8 +70,15 @@ Supervisor 可解析普通 JSON 和 Markdown 代码块内的 JSON。路由仍限
 
 启用 OCR 时，`deepseek-ai/DeepSeek-OCR` 使用 `Free OCR.` 指令提取图片文字，避免通用提示词导致街景照片返回空文本。路牌箭头等方向信息需对照原图核实。
 
-空切片在清理索引前失败。Meilisearch 的 id 是 kb_id、NUL 分隔符和原 chunk_id 的 SHA-256 十六进制摘要，业务 chunk_id 保持不变。历史缺失关键词索引的活动文档可经 Gateway 重新构建，可能产生 OCR 和 Embedding 费用。Chroma 优先分批取 top_k 并检查实际命中版本，未发布版本挤占旧版候选时按有效 ID 补查。
+空切片在清理索引前失败。Meilisearch 的 id 是 kb_id、NUL 分隔符和原 chunk_id 的 SHA-256 十六进制摘要，业务 chunk_id 保持不变。历史缺失关键词索引的活动文档可经 Gateway 重新构建，可能产生 OCR 和 Embedding 费用。pgvector 查询按 `active_versions` 过滤文档与版本。
 
-Chroma 只从当前有效版本的命中读取实体和关系。RRF 融合相同切片时从另一路补齐缺失字段。Meilisearch 请求使用 `MEILISEARCH_TIMEOUT`。删除整库、文档或文档版本时同步尝试清理 Neo4j 索引，可选图索引清理失败会记录警告。
+RRF 融合相同切片时从另一路补齐缺失字段。Meilisearch 请求使用 `MEILISEARCH_TIMEOUT`。删除整库、文档或文档版本时同步尝试清理 Neo4j 索引，可选图索引清理失败会记录警告。
+
+## 2026-12 升级与 P8 退役 ChromaDB
+
+- P0 修复：补齐 `docx2txt`（修复 `Docx2txtLoader` 运行时缺失）；`app/utils/web_search.py` 迁移至 `ddgs` 并在有界线程池（`max_workers=4`）执行同步检索，保留超时、截断与 fail-open 降级；`app/utils/sse.py` 在 `finally` 中取消并等待未完成任务并关闭底层异步生成器，防止断连泄漏上游请求与计费。
+- 依赖矩阵：`uv.lock` 精简至 **120** 个锁定包（167 → 153 → 120：先后移除 `unstructured`、`redis` 与 `chromadb` 及其 32 个传递依赖，含 `onnxruntime`、`grpcio`、`kubernetes`、`huggingface-hub`、`tokenizers` 等）。保留 Python 3.14.11（`>=3.13,<3.15`）、FastAPI `0.141.1`（兼容冻结 OpenTelemetry `1.42.1`/`0.63b1`）、Uvicorn `0.58.0`、LangChain `1.7.0`、LangGraph `1.3.4`、MCP `1.30.0` + adapters `0.3.2`、Pydantic `2.14.4`、pypdf `6.21.4`、tiktoken `0.14.0`、PyYAML `6.0.5`。
+- 唯一向量后端：`app/vectorstore/pgvector_repository.py`（`PgVectorRepository`）基于 `psycopg[binary]==3.3.10` + `psycopg-pool==3.3.4` + `pgvector==0.5.1`（`register_vector_async`），按 `embedding_spaces` 隔离向量空间，支持任意维度精确检索与 `<=2000` 维可选 HNSW cosine 索引。`kb_chunks` 写入以 `fencing_token <= EXCLUDED.fencing_token` 防止旧任务覆盖新数据；`memory_vectors` 删除支持可选 `user_id` 守卫（向后兼容）。P8 已移除 `chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ` 与未使用的 `REDIS_*` 配置。
+- 向量库基线 DDL：`migrations_vector/000001_init_vector.sql`（幂等，`vector_migrator` 执行于 `workspace_vector`）。
 
 使用 SiliconFlow 官方域名时，Embedding 客户端直接提交文本并请求浮点向量，无需下载 OpenAI 分词表。文档切片和查询文本需符合所选模型的长度限制。

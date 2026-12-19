@@ -4,16 +4,17 @@
 
 ## 职责与工具
 
-Gin/GORM/MySQL/Redis/MinIO、cron、OpenTelemetry；Go 版本以 `go.mod` 为准，构建镜像以 Dockerfile 为准。Gateway 管鉴权、归属、业务编排、事务与审计，不直接调用 LLM。
+Gin/GORM/PostgreSQL 18（唯一运行时数据库）/Redis（限流/额度）/MinIO、cron、OpenTelemetry（1.48.0 / otelgin 0.73.0）；Go 版本以 `go.mod`（1.27.5）为准，构建镜像以 Dockerfile（`golang:1.27.5-alpine3.24` → `alpine:3.24.4`，非 root uid 10001）为准。核心依赖：GORM 1.31.2、`gorm.io/driver/postgres` 1.6.3、`pgx/v5` 5.13.0、`migrate/v4` 4.20.1（`pgx5://`，无 `lib/pq` 与 MySQL 驱动）、JWT 5.4.0、go-redis 9.24.1、`x/crypto` 0.62.0、minio-go 7.4.1。Gateway 管鉴权、归属、业务编排、事务与审计，不直接调用 LLM。
 
 ```bash
 go run ./cmd/server -config config.yaml
 gofmt -l .
+go mod verify
 go vet ./...
 go test ./...
 go build ./...
-# 只读迁移版本检查
-go run ./cmd/migrate -config config.yaml -path migrations -action version
+# 只读迁移版本检查（migrations_postgres，pgx5://）
+go run ./cmd/migrate -config config.yaml -action version
 ```
 
 Makefile 提供 run/build/swag/migrate-*。迁移 up 仅在需要更新环境 schema 时显式执行；不得以 AutoMigrate 或重复初始化 SQL 代替迁移。测试环境不要连真实用户数据库。
@@ -25,8 +26,8 @@ Makefile 提供 run/build/swag/migrate-*。迁移 up 仅在需要更新环境 sc
 | `cmd/server/main.go`、`cmd/migrate/` | 服务装配、生命周期、显式迁移 |
 | `internal/router/`、`internal/handler/` | 路由、参数、认证上下文、HTTP/SSE 边界 |
 | `internal/service/` | 业务编排及 Runtime 调用 |
-| `internal/repository/` | MySQL 访问、归属与原子事务 |
-| `internal/model/`、`migrations/` | 表定义与版本化 schema |
+| `internal/repository/` | PostgreSQL 18（单测使用 SQLite）访问、归属与原子事务 |
+| `internal/model/`、`migrations_postgres/` | 表定义与 PG18 基线（48 表） |
 | `internal/middleware/`、`internal/common/` | JWT/RBAC、审计、限流、标准错误与响应 |
 | `internal/config/`、`internal/scheduler/` | 配置加载与动态调度 |
 | `pkg/fastapi/`、`pkg/crypto/` | 内部 HTTP/mTLS、模型 key 加密 |
@@ -61,14 +62,14 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 
 - Go 管文档/任务元数据，Runtime 管解析和索引；build 异步调用，状态更新可诊断。检索传当前 active_versions。
 - 删除清理向量与关键词索引；保留 chunk 的 OCR、精确引用、实体关系元数据。Neo4j 可选且不是业务事实源。
-- Memory 向量候选必须用 MySQL 当前归属、status、scope/type 复核并填充当前内容；不信任残留向量 metadata。
+- Memory 向量候选必须用业务库（PostgreSQL `workspace_core`）当前归属、status、scope/type 复核并填充当前内容；不信任残留向量 metadata。内部 `/memory/delete` 传递可选 `user_id` 作二次保护。
 - 内部上下文 include_global 表达当前 scope 与 global 并集；普通精确 scope 查询保持其语义，始终隔离用户。
 - 向量删除失败记录 FAILED embedding task；不能因此让禁用记忆重新被召回。不要把任务记录误称为已实现自动删除重试。
 
 ## Agent Team、Workflow、Evaluation
 
 - Team 成员 ID 先解析并加载所属、启用的 Agent/工具/MCP 配置，再交 Runtime。不能直接相信浏览器提供的成员执行配置。
-- Runtime FAILED、错误或失败步骤传播到 run 和前端；步骤与最终状态经 repository 事务落库，写失败不能先提交 SUCCESS。MySQL JSON 字段用合法 JSON，包括缺省 null。
+- Runtime FAILED、错误或失败步骤传播到 run 和前端；步骤与最终状态经 repository 事务落库，写失败不能先提交 SUCCESS。JSON/JSONB 字段用合法 JSON，包括缺省 null。
 - Workflow 新运行是带 Idempotency-Key 的异步受理；保持 run/operation、definition snapshot/hash、checkpoint、generation/fencing 和事件序列。
 - 取消、审批、等待恢复、并发 worker 与租约恢复不能覆盖已终结或更新代次的结果；副作用 UNKNOWN 不能当作普通失败自动重跑。现有 retry 路由不代表允许任意重放。
 - Evaluation 的 `internal/service/eval_snapshot.go` 从所属 Prompt、KB 版本、Agent 配置、Workflow 定义生成执行快照。仅允许 top_k、temperature、model、judge_model、enable_web_search 覆盖；凭据不落公共配置。
@@ -77,12 +78,14 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 
 ## Schema、配置与验证
 
-- schema 改动同步 model、repository、migration up/down、`../database/sql/init.sql`、测试、OpenAPI 与 Web 类型。已发布 migration 不改写。
-- deleted 使用 milli soft delete；可重建唯一约束包含既有 deleted 维度；DSN 保留 utf8mb4。
+- schema 改动同步 model、repository、`migrations_postgres/` up/down、`../database/sql/init_postgres.sql`、测试、OpenAPI 与 Web 类型。P8 已移除 `migrations/`（000001–000016）与 `../database/sql/init.sql`；`TestPostgresBaselineParity` 校验 48 表基线一致性。
+- PG 方言注意：`ON CONFLICT (idempotency_key, deleted) DO NOTHING` 避免事务中止；`appendWorkflowRunEvent` 对父 `workflow_run` 行 `FOR UPDATE`（避开聚合 `MAX` 的 `0A000`）；`COALESCE(SUM(...), 0)` 与 UTC 时间桶（`AT TIME ZONE 'UTC'`；`AggregateAssistantRows` 仅在 postgres 方言下强制 `.UTC()` 以兼容 SQLite 单测）；`ILIKE` 模糊搜索与 `id DESC` 稳定排序（保留 `pluginRepo.CountToolsByPlugin` 精确 `LIKE`）；`ClassifyDatabaseError` 处理 PG SQLSTATE（`23505`/`23503`/`23514`/`40001`/`40P01`/`55P03`/`57014`/`08xxx`）与 SQLite 单测错误。
+- `deleted` 使用 milli soft delete；可重建唯一约束包含既有 `deleted` 维度；PG 使用 `TimeZone=UTC`。
+- `DetectDatabaseDriver` 默认 `""` 为 `"postgres"` 并拒绝非支持驱动/DSN（如 `mysql`、`sqlite`、`mysql://`、`@tcp(`）；已移除 `NormalizeMySQLDSN`、`gorm.io/driver/mysql`、`go-sql-driver/mysql` 与 `pkg/database/mysql.go`。`database.DriverLabel()` 返回 `"PostgreSQL"`；GORM logger 启用 `IgnoreRecordNotFoundError: true` 与 `SlowThreshold: 200ms`，消除空队列轮询 `async_operation` 的 `record not found` 日志。生产运行账号 `core_app` 无 DDL 权限，迁移使用独立 `core_migrator`。
 - 新配置同步 `config.yaml`、`config.docker.yaml` 和 `internal/config/`。生产凭据由私密环境注入，不能新增硬编码默认密钥。
-- repository 测试覆盖越权/软删/事务；service 用 fake Runtime 覆盖失败、空响应、未知 usage；handler 测试检查 SSE 顺序、实际 Runtime 请求和持久化结果。
+- repository 测试覆盖越权/软删/事务（PG 集成测试 `internal/repository/postgres_integration_test.go` 由 `TEST_POSTGRES_DSN` 启用）；service 用 fake Runtime 覆盖失败、空响应、未知 usage；handler 测试检查 SSE 顺序、实际 Runtime 请求和持久化结果。
 - 关键回归：`internal/repository/conversation_test.go`、`internal/handler/conversation_test.go`、`internal/service/agent_team_test.go`、`internal/service/eval_snapshot_test.go`、`internal/service/memory_test.go`；Workflow 另核对 operation consumer/recovery 测试。
-- 完成前 gofmt 无输出、vet/test/build 通过，外部契约同步 `../openapi/ai-workspace.v1.yaml`。检查 `git diff --check`，报告真实输出及外部依赖未验证范围。
+- 完成前 gofmt 无输出、`go mod verify`、vet/test/build 通过，外部契约同步 `../openapi/ai-workspace.v1.yaml`。检查 `git diff --check`，报告真实输出及外部依赖未验证范围。
 
 ## 使用与维护文档
 
@@ -96,10 +99,10 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 - Workflow 的 RAG/Agent 节点由 Gateway 按运行用户归属解析执行快照。快照与 llm_config 仅在内部调用中传递，不写入 definition、input、checkpoint 或公共评测配置；运行及恢复时重新核对资源和模型。工作流不委托 stdio MCP。
 - Memory 抽取公开请求不接收 llm_config；模型经 Gateway 注册表解析。Provider 覆盖必须同时包含 API Base 与 API Key，禁止与默认密钥混配。
 - Chat/RAG usage 帧按 provider 轮次累计输入及输出 token；缺失用量帧使用 null。消息 completion token 与调用日志 token/cost 支持 NULL，成本汇总 unknownCalls 标注缺失量，已知汇总不可宣称完整。
-- 现有数据库部署前显式应用 000015_nullable_llm_usage；不重跑初始化 SQL，也不把历史零值猜测改成未知。
+- 历史用量可空语义已并入 `migrations_postgres/000001_init_core.up.sql`；不重跑初始化 SQL，也不把历史零值猜测改成未知。
 
 ## 2026-12 执行与一致性回归
 
-- 迁移 000016 后，回复按 reply_to_message_id 回退。缺失原问题或范围交错必须拒绝。Agent 流内 error、空答案、缺失 DONE 或取消不能落成成功。
+- 回复按 `reply_to_message_id` 回退。缺失原问题或范围交错必须拒绝。Agent 流内 error、空答案、缺失 DONE 或取消不能落成成功。
 - 执行类请求用 ExecutionCaller，不得切回普通重试客户端。Webhook 幂等范围为 endpoint 与事件 ID。同步拒绝审批，可靠模式的 retry 拒绝嵌套 approval 和 wait。
 - KB 构建先校验非空响应、文档、版本、计数和图引用，失败保留旧 active_version。

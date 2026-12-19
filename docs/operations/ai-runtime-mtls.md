@@ -53,4 +53,6 @@ TLS 握手或证书校验失败时，仅恢复上一版可用的 CA bundle 或�
 
 根 .env 只记录文件路径。证书和私钥通过 Compose secrets 挂载，应用不从镜像层获取。修改文件后需重新部署相关进程，证书轮换涉及 Gateway 的内存信任配置与 nginx 加载，不假定只换文件就已生效。
 
-按代理 README 执行 nginx -t 和 Gateway 带客户端证书的 /health/ready；还应验证无客户端证书被拒绝、代理 /health/live 不可用、真实 JSON/SSE 正常。Runtime ready 仅检查必需配置，不实时调用外部 provider 或存储。
+按代理 README 执行 `nginx -t` 和 Gateway 带客户端证书的 `/health/ready`；还应验证无客户端证书被拒绝（400）、代理 `/health/live` 不可用（404）、真实 JSON/SSE 正常。`ai-runtime-proxy` 现以非 root `nginx` (uid 101) 运行，使用 `/tmp/*` 临时路径并带有 `nc -z 127.0.0.1 8443` 监听健康检查（不替代 mTLS ready）。Runtime ready 无条件检查 `pgvector_dsn` 并执行连接池 `SELECT 1` 探活，不实时调用外部 provider。
+
+开发环境下若自签 CA 缺少 `Authority Key Identifier`，OpenSSL 严格校验（`X509_STRICT`）可能需仅在本地临时探针脚本中放宽，**不得**在 Go 客户端或生产 Nginx 中关闭证书校验。

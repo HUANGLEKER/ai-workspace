@@ -2,7 +2,7 @@
 
 [项目目录](../docs/README.md) · [编码约束](AGENTS.md) · [证书运维](../docs/operations/ai-runtime-mtls.md)
 
-此层是 Gateway 与 Runtime 之间的 TLS 边界，不是独立业务服务，也不替代 JWT/RBAC。镜像由 [Dockerfile](Dockerfile) 将 [nginx.conf](nginx.conf) 复制到 nginx:1.27-alpine。
+此层是 Gateway 与 Runtime 之间的 TLS 边界，不是独立业务服务，也不替代 JWT/RBAC。镜像由 [Dockerfile](Dockerfile) 将 [nginx.conf](nginx.conf) 复制到固定 digest 的 `nginx:1.30.9-alpine3.24`，以非 root `nginx` (uid 101) 运行（开启 `server_tokens off`，使用 `/tmp/*` 临时与 PID 路径）。
 
 ## 请求路径与配置
 
@@ -30,7 +30,7 @@ docker exec ai-workspace-ai-runtime-proxy nginx -t
 docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_runtime_ca --certificate=/run/secrets/gateway_client_cert --private-key=/run/secrets/gateway_client_key https://ai-runtime-proxy:8443/health/ready
 ```
 
-nginx -t 必须能读取有效证书，单独启动无 secret 的裸镜像不能完成这一检查。代理目前没有独立 Docker HEALTHCHECK，容器 running 不代表上游已就绪。还需验证带证书正常、不带证书被拒绝、SSE 实时到达与取消，以及 request/trace ID 传播。
+`nginx -t` 必须能读取有效证书，单独启动无 secret 的裸镜像不能完成这一检查。代理镜像已配置 `nc -z 127.0.0.1 8443 || exit 1` Docker HEALTHCHECK，仅探测监听端口存活，不代表上游已就绪。还需验证带证书正常、不带证书被拒绝（400）、`/health/live` 被隔离（404）、SSE 实时到达与取消，以及 request/trace ID 传播。
 
 修改 nginx.conf 要重建代理镜像再部署；修改证书后重新部署相关进程，不能假定文件更新会自动重新加载。命令与项目名见 [部署指南](../docs/operations/deployment.md)。
 

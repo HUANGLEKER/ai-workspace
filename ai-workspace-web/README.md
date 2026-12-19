@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Node 22、pnpm 11.5.0；精确依赖见 [package.json](package.json)。[vite.config.ts](vite.config.ts) 使用 3000 端口并将 `/api` 代理到 localhost:8080。若 Docker Web 已占用 3000，先停止该 Web 服务或显式选择不同开发端口，不停止数据库。
+Node 26、pnpm 12.30.1；精确依赖见 [package.json](package.json)。[vite.config.ts](vite.config.ts) 使用 3000 端口并将 `/api` 代理到 localhost:8080。若 Docker Web 已占用 3000，先停止该 Web 服务或显式选择不同开发端口，不停止数据库。
 
 部署时先执行 `pnpm install --frozen-lockfile` 和 `pnpm run build`。[Compose 的 web 服务](../docker-compose.app.yml) 将本次生成的 `dist/index.html`、`dist/assets/` 和 [nginx.conf](nginx.conf) 打包到 Nginx 镜像，提供 SPA 回退、静态资源缓存和 API/SSE 代理。每次更新都要先重新编译，再构建镜像。详见[部署指南](../docs/operations/deployment.md)。
 
