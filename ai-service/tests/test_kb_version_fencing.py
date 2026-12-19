@@ -78,19 +78,22 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
             operation_id="123", content_version=2, fencing_token=4,
         )
         for loaded in ([], [LoadedSegment(content="  ", metadata={})]):
+            pg_repo = Mock()
+            pg_repo.upsert_chunks = AsyncMock()
+            pg_repo.delete_document_version = AsyncMock()
             with (
                 self.subTest(loaded=loaded),
                 patch("app.embedding.service.get_embeddings"),
                 patch("app.embedding.service._load_document", return_value=loaded),
-                patch("app.embedding.service.get_or_create_collection") as collection,
-                patch("app.vectorstore.chroma_client.delete_by_document_version") as delete_vector,
+                patch("app.embedding.service.get_pgvector_repository", return_value=pg_repo) as get_repo,
                 patch("app.vectorstore.meili_client.delete_by_document_version") as delete_keyword,
                 patch("app.embedding.service.build_graph_store_from_settings") as graph_store,
             ):
                 with self.assertRaisesRegex(ValueError, "切片"):
                     await build_embedding(req)
-                collection.assert_not_called()
-                delete_vector.assert_not_called()
+                get_repo.assert_not_called()
+                pg_repo.upsert_chunks.assert_not_awaited()
+                pg_repo.delete_document_version.assert_not_awaited()
                 delete_keyword.assert_not_called()
                 graph_store.assert_not_called()
 
@@ -104,9 +107,11 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
             fencing_token=2,
             delete_all_versions=True,
         )
+        pg_repo = Mock()
+        pg_repo.delete_document = AsyncMock()
         graph_store = Mock()
         with (
-            patch("app.embedding.router.delete_vectors_by_document") as chroma_delete,
+            patch("app.embedding.router.get_pgvector_repository", return_value=pg_repo),
             patch(
                 "app.embedding.router.delete_keyword_by_document",
                 new=AsyncMock(),
@@ -118,7 +123,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         ):
             await delete(req)
 
-        chroma_delete.assert_called_once_with("7", "42")
+        pg_repo.delete_document.assert_awaited_once_with("7", "42")
         meili_delete.assert_awaited_once_with("7", "42")
         graph_store.delete_document_versions.assert_called_once_with(
             kb_id="7",
@@ -137,12 +142,12 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
             content_version=1,
             delete_all_versions=False,
         )
+        pg_repo = Mock()
+        pg_repo.delete_document = AsyncMock()
+        pg_repo.delete_document_version = AsyncMock()
         graph_store = Mock()
         with (
-            patch("app.embedding.router.delete_vectors_by_document") as chroma_all,
-            patch(
-                "app.embedding.router.delete_vectors_by_document_version"
-            ) as chroma_version,
+            patch("app.embedding.router.get_pgvector_repository", return_value=pg_repo),
             patch(
                 "app.embedding.router.delete_keyword_by_document"
             ) as meili_all,
@@ -157,9 +162,9 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         ):
             await delete(req)
 
-        chroma_all.assert_not_called()
+        pg_repo.delete_document.assert_not_awaited()
         meili_all.assert_not_called()
-        chroma_version.assert_called_once_with("7", "42", 1)
+        pg_repo.delete_document_version.assert_awaited_once_with("7", "42", 1)
         meili_version.assert_awaited_once_with("7", "42", 1)
         graph_store.delete_document_versions.assert_called_once_with(
             kb_id="7",
@@ -178,7 +183,9 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         embeddings = Mock()
         embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2]])
-        collection = Mock()
+        pg_repo_build = Mock()
+        pg_repo_build.upsert_chunks = AsyncMock()
+        pg_repo_build.delete_document_version = AsyncMock()
         graph_store = Mock()
         keyword_upsert = AsyncMock()
 
@@ -188,8 +195,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
                 "app.embedding.service._load_document",
                 return_value=[LoadedSegment(content="versioned content", metadata={})],
             ),
-            patch("app.embedding.service.get_or_create_collection", return_value=collection),
-            patch("app.vectorstore.chroma_client.delete_by_document_version"),
+            patch("app.embedding.service.get_pgvector_repository", return_value=pg_repo_build),
             patch(
                 "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(),
@@ -199,14 +205,17 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         ):
             await build_embedding(req)
 
-        metadata = collection.upsert.call_args.kwargs["metadatas"][0]
-        self.assertEqual(metadata["content_version"], 2)
-        self.assertEqual(metadata["operation_id"], "123")
-        self.assertEqual(metadata["fencing_token"], 4)
+        upsert_kwargs = pg_repo_build.upsert_chunks.await_args.kwargs
+        self.assertEqual(upsert_kwargs["kb_id"], "7")
+        self.assertEqual(upsert_kwargs["document_id"], "42")
+        self.assertEqual(upsert_kwargs["content_version"], 2)
+        self.assertEqual(upsert_kwargs["operation_id"], "123")
+        self.assertEqual(upsert_kwargs["fencing_token"], 4)
+        chunk_record = upsert_kwargs["chunks"][0]
         keyword_chunk = keyword_upsert.await_args.args[0][0]
         self.assertRegex(keyword_chunk.id, r"^[A-Za-z0-9_-]+$")
         self.assertEqual(keyword_chunk.chunk_id, "42:2:0")
-        self.assertEqual(keyword_chunk.chunk_id, metadata["chunk_id"])
+        self.assertEqual(keyword_chunk.chunk_id, chunk_record.chunk_id)
         self.assertEqual(keyword_chunk.content_version, 2)
         self.assertEqual(keyword_chunk.operation_id, "123")
         self.assertEqual(keyword_chunk.fencing_token, 4)
@@ -226,10 +235,13 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         )
         embeddings = Mock()
         embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2]])
-        collection = Mock()
+        pg_repo = Mock()
         graph_store = Mock()
         call_order = []
-        collection.upsert.side_effect = lambda **_kwargs: call_order.append("upsert")
+        pg_repo.upsert_chunks = AsyncMock(side_effect=lambda **_kwargs: call_order.append("upsert"))
+        pg_repo.delete_document_version = AsyncMock(
+            side_effect=lambda *_args, **_kwargs: call_order.append("pgvector-delete-v2")
+        )
         graph_store.delete_document_versions.side_effect = (
             lambda **_kwargs: call_order.append("neo4j-delete-v2")
         )
@@ -240,11 +252,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
                 "app.embedding.service._load_document",
                 return_value=[LoadedSegment(content="versioned content", metadata={})],
             ),
-            patch("app.embedding.service.get_or_create_collection", return_value=collection),
-            patch(
-                "app.vectorstore.chroma_client.delete_by_document_version",
-                side_effect=lambda *_args: call_order.append("chroma-delete-v2"),
-            ) as chroma_delete,
+            patch("app.embedding.service.get_pgvector_repository", return_value=pg_repo),
             patch(
                 "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(side_effect=lambda *_args: call_order.append("meili-delete-v2")),
@@ -254,7 +262,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         ):
             await build_embedding(req)
 
-        chroma_delete.assert_not_called()
+        pg_repo.delete_document_version.assert_not_awaited()
         meili_delete.assert_not_awaited()
         graph_store.delete_document_versions.assert_not_called()
         self.assertEqual(call_order, ["upsert"])

@@ -13,7 +13,9 @@ provider 可插拔（当前内置 duckduckgo，预留 tavily），统一收口�
   - web_search：LangChain @tool 封装，供 Chat 侧 LLM tool-calling 使用。
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
+from typing import Any
 
 from langchain_core.tools import tool
 
@@ -21,6 +23,9 @@ from app.config.settings import settings
 from app.models.rag import SourceDocument
 
 logger = logging.getLogger("ai-service")
+
+# 同步 DDGS 调用隔离到有界线程池，避免阻塞事件循环或在高并发下无限创建线程。
+_SEARCH_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="web-search")
 
 
 def _truncate(text: str) -> str:
@@ -30,11 +35,28 @@ def _truncate(text: str) -> str:
     return text if len(text) <= limit else text[:limit] + "…（已截断）"
 
 
+def _create_ddgs() -> Any:
+    """创建同步 DDGS 客户端；优先使用维护中的 ddgs 包，回退兼容 duckduckgo-search 8.x。"""
+    try:
+        from ddgs import DDGS
+    except ImportError:
+        from duckduckgo_search import DDGS
+    return DDGS()
+
+
+def _duckduckgo_sync(query: str, top_k: int) -> list[dict[str, Any]]:
+    """在工作线程中执行同步 DuckDuckGo 搜索。"""
+    client = _create_ddgs()
+    if hasattr(client, "__enter__") and hasattr(client, "__exit__"):
+        with client as ddgs:
+            return list(ddgs.text(query, max_results=top_k) or [])
+    return list(client.text(query, max_results=top_k) or [])
+
+
 async def _duckduckgo(query: str, top_k: int) -> list[SourceDocument]:
     """DuckDuckGo provider：免费、无需 key，仅返回 SERP 摘要（title/href/body）。"""
-    from duckduckgo_search import AsyncDDGS
-
-    results = await AsyncDDGS().text(query, max_results=top_k)
+    loop = asyncio.get_running_loop()
+    results = await loop.run_in_executor(_SEARCH_EXECUTOR, _duckduckgo_sync, query, top_k)
     sources: list[SourceDocument] = []
     for i, res in enumerate(results or []):
         href = res.get("href", "")

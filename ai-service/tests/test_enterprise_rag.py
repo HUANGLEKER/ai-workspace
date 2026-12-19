@@ -234,7 +234,9 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         fake_embeddings = Mock()
         fake_embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
-        fake_collection = Mock()
+        fake_pg_repo = Mock()
+        fake_pg_repo.upsert_chunks = AsyncMock()
+        fake_pg_repo.delete_document_version = AsyncMock()
         fake_graph_store = Mock()
         fake_graph_store.close = Mock()
         fake_graph_store.upsert_document_graph = Mock()
@@ -251,8 +253,7 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("app.embedding.service.get_embeddings", return_value=fake_embeddings),
             patch("app.embedding.service._load_document", side_effect=slow_load_document),
-            patch("app.embedding.service.get_or_create_collection", return_value=fake_collection),
-            patch("app.vectorstore.chroma_client.delete_by_document_version"),
+            patch("app.embedding.service.get_pgvector_repository", return_value=fake_pg_repo),
             patch(
                 "app.vectorstore.meili_client.delete_by_document_version",
                 new=AsyncMock(),
@@ -268,6 +269,8 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertLess(elapsed, 0.15)
         self.assertEqual(result.chunk_count, 1)
+        fake_pg_repo.upsert_chunks.assert_awaited_once()
+        fake_pg_repo.delete_document_version.assert_not_awaited()
 
 
 if __name__ == "__main__":

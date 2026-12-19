@@ -3,6 +3,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel
 
+
 class Message(BaseModel):
     role: str
     content: str
@@ -58,6 +59,7 @@ class MemoryBuildRequest(BaseModel):
 
 class MemoryDeleteRequest(BaseModel):
     memory_id: int
+    user_id: Optional[int] = None
 
 
 class MemorySearchRequest(BaseModel):

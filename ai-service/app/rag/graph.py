@@ -16,8 +16,8 @@ from app.llm.provider import get_embeddings
 from app.models.rag import RagChatRequest, SourceDocument
 from app.rag.rerank import rerank
 from app.utils.web_search import search_web_results
-from app.vectorstore.chroma_client import query_active_versions
 from app.vectorstore.meili_client import search_chunks
+from app.vectorstore.pgvector_repository import get_pgvector_repository, resolve_embedding_space_id
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +82,19 @@ async def _vector_recall(
     recall_k: int,
     active_versions: dict[str, int],
 ) -> list[SourceDocument]:
-    """从 ChromaDB 召回 MySQL 指定的 active document versions。"""
+    """从 pgvector 召回 Gateway 指定的 active document versions。"""
     if not active_versions:
         return []
     embeddings = get_embeddings()
     query_vector = await embeddings.aembed_query(question)
-    return await asyncio.to_thread(
-        query_active_versions,
+    repo = get_pgvector_repository(settings)
+    space_id = resolve_embedding_space_id(len(query_vector), current_settings=settings)
+    return await repo.query_active_versions(
         kb_id,
         query_vector,
         active_versions,
         recall_k,
+        space_id=space_id,
     )
 
 

@@ -22,6 +22,7 @@ class EmbeddingBuildResponse(BaseModel):
     document_id: str
     chunk_count: int         # 生成的切片数量
     status: str              # success | failed
+    space_id: Optional[str] = None
     chunks: list["ChunkMetadata"] = []
     entities: list["GraphEntity"] = []
     relations: list["GraphRelation"] = []

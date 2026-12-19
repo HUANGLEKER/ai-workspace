@@ -1,6 +1,6 @@
 """文档嵌入管道。
 
-流程：从 MinIO 下载文档原文，解析并切片，写入 ChromaDB 向量索引；
+流程：从 MinIO 下载文档原文，解析并切片，写入 pgvector 向量索引；
 同时写入 MeiliSearch 关键词索引，供 Hybrid Search 召回融合使用。
 """
 import logging
@@ -9,7 +9,6 @@ import os
 import re
 import tempfile
 import uuid
-from typing import Any
 
 from langchain_community.document_loaders import Docx2txtLoader, PyPDFLoader, TextLoader
 from langchain_core.document_loaders import BaseLoader
@@ -22,10 +21,15 @@ from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation
 from app.ocr.service import build_ocr_segments
-from app.vectorstore.chroma_client import get_or_create_collection
 from app.vectorstore.meili_client import (
     MeiliChunk,
     upsert_chunks,
+)
+from app.vectorstore.pgvector_repository import (
+    ChunkRecord,
+    get_pgvector_repository,
+    resolve_embedding_provider,
+    resolve_embedding_space_id,
 )
 
 # 每批嵌入/写入的切片数，在内存占用与请求次数之间取平衡。
@@ -243,15 +247,9 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     if not chunk_metas:
         raise ValueError("文档未生成可用切片，请检查文件内容和 OCR 结果")
 
-    collection = get_or_create_collection(req.kb_id)
-    # A build never deletes a version. Only fenced Gateway GC can retire it.
-    fencing_meta = {
-        "kb_id": req.kb_id,
-        "document_id": req.document_id,
-        "content_version": req.content_version,
-        "operation_id": req.operation_id,
-        "fencing_token": req.fencing_token,
-    }
+    pg_repo = get_pgvector_repository(settings)
+    resolved_space_id: str | None = None
+    embedding_provider = resolve_embedding_provider(settings)
 
     total = 0
     all_entities: dict[str, GraphEntity] = {}
@@ -262,9 +260,8 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         # 因此按 segment 重新切出的原文保存在 metadata["chunk_content"]。
         texts_batch = [str(chunk.metadata.get("chunk_content") or chunk.quote) for chunk in batch]
         vectors = await embeddings.aembed_documents(texts_batch)
-        ids = [chunk.chunk_id for chunk in batch]
-        metas: list[dict[str, Any]] = []
-        for chunk in batch:
+        pg_records: list[ChunkRecord] = []
+        for idx, chunk in enumerate(batch):
             entities = [str(entity) for entity in chunk.metadata.get("entities") or []]
             relations = [dict(relation) for relation in chunk.metadata.get("relations") or []]
             for entity in entities:
@@ -298,8 +295,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                         },
                     ),
                 )
-            raw_meta = {
-                **fencing_meta,
+            pg_meta = {
                 "file_name": req.file_name,
                 "chunk_index": chunk.chunk_index,
                 "chunk_id": chunk.chunk_id,
@@ -311,11 +307,36 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                 "token_count": chunk.token_count,
                 "quote": chunk.quote,
                 "source_kind": chunk.source_kind,
-                "entities": ",".join(entities),
-                "relations": ";".join(f"{r.get('source')}->{r.get('target')}:{r.get('relation_type', 'co_occurs')}" for r in relations),
+                "entities": entities,
+                "relations": relations,
             }
-            metas.append({key: value for key, value in raw_meta.items() if value is not None})
-        collection.upsert(ids=ids, documents=texts_batch, embeddings=vectors, metadatas=metas)  # type: ignore
+            pg_records.append(
+                ChunkRecord(
+                    chunk_index=chunk.chunk_index,
+                    chunk_id=chunk.chunk_id,
+                    content=texts_batch[idx],
+                    embedding=vectors[idx],
+                    metadata={key: value for key, value in pg_meta.items() if value is not None},
+                )
+            )
+        if resolved_space_id is None and vectors:
+            resolved_space_id = resolve_embedding_space_id(
+                len(vectors[0]),
+                current_settings=settings,
+                provider=embedding_provider,
+            )
+        await pg_repo.upsert_chunks(
+            space_id=resolved_space_id or "",
+            provider=embedding_provider,
+            model=settings.embedding_model,
+            kb_id=req.kb_id,
+            document_id=req.document_id,
+            content_version=req.content_version,
+            operation_id=req.operation_id,
+            fencing_token=req.fencing_token,
+            chunks=pg_records,
+            preprocessing_version=settings.pgvector_preprocessing_version,
+        )
 
         # 同步写入关键词索引；失败时降级为纯向量检索。
         keyword_chunks = [
@@ -356,6 +377,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
         document_id=req.document_id,
         chunk_count=total,
         status="success",
+        space_id=resolved_space_id,
         chunks=public_chunks,
         entities=list(all_entities.values()),
         relations=list(all_relations.values()),

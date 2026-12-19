@@ -183,32 +183,43 @@ class ReviewRuntimeRegressionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"completion_tokens": null', joined)
         self.assertIn('"total_tokens": null', joined)
 
-    def test_chroma_query_sources_and_rrf_preserve_entities_and_relations(self):
+    async def test_pgvector_query_sources_and_rrf_preserve_entities_and_relations(self):
         from unittest.mock import MagicMock
-        from app.vectorstore.chroma_client import query_active_versions
+        from app.vectorstore.pgvector_repository import PgVectorRepository
         from app.rag.graph import _rrf_fuse
         from app.models.rag import SourceDocument
 
-        collection = MagicMock()
-        collection.query.return_value = {
-            "documents": [["obsolete", "chunk body"]],
-            "metadatas": [[{
-                "document_id": "d1",
-                "content_version": 1,
-                "chunk_id": "c1",
-                "entities": "obsolete",
-            }, {
-                "document_id": "d1",
-                "content_version": 2,
-                "file_name": "a.md",
-                "chunk_id": "c1",
-                "entities": "Alice, Bob",
-                "relations": "Alice->Bob:knows",
-            }]],
-            "distances": [[0.01, 0.1]],
-        }
-        with patch("app.vectorstore.chroma_client.get_collection_if_exists", return_value=collection):
-            sources = query_active_versions("kb1", [0.1, 0.2], {"d1": 2}, top_k=2)
+        repo = PgVectorRepository("postgresql://u:p@h/db")
+        cur = MagicMock()
+        cur.execute = AsyncMock()
+        cur.fetchall = AsyncMock(
+            return_value=[
+                (
+                    "d1",
+                    "c1",
+                    "chunk body",
+                    {
+                        "file_name": "a.md",
+                        "entities": ["Alice", "Bob"],
+                        "relations": [{"source": "Alice", "target": "Bob", "relation_type": "knows"}],
+                    },
+                    0.1,
+                )
+            ]
+        )
+        cur_cm = MagicMock()
+        cur_cm.__aenter__ = AsyncMock(return_value=cur)
+        cur_cm.__aexit__ = AsyncMock(return_value=False)
+        conn = MagicMock()
+        conn.cursor.return_value = cur_cm
+        conn_cm = MagicMock()
+        conn_cm.__aenter__ = AsyncMock(return_value=conn)
+        conn_cm.__aexit__ = AsyncMock(return_value=False)
+        pool = MagicMock()
+        pool.connection.return_value = conn_cm
+        repo._pool = pool
+
+        sources = await repo.query_active_versions("kb1", [0.1, 0.2], {"d1": 2}, top_k=2, space_id="s1")
         self.assertEqual([s.content for s in sources], ["chunk body"])
         self.assertEqual(sources[0].entities, ["Alice", "Bob"])
         self.assertEqual(sources[0].relations, [{"source": "Alice", "target": "Bob", "relation_type": "knows"}])

@@ -1,5 +1,6 @@
 """SSE 流式工具。"""
 import asyncio
+from contextlib import suppress
 from typing import AsyncIterator
 
 
@@ -12,17 +13,39 @@ async def with_keepalive(source: AsyncIterator[str], interval: float = 15.0) -> 
 
     实现：用 shield 保护底层 __anext__ 任务不被 wait_for 超时取消；
     超时则发一帧 keepalive 后继续等待同一个任务。
+    在客户端断连、CancelledError、异常或正常结束时，finally 中显式取消并等待
+    未完成的底层任务，同时关闭源异步生成器，避免泄漏上游 LLM 请求与计费。
     """
     ait = source.__aiter__()
-    while True:
-        task = asyncio.ensure_future(ait.__anext__())
+    task: asyncio.Task[str] | None = None
+    try:
         while True:
-            try:
-                item = await asyncio.wait_for(asyncio.shield(task), interval)
-            except asyncio.TimeoutError:
-                yield ": keepalive\n\n"
-                continue
-            except StopAsyncIteration:
-                return
-            break
-        yield item
+            task = asyncio.ensure_future(ait.__anext__())
+            while True:
+                try:
+                    item = await asyncio.wait_for(asyncio.shield(task), interval)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                except StopAsyncIteration:
+                    task = None
+                    return
+                except BaseException:
+                    # 业务异常或外层取消直接交给 finally 回收未完成 task 与源生成器
+                    raise
+                break
+            task = None
+            yield item
+    finally:
+        if task is not None:
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await task
+            elif not task.cancelled():
+                # 读取已完成任务的异常，避免触发 "Task exception was never retrieved"
+                task.exception()
+        aclose = getattr(ait, "aclose", None)
+        if aclose is not None:
+            with suppress(asyncio.CancelledError, Exception):
+                await aclose()

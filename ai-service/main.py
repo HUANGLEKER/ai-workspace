@@ -4,6 +4,7 @@
 并暴露健康检查端点。该服务由 Go 网关通过 HTTPS/mTLS 内部调用，
 统一处理所有 LLM 相关交互（Chat / RAG / Embedding / Agent / Workflow）。
 """
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, Request
@@ -20,10 +21,22 @@ setup_logging()
 
 logger = logging.getLogger("ai-service")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    from app.vectorstore.pgvector_repository import close_pgvector_pool, open_pgvector_pool
+
+    await open_pgvector_pool(settings)
+    try:
+        yield
+    finally:
+        await close_pgvector_pool()
+
+
 app = FastAPI(
     title="AI Workspace Service",
     description="FastAPI AI Service — Chat / RAG / Embedding / Agent / Workflow",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # 分布式链路追踪（OpenTelemetry）：续接 Go 网关透传的 traceparent，串联全链路。
@@ -83,7 +96,7 @@ async def live_health():
 
 @app.get("/health/ready", tags=["Health"])
 async def ready_health():
-    ready, reason = health.runtime_ready()
+    ready, reason = await health.runtime_ready_async()
     if not ready:
         logger.warning("Runtime readiness check failed: %s", reason)
         return JSONResponse(

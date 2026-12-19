@@ -56,16 +56,12 @@ class Settings(BaseSettings):
         """Embedding Base 未单独配置时回退到 Chat LLM Base。"""
         return self.embedding_api_base or self.llm_api_base
 
-    # Redis：AI 服务使用 DB 1，Go 后端使用 DB 0，避免键空间冲突。
-    redis_host: str = "localhost"
-    redis_port: int = 6379
-    redis_password: str = ""
-    redis_db: int = 1
-
-    # ChromaDB 向量库，集合名由 prefix + kb_id 组成。
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
-    chroma_collection_prefix: str = "ai_workspace"
+    # PostgreSQL 18 + pgvector 1.0.0 连接池与向量空间配置。
+    pgvector_dsn: str = ""
+    pgvector_pool_min_size: int = 2
+    pgvector_pool_max_size: int = 8
+    pgvector_space_id: str = ""
+    pgvector_preprocessing_version: str = "v1"
 
     # MeiliSearch 负责关键词召回，供 Hybrid Search 与 RRF 融合使用。
     meilisearch_url: str = "http://localhost:7700"

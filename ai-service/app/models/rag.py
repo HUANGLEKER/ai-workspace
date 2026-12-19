@@ -41,7 +41,7 @@ class SourceDocument(BaseModel):
     file_name: str
     content: str
     score: float  # 向量相似度、关键词排名分或 RRF 融合分。
-    chunk_id: Optional[str] = None  # 跨 ChromaDB 与 MeiliSearch 对齐同一切片。
+    chunk_id: Optional[str] = None  # 跨 pgvector 与 MeiliSearch 对齐同一切片。
     page_no: Optional[int] = None
     sheet_name: Optional[str] = None
     section_title: Optional[str] = None

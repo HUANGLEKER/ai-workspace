@@ -1,16 +1,4 @@
 import unittest
-
-
-class GlobalMemoryFilterTest(unittest.TestCase):
-    def test_runtime_global_scope_is_union_but_management_is_exact(self):
-        from app.memory.retriever import _where
-        from app.models.memory import MemorySearchRequest
-        req = MemorySearchRequest(user_id=7, query="x", scope_type="chat", scope_id=10, include_global=True)
-        where = _where(req)
-        self.assertIn({"user_id": 7}, where["$and"])
-        self.assertIn({"$or": [{"scope_type": "global"}, {"$and": [{"scope_type": "chat"}, {"scope_id": 10}]}]}, where["$and"])
-        req.include_global = False
-        self.assertIn({"scope_type": "chat"}, _where(req)["$and"])
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -68,19 +56,34 @@ class MemoryExtractorTest(unittest.IsolatedAsyncioTestCase):
 class MemoryRetrieverTest(unittest.IsolatedAsyncioTestCase):
     async def test_build_search_and_delete_use_user_scope_status_filters(self):
         from app.memory.retriever import build_memory, delete_memory, search_memory
-        from app.models.memory import MemoryBuildRequest, MemoryDeleteRequest, MemorySearchRequest
+        from app.models.memory import (
+            MemoryBuildRequest,
+            MemoryDeleteRequest,
+            MemoryReference,
+            MemorySearchRequest,
+        )
 
-        collection = MagicMock()
-        collection.query.return_value = {
-            "ids": [["memory_5"]],
-            "documents": [["用户偏好中文回答。"]],
-            "metadatas": [[{"memory_id": 5, "memory_type": "preference", "scope_type": "chat", "scope_id": 10, "title": "语言偏好"}]],
-            "distances": [[0.2]],
-        }
+        repo = MagicMock()
+        repo.upsert_memory = AsyncMock()
+        repo.delete_memory = AsyncMock(return_value=1)
+        repo.search_memory = AsyncMock(
+            return_value=[
+                MemoryReference(
+                    memory_id=5,
+                    memory_type="preference",
+                    scope_type="chat",
+                    scope_id=10,
+                    title="语言偏好",
+                    content="用户偏好中文回答。",
+                    score=0.8,
+                )
+            ]
+        )
 
-        with patch("app.memory.retriever.get_memory_collection", return_value=collection), patch(
-            "app.memory.retriever.get_embeddings"
-        ) as embeddings:
+        with (
+            patch("app.memory.retriever.get_pgvector_repository", return_value=repo),
+            patch("app.memory.retriever.get_embeddings") as embeddings,
+        ):
             embeddings.return_value.aembed_documents = AsyncMock(return_value=[[0.1, 0.2]])
             embeddings.return_value.aembed_query = AsyncMock(return_value=[0.1, 0.2])
 
@@ -96,17 +99,45 @@ class MemoryRetrieverTest(unittest.IsolatedAsyncioTestCase):
                     status=1,
                 )
             )
-            result = await search_memory(MemorySearchRequest(user_id=1, query="语言", scope_type="chat", scope_id=10))
-            await delete_memory(MemoryDeleteRequest(memory_id=5))
+            result = await search_memory(
+                MemorySearchRequest(
+                    user_id=1,
+                    query="语言",
+                    scope_type="chat",
+                    scope_id=10,
+                    include_global=True,
+                )
+            )
+            await search_memory(
+                MemorySearchRequest(
+                    user_id=1,
+                    query="语言",
+                    scope_type="chat",
+                    scope_id=10,
+                    include_global=False,
+                )
+            )
+            await delete_memory(MemoryDeleteRequest(memory_id=5, user_id=1))
 
-        collection.upsert.assert_called_once()
-        where = collection.query.call_args.kwargs["where"]
-        self.assertEqual(where["$and"][0], {"user_id": 1})
-        self.assertEqual(where["$and"][1], {"status": 1})
-        self.assertIn({"scope_type": "chat"}, where["$and"])
-        self.assertIn({"scope_id": 10}, where["$and"])
+        repo.upsert_memory.assert_awaited_once()
+        upsert_kwargs = repo.upsert_memory.await_args.kwargs
+        self.assertEqual(upsert_kwargs["memory_id"], 5)
+        self.assertEqual(upsert_kwargs["user_id"], 1)
+        self.assertEqual(upsert_kwargs["scope_type"], "chat")
+        self.assertEqual(upsert_kwargs["scope_id"], 10)
+        self.assertEqual(upsert_kwargs["status"], 1)
+
+        first_search = repo.search_memory.await_args_list[0].kwargs
+        self.assertEqual(first_search["user_id"], 1)
+        self.assertEqual(first_search["status"], 1)
+        self.assertEqual(first_search["scope_type"], "chat")
+        self.assertEqual(first_search["scope_id"], 10)
+        self.assertTrue(first_search["include_global"])
+
+        second_search = repo.search_memory.await_args_list[1].kwargs
+        self.assertFalse(second_search["include_global"])
         self.assertEqual(result.memories[0].memory_id, 5)
-        collection.delete.assert_called_once_with(ids=["memory_5"])
+        repo.delete_memory.assert_awaited_once_with(5, user_id=1)
 
 
 class ContextBuilderTest(unittest.TestCase):
