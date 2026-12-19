@@ -149,3 +149,7 @@ uv run --no-sync python -c "import main; print('routes:', len(main.app.routes), 
 ## 升级后修复
 
 业务库 v2 增加 lower(username) 与 deleted 的唯一索引、usage_daily.unknown_count（NULL 为历史完整性未知），撤销 core_app 对 schema_migrations 的写权限。GORM 生产采用 Warn 和参数化日志。集成测试仅使用专用测试实例的 postgres 维护库创建独立临时库。迁移使用 MIGRATION_DATABASE_DSN，详见部署指南。
+
+## Motion for React 15.0.3
+
+产品栏、桌面二级导航和 SegmentedControl 共用 SelectionIndicator。layoutId 在同一组内稳定且跨组隔离，180ms 标准缓动。动态响应 prefers-reduced-motion，保留静态选中标记。保持原控件的焦点、键盘和 ARIA 语义。

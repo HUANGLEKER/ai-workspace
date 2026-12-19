@@ -1,2 +1,3 @@
 ai-workspace-web/src/** text eol=lf
+*.go text eol=lf
 *.sh text eol=lf

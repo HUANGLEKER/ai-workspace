@@ -243,3 +243,37 @@ test('late creation cannot replace a selected chat', async ({ page }) => {
   await expect(page.getByText('existing history')).toBeVisible()
   expect(sends).toBe(0)
 })
+
+test('selection follows keyboard input and live reduced motion changes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'e2e-token-user'))
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/info')
+      return route.fulfill(jsonOk({ userId: 2, username: 'alice', roles: ['USER'] }))
+    return route.fulfill(jsonOk({ records: [], total: 0 }))
+  })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/memory')
+  const group = page.getByRole('radiogroup', { name: '按作用域筛选' })
+  const radios = group.getByRole('radio')
+  await expect(group.locator('[data-selection]')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  const sample = () =>
+    group.evaluate(async (root) => {
+      const active = root.querySelector<HTMLButtonElement>('[aria-checked=true]')!
+      active.focus()
+      active.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      const positions = new Set<number>()
+      for (let i = 0; i < 20; i++) {
+        await new Promise(requestAnimationFrame)
+        positions.add(Math.round(root.querySelector('[data-selection]')!.getBoundingClientRect().x))
+      }
+      return positions.size
+    })
+  expect(await sample()).toBeGreaterThan(1)
+  await expect(radios.nth(1)).toBeFocused()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(group.locator('[data-selection]')).not.toHaveAttribute('style', /transform/)
+  expect(await sample()).toBe(1)
+  await expect(group.locator('[aria-checked=true] [data-selection]')).toBeVisible()
+})

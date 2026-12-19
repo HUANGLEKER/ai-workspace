@@ -339,9 +339,12 @@ describe('Precision Slate UI Primitives', () => {
     expect(radios).toHaveLength(3)
     expect(radios[0]).toHaveAttribute('aria-checked', 'true')
     expect(radios[0]).toHaveTextContent('全部12')
+    expect(radios[0]?.querySelector('[data-selection]')).toHaveAttribute('aria-hidden', 'true')
     expect(radios[1]).toHaveAttribute('aria-checked', 'false')
 
     fireEvent.click(radios[1])
+    expect(radios[1]?.querySelector('[data-selection]')).toBeInTheDocument()
+    expect(group.querySelectorAll('[data-selection]')).toHaveLength(1)
     expect(radios[1]).toHaveAttribute('aria-checked', 'true')
 
     fireEvent.keyDown(radios[1], { key: 'ArrowRight' })

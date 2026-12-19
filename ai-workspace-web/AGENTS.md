@@ -88,3 +88,7 @@ pnpm run build
 - 中文界面文案与端到端回归：`src/locales/__tests__/user-visible-language.spec.ts`（`pnpm run test:language`）与 `e2e/workspace.spec.ts`（`pnpm exec playwright test`）。
 
 完成前执行类型、Biome、测试、文案检查、构建和 OpenAPI 检查；检查 `nginx.conf` 的 API/SSE 代理。最终说明真实浏览器验证范围、未完成事项和发现的问题。
+
+## Motion for React 15.0.3
+
+产品栏、桌面二级导航和 SegmentedControl 共用 SelectionIndicator。layoutId 在同一组内稳定且跨组隔离，180ms 标准缓动。动态响应 prefers-reduced-motion，保留静态选中标记。保持原控件的焦点、键盘和 ARIA 语义。

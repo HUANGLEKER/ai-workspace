@@ -22,7 +22,7 @@ func TestEvalWorkflowChecksModelsAndRunsSameAuthorizedSnapshot(t *testing.T) {
 	if err := svc.CreateDataset(dataset, userA); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.CreateCase(&model.EvalCase{DatasetID: dataset.ID, Input:"{}", ReferenceAnswer: "ref"}, userA); err != nil {
+	if err := svc.CreateCase(&model.EvalCase{DatasetID: dataset.ID, Input: "{}", ReferenceAnswer: "ref"}, userA); err != nil {
 		t.Fatal(err)
 	}
 	w := &model.Workflow{UserOwnedModel: model.UserOwnedModel{CreateBy: userA}, Model: "original", Enabled: 1, Definition: `{"nodes":[]}`}

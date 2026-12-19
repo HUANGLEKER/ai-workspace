@@ -1,5 +1,6 @@
-import { type KeyboardEvent, useRef } from 'react'
+import { type KeyboardEvent, useId, useRef } from 'react'
 import { cn } from '@/lib/cn'
+import { SelectionIndicator } from './selection-indicator'
 
 export interface SegmentedControlOption<T extends string = string> {
   value: T
@@ -30,6 +31,7 @@ export function SegmentedControl<T extends string = string>({
   className,
 }: SegmentedControlProps<T>) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const indicatorId = useId()
   const activeIndex = options.findIndex((opt) => opt.value === value)
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -81,13 +83,17 @@ export function SegmentedControl<T extends string = string>({
             }}
             onKeyDown={(e) => handleKeyDown(e, index)}
             className={cn(
-              'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border font-medium transition-colors duration-[var(--duration-fast)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--c-focus-ring)]',
+              'relative isolate inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-transparent font-medium transition-colors duration-[var(--duration-fast)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--c-focus-ring)]',
               itemSizeClasses[size],
-              selected
-                ? 'border-line bg-surface-raised text-ink'
-                : 'border-transparent bg-transparent text-ink-muted hover:text-ink',
+              selected ? 'text-ink' : 'text-ink-muted hover:text-ink',
             )}
           >
+            {selected && (
+              <SelectionIndicator
+                id={indicatorId}
+                className="-inset-px -z-10 rounded-[inherit] border border-line bg-surface-raised"
+              />
+            )}
             <span>{option.label}</span>
             {option.count !== undefined ? (
               <span

@@ -15,6 +15,7 @@ import {
   Tooltip,
   TooltipProvider,
 } from '@/components/ui'
+import { SelectionIndicator } from '@/components/ui/selection-indicator'
 import { cn } from '@/lib/cn'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
@@ -37,9 +38,9 @@ function RailDomainLink({ domain, isActive }: { domain: NavDomain; isActive: boo
   return (
     <div className="relative flex w-full items-center justify-center">
       {isActive ? (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-1/2 h-[18px] w-0.5 -translate-y-1/2 rounded-r-full bg-primary"
+        <SelectionIndicator
+          id="product-rail"
+          className="left-0 inset-y-0 my-auto h-[18px] w-0.5 rounded-r-full bg-primary"
         />
       ) : null}
       <Tooltip content={domain.label} side="right">
@@ -174,12 +175,18 @@ export function AppLayout() {
                     to={item.path}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex h-8 items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+                      'relative isolate flex h-8 items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
                       active
-                        ? 'bg-accent text-accent-fg'
+                        ? 'text-accent-fg'
                         : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
                     )}
                   >
+                    {active && (
+                      <SelectionIndicator
+                        id={`domain-${activeDomain.id}`}
+                        className="inset-0 -z-10 rounded-[inherit] bg-accent"
+                      />
+                    )}
                     <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="truncate">{item.title}</span>
                   </Link>

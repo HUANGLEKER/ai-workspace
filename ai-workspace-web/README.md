@@ -65,3 +65,7 @@ Chat/RAG 每个 provider 轮次发送一帧 usage。[conversationRun.ts](src/com
 重新生成依据 replyToMessageId 定位原问题，旧消息无关联或原问题已删除时不可用。收到 message_ids 后确认回退，缺少该帧时从服务端恢复历史。若首个 token 前请求失败且历史刷新也失败，页面保留原有消息。若已收到部分回答，恢复时保留未落库内容并避免重复展示。
 
 Node 26 若内置 localStorage 与 jsdom 冲突，可仅在测试进程设置 NODE_OPTIONS=--no-experimental-webstorage。
+
+## Motion 选中反馈
+
+Web 使用 Motion for React 15.0.3。切换产品域、桌面二级导航或分段筛选时，当前选中标记在 180ms 内移动到新位置。启用系统的减少动态效果偏好后，标记立即切换。实现见 [SelectionIndicator](src/components/ui/selection-indicator.tsx)。

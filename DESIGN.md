@@ -177,6 +177,7 @@ Apply `tabular-nums` unconditionally to all `StatStrip` KPIs, token counts, cost
 - `--duration-fast: 140ms` (hover, border color, focus, icon swap, overlay fade)
 - `--duration-standard: 180ms` (dialog entrance, sheet slide-in, command palette, tab indicator)
 - `--ease-standard: cubic-bezier(0.22, 1, 0.36, 1)`
+- Motion for React 15.0.3 drives shared selection indicators in ProductRail, desktop DomainNav and SegmentedControl. Use a group-specific layoutId, 180ms standard easing and a static indicator under reduced motion.
 - Explicit CSS transition properties only (never `transition-all`).
 - Dialogs and Sheets apply `.ui-overlay-enter`, `.ui-dialog-enter`, `.ui-sheet-enter-left`, and `.ui-sheet-enter-right`; `@media (prefers-reduced-motion: reduce)` collapses all animations/transitions to `0.01ms`.
 
