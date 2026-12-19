@@ -1,6 +1,15 @@
 .venv/
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.idea/
 .env
+tests/
 Dockerfile
 .git/
+AGENTS.md
+CLAUDE.md
+README.md

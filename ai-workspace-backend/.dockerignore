@@ -1,5 +1,9 @@
 bin/
 logs/
+tmp/
 *.exe
+*.test
+coverage.out
+.env
 Dockerfile
 .git/

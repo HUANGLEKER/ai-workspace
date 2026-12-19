@@ -1,37 +1,40 @@
 # AI Workspace 本地基础设施编排。
-# 启动命令：docker-compose -f docker-compose.infra.yml up -d。
+# 启动命令：docker compose -f docker-compose.infra.yml up -d。
 
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: ai-workspace-mysql
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    container_name: ai-workspace-postgres
     ports:
-      - "3306:3306"
+      - "127.0.0.1:5432:5432"
     environment:
-      # Initializes a new mysql-data volume only; for an existing volume this must
-      # match its current root password because changing the variable does not rotate it.
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
-      MYSQL_DATABASE: ai_workspace
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: postgres
+      PG_CORE_MIGRATOR_PASSWORD: ${PG_CORE_MIGRATOR_PASSWORD:?PG_CORE_MIGRATOR_PASSWORD is required}
+      PG_CORE_APP_PASSWORD: ${PG_CORE_APP_PASSWORD:?PG_CORE_APP_PASSWORD is required}
+      PG_VECTOR_MIGRATOR_PASSWORD: ${PG_VECTOR_MIGRATOR_PASSWORD:?PG_VECTOR_MIGRATOR_PASSWORD is required}
+      PG_VECTOR_APP_PASSWORD: ${PG_VECTOR_APP_PASSWORD:?PG_VECTOR_APP_PASSWORD is required}
     volumes:
-      - mysql-data:/var/lib/mysql
-      # 首次初始化数据卷时执行 init.sql，后续重启不会重复导入。
-      - ./database/sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    # 强制 utf8mb4，保证中文和 Emoji 可存储。
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      # PostgreSQL 18 官方镜像使用 /var/lib/postgresql 作为卷根（PGDATA=/var/lib/postgresql/18/docker）。
+      - postgres-data:/var/lib/postgresql
+      # 首次初始化数据卷时创建 workspace_core/workspace_vector 双库、最小权限角色和 vector 扩展。
+      - ./database/sql/postgres-init:/docker-entrypoint-initdb.d:ro
+    shm_size: 256mb
     restart: unless-stopped
     networks:
       - ai-workspace-net
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -uroot"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d workspace_core"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     container_name: ai-workspace-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     # 开启 AOF 持久化，避免宿主机重启后缓存数据全部丢失。
@@ -46,12 +49,13 @@ services:
       retries: 3
 
   minio:
-    image: minio/minio:latest
+    # 固定为当前运行实例 digest（RELEASE.2025-09-07T16-13-09Z）。
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     container_name: ai-workspace-minio
     command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9011:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9011:9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
@@ -61,22 +65,11 @@ services:
     networks:
       - ai-workspace-net
 
-  chroma:
-    image: chromadb/chroma:latest
-    container_name: ai-workspace-chroma
-    ports:
-      - "8000:8000"
-    volumes:
-      - chroma-data:/chroma/chroma
-    restart: unless-stopped
-    networks:
-      - ai-workspace-net
-
   meilisearch:
-    image: getmeili/meilisearch:latest
+    image: getmeili/meilisearch:v1.49.0@sha256:bdc7d7e7939911c40d88d6bcd01f9c72c81f7293135916d48bce241569f721bd
     container_name: ai-workspace-meilisearch
     ports:
-      - "7700:7700"
+      - "127.0.0.1:7700:7700"
     environment:
       MEILI_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-}
       MEILI_NO_ANALYTICS: "true"
@@ -88,13 +81,13 @@ services:
       - ai-workspace-net
 
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:5-community@sha256:6e53f4149b9d34177e4f804a6e63b2f0e47d3857cf964cc2b0f0c2c6899536e0
     container_name: ai-workspace-neo4j
     profiles:
       - graph
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     environment:
       NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-neo4j-password}
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
@@ -111,10 +104,9 @@ services:
       retries: 10
 
 volumes:
-  mysql-data:
+  postgres-data:
   redis-data:
   minio-data:
-  chroma-data:
   meili-data:
   neo4j-data:
   neo4j-logs:

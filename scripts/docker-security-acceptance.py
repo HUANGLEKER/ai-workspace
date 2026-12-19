@@ -24,8 +24,16 @@ def command(*args, input=None):
 
 
 def sql(statement):
-    return command("docker", "exec", "-i", "ai-workspace-mysql", "sh", "-c",
-                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -D ai_workspace -N', input=statement)
+    payload = "SET search_path TO core;\n" + statement
+    return command(
+        "docker", "exec", "-i", "ai-workspace-postgres", "sh", "-c",
+        'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d workspace_core -Atq',
+        input=payload,
+    )
+
+
+def sql_insert_id(insert_without_semicolon):
+    return int(sql(f"{insert_without_semicolon} RETURNING id;").splitlines()[-1])
 
 
 def encoded(value):
@@ -130,14 +138,14 @@ def browser_acceptance(auth):
         page.goto("http://localhost:3000/chat")
         page.get_by_role("button", name="新建对话", exact=True).wait_for()
         page.get_by_role("button", name="新建对话", exact=True).click()
-        composer = page.get_by_placeholder("输入消息...")
+        composer = page.get_by_placeholder("输入消息")  # 子串匹配，兼容 v3.0 的完整占位文案
         composer.wait_for()
         composer.fill("只回复 OK")
         composer.press("Enter")
         page.get_by_text("OK", exact=True).first.wait_for(timeout=120000)
         page.goto("http://localhost:3000/observability")
         page.get_by_text("调用观测", exact=True).first.wait_for()
-        page.get_by_role("tab", name="调用", exact=True).click()
+        page.get_by_role("tab", name="LLM 调用日志", exact=True).click()
         page.get_by_text("未采集", exact=True).first.wait_for()
         screenshot_dir = Path(tempfile.mkdtemp(prefix="ai-workspace-acceptance-"))
         page.screenshot(path=str(screenshot_dir / "observability-desktop.png"), full_page=True)
@@ -158,7 +166,7 @@ def main():
     try:
         for index in range(2):
             username = "review_" + uuid.uuid4().hex[:16]
-            user_id = int(sql(f"INSERT INTO sys_user(username,password,nickname,status,auth_epoch,create_time,update_time) VALUES('{username}','disabled-test-password','review acceptance',1,1,NOW(),NOW()); SELECT LAST_INSERT_ID();"))
+            user_id = sql_insert_id(f"INSERT INTO sys_user(username,password,nickname,status,auth_epoch,create_time,update_time) VALUES('{username}','disabled-test-password','review acceptance',1,1,NOW(),NOW())")
             users.append(user_id)
             if index == 0:
                 auth = token(user_id, username, secret)
@@ -172,7 +180,7 @@ def main():
         run_workflow(auth, graph("code", {"expression": "fail.__globals__['__builtins__']"}), expect="FAILED")
         run_workflow(auth, graph("http", {"url": "http://127.0.0.1:8001/health/live", "method": "GET"}), expect="FAILED")
         print("PASS reliable workflow: allowed expression, sandbox escape blocked, loopback HTTP blocked, idempotent acceptance")
-        foreign = int(sql(f"INSERT INTO kb_knowledge_base(kb_name,status,create_by) VALUES('review foreign','ACTIVE',{users[1]}); SELECT LAST_INSERT_ID();"))
+        foreign = sql_insert_id(f"INSERT INTO kb_knowledge_base(kb_name,status,create_by) VALUES('review foreign','ACTIVE',{users[1]})")
         workflow = request("/workflow/add", auth, {"name": "review foreign", "definition": graph("rag", {"kbId": str(foreign)})})
         request(f"/workflow/{workflow['id']}/run", auth, {"input": "test"}, headers={"Idempotency-Key": uuid.uuid4().hex}, expect=403)
         workflow = request("/workflow/add", auth, {"name": "review model", "definition": graph("llm", {"prompt": "OK"}), "model": "missing-review-model"})
