@@ -92,6 +92,11 @@ func TestPostgresBaselineParity(t *testing.T) {
 	pgUpTables := tableNames(t, pgUpPath, createTablePattern)
 	pgDownTables := tableNames(t, pgDownPath, dropTablePattern)
 	pgInitTables := tableNames(t, pgInitPath, createTablePattern)
+	// The migration runner creates its metadata table outside the business DDL.
+	if _, ok := pgInitTables["schema_migrations"]; !ok {
+		t.Fatal("init_postgres.sql: missing migration metadata table")
+	}
+	delete(pgInitTables, "schema_migrations")
 
 	if len(pgUpTables) != 48 || len(pgDownTables) != 48 || len(pgInitTables) != 48 {
 		t.Fatalf("table counts mismatch: pg_up=%d pg_down=%d pg_init=%d (want 48 each)", len(pgUpTables), len(pgDownTables), len(pgInitTables))
@@ -155,6 +160,9 @@ func TestPostgresBaselineParity(t *testing.T) {
 		t.Fatalf("read %s: %v", pgInitPath, err)
 	}
 	pgInit := string(pgInitBytes)
+	if !strings.Contains(pgInit, "INSERT INTO schema_migrations (version, dirty) VALUES (2, false)") {
+		t.Fatal("init_postgres.sql: expected a clean v2 snapshot")
+	}
 	lifecycle := regexp.MustCompile(`(?is)CREATE TABLE kb_lifecycle_task\s*\(.*?\);`).FindString(pgInit)
 	agentRun := regexp.MustCompile(`(?is)CREATE TABLE agent_stream_run\s*\(.*?\);`).FindString(pgInit)
 	if !strings.Contains(lifecycle, "lease_owner") || !strings.Contains(lifecycle, "lease_until") {
