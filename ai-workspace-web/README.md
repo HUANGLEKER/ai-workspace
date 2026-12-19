@@ -69,3 +69,7 @@ Node 26 若内置 localStorage 与 jsdom 冲突，可仅在测试进程设置 NO
 ## Motion 选中反馈
 
 Web 使用 Motion for React 15.0.3。切换产品域、桌面二级导航或分段筛选时，当前选中标记在 180ms 内移动到新位置。启用系统的减少动态效果偏好后，标记立即切换。实现见 [SelectionIndicator](src/components/ui/selection-indicator.tsx)。
+
+## 登录滑块验证
+
+拼图和滑轨按背景图原始像素换算，起点取 tileX，纵向位置取 tileY。一次性 captchaToken 随登录请求消费，密码错误后自动换题，重新验证后再提交。

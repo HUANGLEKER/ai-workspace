@@ -44,7 +44,7 @@ export function LoginPage() {
   const cycleTheme = useThemeStore((s) => s.cycle)
 
   const [errorMsg, setErrorMsg] = useState('')
-  const [needCaptcha, setNeedCaptcha] = useState(false)
+  const [captchaRound, setCaptchaRound] = useState(0)
   const [captchaToken, setCaptchaToken] = useState('')
   const [showPassword, setShowPassword] = useState(false)
 
@@ -68,7 +68,7 @@ export function LoginPage() {
 
   async function onSubmit(values: LoginFormValues) {
     setErrorMsg('')
-    if (needCaptcha && !captchaToken) {
+    if (captchaRound > 0 && !captchaToken) {
       setErrorMsg('请先完成滑块安全验证')
       return
     }
@@ -84,8 +84,9 @@ export function LoginPage() {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : ''
       const msg = getErrorMessage(err, '登录失败，请检查账号和密码')
-      if (/captcha|验证/i.test(rawMsg)) {
-        setNeedCaptcha(true)
+      // Gateway consumes the pass token before checking the password.
+      if (captchaToken || /captcha|验证/i.test(rawMsg)) {
+        setCaptchaRound((round) => round + 1)
         setCaptchaToken('')
       }
       setErrorMsg(msg)
@@ -192,9 +193,13 @@ export function LoginPage() {
                 </div>
               </FormField>
 
-              {needCaptcha ? (
+              {captchaRound > 0 ? (
                 <div className="flex justify-center pt-1">
-                  <SlideCaptcha onVerified={handleCaptchaVerified} onReset={handleCaptchaReset} />
+                  <SlideCaptcha
+                    key={captchaRound}
+                    onVerified={handleCaptchaVerified}
+                    onReset={handleCaptchaReset}
+                  />
                 </div>
               ) : null}
 

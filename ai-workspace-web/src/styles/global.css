@@ -498,3 +498,26 @@ body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+.captcha-range {
+  appearance: none;
+  height: 32px;
+  background:
+    linear-gradient(var(--c-line-strong), var(--c-line-strong)) center / 100% 4px no-repeat;
+}
+
+.captcha-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--c-primary);
+}
+
+.captcha-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c-primary);
+}

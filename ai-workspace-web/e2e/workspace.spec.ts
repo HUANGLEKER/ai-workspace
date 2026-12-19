@@ -277,3 +277,59 @@ test('selection follows keyboard input and live reduced motion changes', async (
   expect(await sample()).toBe(1)
   await expect(group.locator('[aria-checked=true] [data-selection]')).toBeVisible()
 })
+
+test('wrong password replaces the consumed puzzle and restores its image coordinates', async ({ page }) => {
+  let attempts = 0
+  let puzzles = 0
+  const svg = (w: number, h: number) =>
+    'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="gray"/></svg>`)
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/login')) {
+      attempts++
+      return route.fulfill({ json: { code: 401, message: attempts === 1 ? '请完成滑块验证' : '账号或密码错误' } })
+    }
+    if (path.endsWith('/init'))
+      return route.fulfill(jsonOk({
+        captchaId: String(++puzzles), masterImage: svg(300, 220), tileImage: svg(64, 64),
+        tileX: puzzles === 1 ? 10 : 15, tileY: 125, tileWidth: 64,
+      }))
+    if (path.endsWith('/verify'))
+      return route.fulfill(jsonOk({ success: true, captchaToken: 'test-pass' }))
+    return route.fulfill(jsonOk([]))
+  })
+  await page.goto('/login')
+  await page.getByLabel('用户名').fill('tester')
+  await page.getByLabel('密码').fill('wrong-password')
+  const login = page.getByRole('button', { name: '登录' })
+  await login.click()
+  const slider = page.getByRole('slider')
+  await expect(slider).toBeEnabled()
+  await slider.press('End')
+  await slider.press('Space')
+  await expect(page.getByText('验证通过')).toBeVisible()
+  await login.click()
+  await expect(page.getByText('账号或密码错误')).toBeVisible()
+  await expect(slider).toBeEnabled({ timeout: 3000 })
+  await expect(slider).toHaveValue('15')
+  expect(puzzles).toBe(2)
+  await login.click()
+  await expect(page.getByText('请先完成滑块安全验证')).toBeVisible()
+  expect(attempts).toBe(2)
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 860 })
+    const bg = await page.getByAltText('滑块验证背景').boundingBox()
+    const tile = await page.getByAltText('滑块拼图').boundingBox()
+    if (!bg || !tile) throw new Error('missing puzzle')
+    expect(Math.abs(tile.x - bg.x - bg.width * 15 / 300)).toBeLessThan(1)
+    expect(Math.abs(tile.y - bg.y - bg.height * 125 / 220)).toBeLessThan(1)
+  }
+  const bg = await page.getByAltText('滑块验证背景').boundingBox()
+  const track = await slider.boundingBox()
+  if (!bg || !track) throw new Error('missing puzzle track')
+  const request = page.waitForRequest('**/captcha/slide/verify')
+  await page.mouse.click(bg.x + bg.width * (180 + 32) / 300, track.y + track.height / 2)
+  const payload = (await request).postDataJSON()
+  expect(payload.captchaId).toBe('2')
+  expect(Math.abs(payload.x - 180)).toBeLessThanOrEqual(2)
+})
