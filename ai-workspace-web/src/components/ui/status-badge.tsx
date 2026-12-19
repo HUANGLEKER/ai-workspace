@@ -1,3 +1,4 @@
+import { cn } from '@/lib/cn'
 import { localizeStatus } from '@/locales/zh-CN'
 import { Badge, type BadgeProps } from './badge'
 
@@ -101,7 +102,12 @@ export function StatusBadge({
   const displayLabel = label ?? localizeStatus(normalizedKey)
 
   return (
-    <Badge variant={resolvedVariant} dot={dot} className={className} {...props}>
+    <Badge
+      variant={resolvedVariant}
+      dot={dot}
+      className={cn('whitespace-nowrap shrink-0', className)}
+      {...props}
+    >
       {displayLabel}
     </Badge>
   )

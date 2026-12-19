@@ -1,6 +1,6 @@
-import { cn } from '@/lib/cn'
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
-import { type ReactNode, createContext, useContext } from 'react'
+import { createContext, type ReactNode, useContext } from 'react'
+import { cn } from '@/lib/cn'
 
 const TooltipProviderContext = createContext(false)
 

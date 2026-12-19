@@ -7,22 +7,46 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src'),
+      '@': resolve(import.meta.dirname, 'src'),
     },
   },
   build: {
     chunkSizeWarningLimit: 700,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return
-          if (id.includes('markdown-it') || id.includes('highlight.js') || id.includes('dompurify'))
-            return 'markdown'
-          if (id.includes('@xyflow')) return 'xyflow-vendor'
-          if (id.includes('@tanstack/react-table')) return 'tanstack-table'
-          if (id.includes('@tanstack')) return 'tanstack-vendor'
-          if (id.includes('@radix-ui')) return 'radix-vendor'
-          if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react-vendor'
+        codeSplitting: {
+          groups: [
+            {
+              name: 'markdown',
+              test: /node_modules[\\/](markdown-it|highlight\.js|dompurify)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'xyflow-vendor',
+              test: /node_modules[\\/]@xyflow[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'tanstack-table',
+              test: /node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'tanstack-vendor',
+              test: /node_modules[\\/]@tanstack[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'radix-vendor',
+              test: /node_modules[\\/]@radix-ui[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 20,
+            },
+          ],
         },
       },
     },

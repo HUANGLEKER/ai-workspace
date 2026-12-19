@@ -1,3 +1,4 @@
+import { Play } from 'lucide-react'
 import {
   Button,
   Dialog,
@@ -10,7 +11,6 @@ import {
   InlineAlert,
   Textarea,
 } from '@/components/ui'
-import { Play } from 'lucide-react'
 
 export interface WorkflowRunDialogProps {
   open: boolean

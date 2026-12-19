@@ -1,7 +1,7 @@
-import { Button, Tooltip } from '@/components/ui'
-import { cn } from '@/lib/cn'
 import { Send, Square } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
+import { Button, Tooltip } from '@/components/ui'
+import { cn } from '@/lib/cn'
 
 export interface ConversationComposerProps {
   value: string
@@ -47,7 +47,7 @@ export function ConversationComposer({
     <div className="shrink-0 border-t border-line bg-surface px-4 py-3 sm:px-6">
       <div
         className={cn(
-          'mx-auto max-w-[760px] rounded-[var(--radius-panel)] border border-line bg-surface transition-colors duration-[var(--duration-fast)]',
+          'mx-auto max-w-[740px] rounded-[var(--radius-panel)] border border-line bg-surface transition-colors duration-[var(--duration-fast)]',
           'hover:border-line-strong focus-within:border-[var(--c-focus-ring)] focus-within:ring-2 focus-within:ring-[var(--c-focus-ring)]/15',
           disabled && 'opacity-70',
         )}

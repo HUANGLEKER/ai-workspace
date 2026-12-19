@@ -1,6 +1,6 @@
-import { cn } from '@/lib/cn'
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/cn'
 
 export type InlineAlertVariant = 'info' | 'warning' | 'danger' | 'success'
 

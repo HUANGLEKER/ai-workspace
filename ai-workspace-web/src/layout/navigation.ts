@@ -25,7 +25,19 @@ export interface NavItem {
   title: string
   icon: LucideIcon
   admin?: boolean
+  /**
+   * 满屏分栏工作区（如知识库问答）在 `lg+` 隐藏左侧 212px `DomainNav`，
+   * 改为在 `GlobalHeader` 内联呈现同域子标签，避免三栏左侧挤压。
+   */
+  compactHeaderSubNav?: boolean
+  /**
+   * 页面自身渲染专属 Studio 顶栏与主标题（如 `/workflow` 的 `工作流编排`）时，
+   * 在 `GlobalHeader` 仅显示轻量上下文面包屑，避免标题重复。
+   */
+  suppressHeaderTitle?: boolean
 }
+
+export type NavDomainPlacement = 'main' | 'bottom'
 
 export type DomainId =
   | 'home'
@@ -44,6 +56,7 @@ export interface NavDomain {
   label: string
   icon: LucideIcon
   admin?: boolean
+  placement?: NavDomainPlacement
   items: NavItem[]
 }
 
@@ -67,7 +80,12 @@ export const navDomains: NavDomain[] = [
     items: [
       { path: '/knowledge/base', title: '知识库', icon: BookOpen },
       { path: '/knowledge/document', title: '文档管理', icon: FileSearch },
-      { path: '/knowledge/rag', title: '知识库问答', icon: MessageSquare },
+      {
+        path: '/knowledge/rag',
+        title: '知识库问答',
+        icon: MessageSquare,
+        compactHeaderSubNav: true,
+      },
     ],
   },
   {
@@ -89,7 +107,7 @@ export const navDomains: NavDomain[] = [
     id: 'workflow',
     label: '工作流',
     icon: Workflow,
-    items: [{ path: '/workflow', title: '工作流编排', icon: Workflow }],
+    items: [{ path: '/workflow', title: '工作流编排', icon: Workflow, suppressHeaderTitle: true }],
   },
   {
     id: 'evaluation',
@@ -126,6 +144,7 @@ export const navDomains: NavDomain[] = [
     label: '系统',
     icon: Boxes,
     admin: true,
+    placement: 'bottom',
     items: [
       { path: '/system/user', title: '用户管理', icon: Users },
       { path: '/system/model', title: '模型管理', icon: Boxes },
@@ -149,3 +168,21 @@ export const getActiveDomain = (currentPath: string, isAdmin = false) =>
   getVisibleDomains(isAdmin).find((domain) =>
     domain.items.some((item) => isNavItemActive(currentPath, item.path)),
   )
+
+export const getActiveNavItem = (currentPath: string, isAdmin = false): NavItem | undefined =>
+  getActiveDomain(currentPath, isAdmin)?.items.find((item) =>
+    isNavItemActive(currentPath, item.path),
+  )
+
+export const partitionDomainsByPlacement = (domains: NavDomain[]) => {
+  const main: NavDomain[] = []
+  const bottom: NavDomain[] = []
+  for (const domain of domains) {
+    if (domain.placement === 'bottom') {
+      bottom.push(domain)
+    } else {
+      main.push(domain)
+    }
+  }
+  return { main, bottom }
+}

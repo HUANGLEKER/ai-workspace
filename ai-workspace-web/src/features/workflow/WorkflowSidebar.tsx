@@ -1,3 +1,5 @@
+import { GitBranch, Search, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { Workflow } from '@/api/workflow'
 import {
   EmptyState,
@@ -12,8 +14,7 @@ import {
   Tooltip,
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
-import { GitBranch, Search, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { appShell } from '@/styles/design'
 
 export interface WorkflowSidebarProps {
   workflows: Workflow[]
@@ -44,13 +45,17 @@ export function WorkflowSidebar({
 }: WorkflowSidebarProps) {
   const [keyword, setKeyword] = useState('')
   const trimmed = keyword.trim().toLowerCase()
-  const filtered = trimmed
-    ? workflows.filter(
-        (wf) =>
-          wf.name.toLowerCase().includes(trimmed) ||
-          (wf.description ?? '').toLowerCase().includes(trimmed),
-      )
-    : workflows
+  const filtered = useMemo(
+    () =>
+      trimmed
+        ? workflows.filter(
+            (wf) =>
+              wf.name.toLowerCase().includes(trimmed) ||
+              (wf.description ?? '').toLowerCase().includes(trimmed),
+          )
+        : workflows,
+    [workflows, trimmed],
+  )
 
   function handleSelectWorkflow(wf: Workflow) {
     onSelect(wf)
@@ -139,7 +144,7 @@ export function WorkflowSidebar({
                       <button
                         type="button"
                         aria-label={`删除工作流 ${wf.name}`}
-                        className="shrink-0 cursor-pointer rounded-[var(--radius-sm)] p-1 text-ink-muted opacity-0 transition-opacity hover:bg-danger-bg hover:text-danger group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                        className="shrink-0 cursor-pointer rounded-[var(--radius-sm)] p-1 text-ink-muted opacity-0 transition-opacity hover:bg-danger-bg hover:text-danger focus-visible:text-danger group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-lg:opacity-100 [@media(hover:none)]:opacity-100"
                         onClick={() => onRequestDelete(wf)}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -160,7 +165,10 @@ export function WorkflowSidebar({
       {desktopOpen ? (
         <aside
           aria-label="工作流列表"
-          className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface-subtle/50 lg:flex"
+          className={cn(
+            'hidden shrink-0 flex-col border-r border-line bg-surface-subtle/50 lg:flex',
+            appShell.workflowSidebar,
+          )}
         >
           {listContent}
         </aside>

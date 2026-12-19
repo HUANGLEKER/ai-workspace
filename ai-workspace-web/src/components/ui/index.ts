@@ -1,5 +1,5 @@
-export { Badge, badgeVariants, type BadgeProps } from './badge'
-export { Button, buttonVariants, type ButtonProps } from './button'
+export { Badge, type BadgeProps, badgeVariants } from './badge'
+export { Button, type ButtonProps, buttonVariants } from './button'
 export {
   Card,
   CardContent,
@@ -33,12 +33,17 @@ export {
   type PageHeaderProps,
   PageShell,
   type PageShellProps,
-  StatStrip,
   type StatItem,
+  StatStrip,
   type StatStripProps,
 } from './page-shell'
 export { PageToolbar, type PageToolbarProps } from './page-toolbar'
 export { PromptDialog, type PromptDialogProps } from './prompt-dialog'
+export {
+  SegmentedControl,
+  type SegmentedControlOption,
+  type SegmentedControlProps,
+} from './segmented-control'
 export { Select, type SelectProps } from './select'
 export {
   Sheet,

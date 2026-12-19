@@ -1,27 +1,39 @@
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  redirect,
+} from '@tanstack/react-router'
+import { Compass } from 'lucide-react'
+import { type ComponentType, lazy, Suspense } from 'react'
 import { Button, EmptyState, PageShell, Skeleton, SkeletonCards } from '@/components/ui'
 import { AppLayout } from '@/layout/AppLayout'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { useAuthStore } from '@/stores/auth'
-import {
-  Link,
-  Outlet,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  redirect,
-} from '@tanstack/react-router'
-import { Compass } from 'lucide-react'
-import { type ComponentType, Suspense, lazy } from 'react'
 
 function RouteLoadingSkeleton() {
   return (
-    <PageShell>
-      <div className="space-y-2" aria-busy="true" aria-label="页面加载中">
-        <Skeleton className="h-6 w-40" />
-        <Skeleton className="h-4 w-64" />
-      </div>
-      <SkeletonCards count={3} columns={3} />
-    </PageShell>
+    <div className="min-h-full bg-canvas" role="status" aria-busy="true" aria-label="页面加载中">
+      <PageShell>
+        <div className="flex items-center justify-between gap-4 border-b border-line pb-4">
+          <div className="space-y-2">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-3.5 w-64" />
+          </div>
+          <Skeleton className="h-8 w-24 rounded-[var(--radius-control)]" />
+        </div>
+        <SkeletonCards count={3} columns={3} />
+        <div className="rounded-[var(--radius-panel)] border border-line bg-surface p-4">
+          <div className="space-y-3">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-5/6" />
+          </div>
+        </div>
+      </PageShell>
+    </div>
   )
 }
 
@@ -44,6 +56,7 @@ function NotFoundView() {
 
 function lazyPage(loader: () => Promise<{ default: ComponentType }>) {
   const LazyComp = lazy(loader)
+  // biome-ignore lint/correctness/noComponentHookFactories: each route creates a stable module-level wrapper once at startup
   return function LazyRouteWrapper() {
     return (
       <Suspense fallback={<RouteLoadingSkeleton />}>

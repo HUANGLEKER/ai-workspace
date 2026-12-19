@@ -6,7 +6,7 @@ const listeners = new Set<() => void>()
 export const userEpoch = () => epoch
 export const userSignal = () => controller.signal
 
-// The active Pinia store owns the tab's identity. Reading storage alone could
+// The active Zustand auth store owns the tab's identity. Reading storage alone could
 // silently attach another tab's credentials to an action on the old page.
 export function bindSession(check: (storedToken: string) => boolean) {
   validateSession = check

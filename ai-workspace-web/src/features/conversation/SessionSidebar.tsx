@@ -1,8 +1,22 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import {
+  MessageSquare,
+  MessageSquarePlus,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { type ReactNode, useMemo, useState } from 'react'
 import {
   Button,
   EmptyState,
   ErrorState,
   Input,
+  SegmentedControl,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -13,17 +27,6 @@ import {
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { appShell } from '@/styles/design'
-import {
-  MessageSquare,
-  MessageSquarePlus,
-  Pencil,
-  Pin,
-  Search,
-  Star,
-  Trash2,
-  X,
-} from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
 import type { ConversationSessionItem } from './types'
 
 export interface SessionSidebarProps<T extends ConversationSessionItem> {
@@ -51,6 +54,8 @@ export interface SessionSidebarProps<T extends ConversationSessionItem> {
   onRenameRequest: (session: T) => void
   onDeleteRequest: (session: T) => void
 }
+
+type SessionFilterMode = 'all' | 'favorite'
 
 const SESSION_SKELETON_KEYS = ['s-1', 's-2', 's-3', 's-4', 's-5'] as const
 
@@ -80,12 +85,16 @@ export function SessionSidebar<T extends ConversationSessionItem>({
   onDeleteRequest,
 }: SessionSidebarProps<T>) {
   const [searchQuery, setSearchQuery] = useState('')
+  const [filterMode, setFilterMode] = useState<SessionFilterMode>('all')
+
+  const favoriteCount = useMemo(() => sessions.filter((s) => s.favorite).length, [sessions])
 
   const { pinnedSessions, regularSessions, hasMatches } = useMemo(() => {
+    const scoped = filterMode === 'favorite' ? sessions.filter((s) => s.favorite) : sessions
     const q = searchQuery.trim().toLowerCase()
     const filtered = q
-      ? sessions.filter((s) => (s.title || untitledLabel).toLowerCase().includes(q))
-      : sessions
+      ? scoped.filter((s) => (s.title || untitledLabel).toLowerCase().includes(q))
+      : scoped
 
     const pinned: T[] = []
     const regular: T[] = []
@@ -99,7 +108,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
       regularSessions: regular,
       hasMatches: filtered.length > 0,
     }
-  }, [sessions, searchQuery, untitledLabel])
+  }, [sessions, filterMode, searchQuery, untitledLabel])
 
   function handleSelectSession(session: T) {
     onSelect(session)
@@ -140,7 +149,19 @@ export function SessionSidebar<T extends ConversationSessionItem>({
           </span>
         </button>
 
-        <div className="pointer-events-none flex max-w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 transition-opacity duration-[var(--duration-fast)] max-lg:pointer-events-auto max-lg:max-w-[96px] max-lg:pl-1 max-lg:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:max-w-[96px] [@media(hover:none)]:pl-1 [@media(hover:none)]:opacity-100 group-hover:pointer-events-auto group-hover:max-w-[96px] group-hover:pl-1 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:max-w-[96px] group-focus-within:pl-1 group-focus-within:opacity-100 focus-within:pointer-events-auto focus-within:max-w-[96px] focus-within:pl-1 focus-within:opacity-100">
+        {/* Desktop quick actions: absolute right-aligned opaque overlay prevents title width jump and text bleed */}
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-y-0.5 right-1 z-10 hidden lg:flex items-center gap-0.5 rounded-[var(--radius-sm)] pl-2 pr-0.5 opacity-0 transition-opacity duration-[var(--duration-fast)]',
+            '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+            'group-hover:pointer-events-auto group-hover:opacity-100',
+            'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+            'focus-within:pointer-events-auto focus-within:opacity-100',
+            isActive
+              ? 'bg-accent dark:bg-[color-mix(in_srgb,var(--c-primary)_15%,var(--c-surface))]'
+              : 'bg-surface group-hover:bg-surface-hover group-focus-within:bg-surface-hover',
+          )}
+        >
           <Tooltip content={session.pinned ? '取消置顶' : '置顶会话'}>
             <button
               type="button"
@@ -191,6 +212,70 @@ export function SessionSidebar<T extends ConversationSessionItem>({
             </button>
           </Tooltip>
         </div>
+
+        {/* Mobile / tablet compact overflow menu so long session titles stay readable inside Sheet */}
+        <div className="ml-1 shrink-0 lg:hidden">
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="更多会话操作"
+                className="flex h-6 w-6 items-center justify-center rounded-[var(--radius-sm)] text-ink-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-focus-ring)] cursor-pointer"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                className="z-50 min-w-[144px] rounded-[var(--radius-panel)] border border-line bg-surface-raised p-1 shadow-[var(--shadow-popover)]"
+              >
+                <DropdownMenu.Item
+                  className="flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-ink outline-none transition-colors hover:bg-surface-hover focus:bg-surface-hover cursor-pointer"
+                  onSelect={() => onTogglePin(session)}
+                >
+                  <Pin
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      session.pinned ? 'text-primary-text' : 'text-ink-muted',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>{session.pinned ? '取消置顶' : '置顶会话'}</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className="flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-ink outline-none transition-colors hover:bg-surface-hover focus:bg-surface-hover cursor-pointer"
+                  onSelect={() => onToggleFavorite(session)}
+                >
+                  <Star
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      session.favorite ? 'fill-warning text-warning' : 'text-ink-muted',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>{session.favorite ? '取消收藏' : '收藏会话'}</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className="flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-ink outline-none transition-colors hover:bg-surface-hover focus:bg-surface-hover cursor-pointer"
+                  onSelect={() => onRenameRequest(session)}
+                >
+                  <Pencil className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  <span>重命名会话</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item
+                  className="flex items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-danger outline-none transition-colors hover:bg-danger-bg focus:bg-danger-bg cursor-pointer"
+                  onSelect={() => onDeleteRequest(session)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>删除会话</span>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </div>
       </div>
     )
   }
@@ -223,7 +308,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="搜索会话…"
             aria-label="搜索会话"
-            className="pl-8 pr-7 bg-surface"
+            className="pl-8 pr-7"
           />
           {searchQuery ? (
             <button
@@ -236,6 +321,17 @@ export function SessionSidebar<T extends ConversationSessionItem>({
             </button>
           ) : null}
         </div>
+        <SegmentedControl
+          ariaLabel="筛选会话"
+          size="sm"
+          className="grid w-full grid-cols-2"
+          value={filterMode}
+          onValueChange={setFilterMode}
+          options={[
+            { value: 'all', label: '全部', count: sessions.length },
+            { value: 'favorite', label: '已收藏', count: favoriteCount },
+          ]}
+        />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -243,7 +339,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
           <div className="space-y-1.5 p-1">
             {SESSION_SKELETON_KEYS.map((key) => (
               <div key={key} className="flex items-center gap-2 px-2 py-2">
-                <Skeleton className="h-3.5 w-full bg-surface" />
+                <Skeleton className="h-3.5 w-full" />
               </div>
             ))}
           </div>
@@ -258,12 +354,19 @@ export function SessionSidebar<T extends ConversationSessionItem>({
             title={emptyTitle}
             description={emptyDescription}
           />
+        ) : filterMode === 'favorite' && favoriteCount === 0 && !searchQuery.trim() ? (
+          <EmptyState
+            compact
+            icon={<Star className="h-4 w-4" aria-hidden="true" />}
+            title="暂无收藏会话"
+            description="点击会话操作中的星标即可快速收藏常用对话"
+          />
         ) : !hasMatches ? (
           <EmptyState
             compact
             icon={<Search className="h-4 w-4" aria-hidden="true" />}
             title="未找到匹配的会话"
-            description="请尝试调整搜索关键词"
+            description="请尝试调整筛选条件或搜索关键词"
           />
         ) : (
           <div className="space-y-3">
@@ -281,7 +384,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
               <div className="space-y-0.5">
                 {pinnedSessions.length > 0 ? (
                   <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-ink-muted">
-                    <span>全部对话</span>
+                    <span>{filterMode === 'favorite' ? '收藏对话' : '全部对话'}</span>
                     <span className="tabular-nums">{regularSessions.length}</span>
                   </div>
                 ) : null}
@@ -300,7 +403,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
         <aside
           aria-label={drawerTitle}
           className={cn(
-            'hidden lg:flex shrink-0 flex-col border-r border-line bg-surface-subtle',
+            'hidden lg:flex shrink-0 flex-col border-r border-line bg-surface',
             appShell.sessionSidebar,
           )}
         >
@@ -311,7 +414,7 @@ export function SessionSidebar<T extends ConversationSessionItem>({
       <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
         <SheetContent
           side="left"
-          className="w-[280px] max-w-[85vw] p-0 bg-surface-subtle"
+          className="w-[280px] max-w-[85vw] p-0 bg-surface"
           {...(!drawerDescription ? { 'aria-describedby': undefined } : {})}
         >
           <SheetHeader className="bg-surface py-3">

@@ -1,6 +1,6 @@
+import { AlertCircle, RotateCw } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { localizeRequestError } from '@/locales/zh-CN'
-import { AlertCircle, RotateCw } from 'lucide-react'
 import { Button } from './button'
 
 export interface ErrorStateProps {

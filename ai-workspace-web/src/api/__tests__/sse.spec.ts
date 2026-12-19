@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { streamSSE } from '../sse'
+
 vi.mock('../request', () => ({ default: {} }))
 
 /** 把若干 Uint8Array 块包装成 fetch Response（SSE content-type） */

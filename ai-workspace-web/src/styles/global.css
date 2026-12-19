@@ -1,15 +1,16 @@
 @import "tailwindcss";
-@plugin '@tailwindcss/typography';
+@plugin "@tailwindcss/typography";
 
 /* 暗色模式采用 class 策略：祖先元素带 .dark 时 dark: 变体生效（由 theme store 切换 documentElement）。 */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ── Direction A "Precision Slate" 设计令牌（单一来源）────────────────────
+/* ── v3.0 "Architectural Cobalt Slate" 设计令牌（单一来源）────────────────
  * 所有表面、线条、文字、语义状态色由 CSS 自定义属性驱动，并通过 @theme 暴露为
  * Tailwind CSS v4 工具类（bg-canvas / bg-surface / bg-surface-subtle / border-line 等）。
  * 亮/暗模式在 :root 与 .dark 下同步切换，业务页面禁止使用 raw palette（zinc/violet/slate）。 */
 @theme {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+  --font-sans:
+    "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
@@ -94,25 +95,26 @@
   --hl-var: #0369a1;
 
   /* Geometry, Elevation & Motion */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-control: 8px;
   --radius-panel: 10px;
   --radius-dialog: 12px;
   --shadow-popover: 0 4px 16px -4px rgb(15 23 42 / 0.1), 0 1px 3px rgb(15 23 42 / 0.06);
   --shadow-dialog: 0 16px 40px -12px rgb(15 23 42 / 0.18), 0 2px 6px rgb(15 23 42 / 0.06);
-  --duration-fast: 120ms;
+  --duration-fast: 140ms;
   --duration-standard: 180ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dark {
-  /* Core Surfaces */
-  --c-canvas: #0b0e14;
-  --c-surface: #11151e;
-  --c-surface-subtle: #161b26;
-  --c-surface-raised: #1b2230;
-  --c-surface-hover: #1e2636;
-  --c-overlay: rgb(2 6 14 / 0.68);
+  /* Core Surfaces (v3.0 Deep Stepped Dark) */
+  --c-canvas: #090c12;
+  --c-surface: #121722;
+  --c-surface-subtle: #161c28;
+  --c-surface-raised: #1a2130;
+  --c-surface-hover: #1e2738;
+  --c-overlay: rgb(2 6 14 / 0.72);
 
   /* Hairlines & Ink */
   --c-line: #232b3a;
@@ -152,8 +154,8 @@
   --hl-var: #38bdf8;
 
   /* Elevation */
-  --shadow-popover: 0 8px 24px -4px rgb(0 0 0 / 0.45);
-  --shadow-dialog: 0 24px 56px -12px rgb(0 0 0 / 0.6);
+  --shadow-popover: 0 8px 24px -4px rgb(0 0 0 / 0.5);
+  --shadow-dialog: 0 24px 56px -12px rgb(0 0 0 / 0.65);
 }
 
 html,
@@ -210,11 +212,12 @@ body {
 /* ─── 流式输出光标 ─── */
 .streaming-caret {
   display: inline-block;
-  margin-left: 1px;
-  color: currentColor;
-  font-weight: 600;
-  line-height: 1;
-  transform: translateY(0.06em);
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  border-radius: 1px;
+  background-color: currentColor;
+  vertical-align: -0.15em;
 }
 .streaming-caret--blink {
   animation: streaming-caret-blink 1.05s step-end infinite;
@@ -232,6 +235,58 @@ body {
   100% {
     opacity: 0;
   }
+}
+
+/* ─── 弹窗 / 抽屉 / 遮罩入场动效（遵守 prefers-reduced-motion） ─── */
+@keyframes ui-overlay-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ui-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes ui-sheet-enter-right {
+  from {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes ui-sheet-enter-left {
+  from {
+    opacity: 0.4;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.ui-overlay-enter {
+  animation: ui-overlay-enter var(--duration-fast) var(--ease-standard) both;
+}
+.ui-dialog-enter {
+  animation: ui-dialog-enter var(--duration-standard) var(--ease-standard) both;
+}
+.ui-sheet-enter-right {
+  animation: ui-sheet-enter-right var(--duration-standard) var(--ease-standard) both;
+}
+.ui-sheet-enter-left {
+  animation: ui-sheet-enter-left var(--duration-standard) var(--ease-standard) both;
 }
 
 /* ─── highlight.js 语法高亮（亮/暗双模 AA 语义令牌） ─── */
@@ -280,6 +335,25 @@ body {
   font-weight: 600;
 }
 
+/* ─── Markdown 行内代码胶囊（去除 Tailwind Typography 反引号） ─── */
+.prose :not(pre) > code {
+  padding: 0.125rem 0.375rem;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-xs);
+  background: var(--c-surface-hover);
+  color: var(--c-ink);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  font-weight: 500;
+}
+.dark .prose :not(pre) > code {
+  background: var(--c-surface-raised);
+}
+.prose :not(pre) > code::before,
+.prose :not(pre) > code::after {
+  content: none;
+}
+
 /* ─── Markdown 代码块工具栏（语义令牌 + 1px 细线框架） ─── */
 .prose .code-block {
   margin: 1rem 0;
@@ -320,8 +394,9 @@ body {
   font-weight: 500;
   color: var(--c-ink-muted);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast)
-    var(--ease-standard);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 .prose .code-block__copy:hover {
   background: var(--c-surface-hover);
@@ -366,10 +441,16 @@ body {
   --xy-controls-button-color-hover: var(--c-ink);
   --xy-controls-button-border-color: var(--c-line);
   --xy-minimap-background-color: var(--c-surface);
-  --xy-minimap-mask-background-color: var(--c-overlay);
+  --xy-minimap-mask-background-color: rgb(15 23 42 / 0.08);
+  --xy-minimap-mask-stroke-color: var(--c-line-strong);
+  --xy-minimap-node-color: var(--c-surface-subtle);
   --xy-minimap-node-background-color: var(--c-surface-subtle);
   --xy-minimap-node-stroke-color: var(--c-line-strong);
   --xy-attribution-background-color: var(--c-surface);
+}
+.dark .react-flow {
+  --xy-minimap-mask-background-color: rgb(2 6 14 / 0.45);
+  --xy-minimap-mask-stroke-color: var(--c-line-strong);
 }
 .react-flow__controls {
   border: 1px solid var(--c-line);

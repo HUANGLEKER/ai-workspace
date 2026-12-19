@@ -1,3 +1,7 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import { addModel, deleteModel, pageModels, toggleModelStatus, updateModel } from '@/api/chat'
 import {
   Badge,
@@ -20,11 +24,9 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import type { ChatModel } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { getErrorMessage } from '@/utils/format'
 
 const PROVIDER_PRESETS = [
   { key: 'openai', label: 'OpenAI', defaultUrl: 'https://api.openai.com/v1' },
@@ -39,6 +41,7 @@ export function SystemModelPage() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<ChatModel | null>(null)
   const [deletingModel, setDeletingModel] = useState<ChatModel | null>(null)
@@ -56,8 +59,8 @@ export function SystemModelPage() {
   })
 
   const query = useQuery({
-    queryKey: ['system', 'models', page, keyword],
-    queryFn: () => pageModels({ page, size: 10, modelName: keyword || undefined }),
+    queryKey: ['system', 'models', page, debouncedKeyword],
+    queryFn: () => pageModels({ page, size: 10, modelName: debouncedKeyword || undefined }),
   })
 
   const saveMutation = useMutation({
@@ -105,7 +108,7 @@ export function SystemModelPage() {
     setDialogOpen(true)
   }
 
-  function openEdit(m: ChatModel) {
+  const openEdit = useCallback((m: ChatModel) => {
     setEditing(m)
     setFormErrors({})
     setForm({
@@ -115,7 +118,7 @@ export function SystemModelPage() {
       apiKey: '',
     })
     setDialogOpen(true)
-  }
+  }, [])
 
   function handleSave() {
     const nextErrors: typeof formErrors = {}
@@ -145,90 +148,99 @@ export function SystemModelPage() {
     PROVIDER_PRESETS.find((p) => p.key !== 'custom' && p.key === form.provider.trim().toLowerCase())
       ?.key ?? 'custom'
 
-  const columns: ColumnDef<ChatModel>[] = [
-    {
-      accessorKey: 'modelName',
-      header: '模型标识',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
-      ),
-    },
-    {
-      accessorKey: 'provider',
-      header: 'Provider',
-      cell: ({ row }) => <Badge variant="outline">{row.original.provider || '默认'}</Badge>,
-    },
-    {
-      accessorKey: 'apiUrl',
-      header: 'API URL',
-      cell: ({ row }) => (
-        <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
-          {row.original.apiUrl || '系统默认'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'enabled',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.enabled} />,
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const m = row.original
-        const toggleLabel = m.enabled === 1 ? '停用模型' : '启用模型'
-        return (
-          <div className="flex items-center gap-1">
-            <Tooltip content="编辑模型">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`编辑模型 ${m.modelName}`}
-                onClick={() => openEdit(m)}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            {m.id ? (
-              <>
-                <Tooltip content={toggleLabel}>
-                  <span className="inline-flex">
+  const toggleMutate = toggleMutation.mutate
+  const togglePending = toggleMutation.isPending
+
+  const columns = useMemo<ColumnDef<ChatModel>[]>(
+    () => [
+      {
+        accessorKey: 'modelName',
+        header: '模型标识',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
+        ),
+      },
+      {
+        accessorKey: 'provider',
+        header: 'Provider',
+        cell: ({ row }) => <Badge variant="outline">{row.original.provider || '默认'}</Badge>,
+      },
+      {
+        accessorKey: 'apiUrl',
+        header: 'API URL',
+        cell: ({ row }) => (
+          <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
+            {row.original.apiUrl || '系统默认'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'enabled',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.enabled} />,
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const m = row.original
+          const toggleLabel = m.enabled === 1 ? '停用模型' : '启用模型'
+          return (
+            <div className="flex items-center gap-1">
+              <Tooltip content="编辑模型">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`编辑模型 ${m.modelName}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => openEdit(m)}
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              {m.id ? (
+                <>
+                  <Tooltip content={toggleLabel}>
+                    <span className="inline-flex">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`${toggleLabel} ${m.modelName}`}
+                        className={
+                          m.enabled === 1
+                            ? 'text-ink-muted hover:bg-warning-bg hover:text-warning focus-visible:bg-warning-bg focus-visible:text-warning'
+                            : 'text-ink-muted hover:bg-success-bg hover:text-success focus-visible:bg-success-bg focus-visible:text-success'
+                        }
+                        disabled={togglePending}
+                        onClick={() =>
+                          toggleMutate({ id: m.id!, enabled: m.enabled === 1 ? 0 : 1 })
+                        }
+                      >
+                        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  <Tooltip content="删除模型">
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`${toggleLabel} ${m.modelName}`}
-                      disabled={toggleMutation.isPending}
-                      onClick={() =>
-                        toggleMutation.mutate({ id: m.id!, enabled: m.enabled === 1 ? 0 : 1 })
-                      }
+                      aria-label={`删除模型 ${m.modelName}`}
+                      className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                      onClick={() => setDeletingModel(m)}
                     >
-                      <Power
-                        className={`h-3.5 w-3.5 ${m.enabled === 1 ? 'text-success' : 'text-ink-muted'}`}
-                        aria-hidden="true"
-                      />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip content="删除模型">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`删除模型 ${m.modelName}`}
-                    className="text-danger hover:bg-danger-bg hover:text-danger"
-                    onClick={() => setDeletingModel(m)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              </>
-            ) : null}
-          </div>
-        )
+                  </Tooltip>
+                </>
+              ) : null}
+            </div>
+          )
+        },
       },
-    },
-  ]
+    ],
+    [openEdit, toggleMutate, togglePending],
+  )
 
   return (
     <PageShell>
@@ -278,10 +290,12 @@ export function SystemModelPage() {
         data={query.data?.records ?? []}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, '模型列表加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword ? '未找到匹配模型' : '暂无已配置模型'}
-        emptyDescription={keyword ? '请尝试调整搜索关键词' : '点击右上角「新增模型」添加可用模型'}
+        emptyTitle={debouncedKeyword ? '未找到匹配模型' : '暂无已配置模型'}
+        emptyDescription={
+          debouncedKeyword ? '请尝试调整搜索关键词' : '点击右上角「新增模型」添加可用模型'
+        }
         pagination={{
           page,
           size: 10,

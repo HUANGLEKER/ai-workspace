@@ -1,4 +1,8 @@
-import { type Tool, addTool, deleteTool, listTools, updateTool } from '@/api/tool'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Braces, CheckCircle2, Pencil, Plus, Search, Trash2, XCircle } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
+import { addTool, deleteTool, listTools, type Tool, updateTool } from '@/api/tool'
 import {
   Badge,
   Button,
@@ -15,17 +19,21 @@ import {
   PageHeader,
   PageShell,
   PageToolbar,
+  SegmentedControl,
   Select,
   StatusBadge,
   Textarea,
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { CheckCircle2, Pencil, Plus, Search, Trash2, Wand2, XCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { getErrorMessage } from '@/utils/format'
+
+const TOOL_TYPE_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'http', label: 'HTTP' },
+  { value: 'builtin', label: '内置' },
+] as const
 
 function validateJson(text: string): { valid: boolean; error: string | null } {
   const trimmed = text.trim()
@@ -41,6 +49,7 @@ function validateJson(text: string): { valid: boolean; error: string | null } {
 export function ToolPage() {
   const qc = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [typeFilter, setTypeFilter] = useState<'all' | 'http' | 'builtin'>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Tool | null>(null)
@@ -60,7 +69,7 @@ export function ToolPage() {
 
   const filteredData = useMemo(() => {
     const list = query.data ?? []
-    const kw = keyword.trim().toLowerCase()
+    const kw = debouncedKeyword.trim().toLowerCase()
     return list.filter((item) => {
       const toolType = (item.toolType || 'http').toLowerCase()
       if (typeFilter !== 'all' && toolType !== typeFilter) return false
@@ -71,7 +80,7 @@ export function ToolPage() {
         (item.description || '').toLowerCase().includes(kw)
       )
     })
-  }, [query.data, keyword, typeFilter])
+  }, [query.data, debouncedKeyword, typeFilter])
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -92,8 +101,7 @@ export function ToolPage() {
       toast.success(editing ? '工具已更新' : '工具已创建')
       void qc.invalidateQueries({ queryKey: ['tools'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '保存失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '保存失败')),
   })
 
   const deleteMutation = useMutation({
@@ -103,8 +111,7 @@ export function ToolPage() {
       toast.success('工具已删除')
       void qc.invalidateQueries({ queryKey: ['tools'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '删除失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '删除失败')),
   })
 
   function openCreate() {
@@ -114,7 +121,7 @@ export function ToolPage() {
     setDialogOpen(true)
   }
 
-  function openEdit(t: Tool) {
+  const openEdit = useCallback((t: Tool) => {
     setEditing(t)
     setFormError({})
     setForm({
@@ -125,7 +132,7 @@ export function ToolPage() {
       config: t.config || '{}',
     })
     setDialogOpen(true)
-  }
+  }, [])
 
   function handleSave() {
     const nextErrors: { name?: string; endpoint?: string } = {}
@@ -148,80 +155,84 @@ export function ToolPage() {
     }
   }
 
-  const columns: ColumnDef<Tool>[] = [
-    {
-      accessorKey: 'name',
-      header: '工具名称',
-      cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
-    },
-    {
-      accessorKey: 'toolType',
-      header: '类型',
-      cell: ({ row }) => (
-        <Badge variant="outline">
-          {(row.original.toolType || 'http') === 'builtin' ? '内置' : 'HTTP'}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'endpoint',
-      header: '端点',
-      cell: ({ row }) => (
-        <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
-          {row.original.endpoint || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'enabled',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.enabled ?? 1} />,
-    },
-    {
-      accessorKey: 'description',
-      header: '描述',
-      cell: ({ row }) => (
-        <span className="line-clamp-1 text-xs text-ink-secondary">
-          {row.original.description || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const t = row.original
-        return (
-          <div className="flex items-center gap-1">
-            <Tooltip content="编辑工具">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`编辑工具 ${t.name}`}
-                onClick={() => openEdit(t)}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            {t.id ? (
-              <Tooltip content="删除工具">
+  const columns = useMemo<ColumnDef<Tool>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: '工具名称',
+        cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
+      },
+      {
+        accessorKey: 'toolType',
+        header: '类型',
+        cell: ({ row }) => (
+          <Badge variant="outline">
+            {(row.original.toolType || 'http') === 'builtin' ? '内置' : 'HTTP'}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'endpoint',
+        header: '端点',
+        cell: ({ row }) => (
+          <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
+            {row.original.endpoint || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'enabled',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.enabled ?? 1} />,
+      },
+      {
+        accessorKey: 'description',
+        header: '描述',
+        cell: ({ row }) => (
+          <span className="line-clamp-1 text-xs text-ink-secondary">
+            {row.original.description || '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const t = row.original
+          return (
+            <div className="flex items-center gap-1">
+              <Tooltip content="编辑工具">
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={`删除工具 ${t.name}`}
-                  className="text-danger hover:bg-danger-bg hover:text-danger"
-                  onClick={() => setDeletingTool(t)}
+                  aria-label={`编辑工具 ${t.name}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => openEdit(t)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </Tooltip>
-            ) : null}
-          </div>
-        )
+              {t.id ? (
+                <Tooltip content="删除工具">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除工具 ${t.name}`}
+                    className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                    onClick={() => setDeletingTool(t)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+            </div>
+          )
+        },
       },
-    },
-  ]
+    ],
+    [openEdit],
+  )
 
   return (
     <PageShell>
@@ -254,25 +265,12 @@ export function ToolPage() {
                 className="pl-8"
               />
             </div>
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { key: 'all', label: '全部' },
-                  { key: 'http', label: 'HTTP' },
-                  { key: 'builtin', label: '内置' },
-                ] as const
-              ).map((item) => (
-                <Button
-                  key={item.key}
-                  size="xs"
-                  variant={typeFilter === item.key ? 'secondary' : 'ghost'}
-                  aria-pressed={typeFilter === item.key}
-                  onClick={() => setTypeFilter(item.key)}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="按工具类型筛选"
+              options={TOOL_TYPE_OPTIONS}
+              value={typeFilter}
+              onValueChange={(next) => setTypeFilter(next as 'all' | 'http' | 'builtin')}
+            />
           </>
         }
         right={
@@ -287,11 +285,11 @@ export function ToolPage() {
         data={filteredData}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, '工具列表加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword || typeFilter !== 'all' ? '未找到匹配工具' : '暂无已注册工具'}
+        emptyTitle={debouncedKeyword || typeFilter !== 'all' ? '未找到匹配工具' : '暂无已注册工具'}
         emptyDescription={
-          keyword || typeFilter !== 'all'
+          debouncedKeyword || typeFilter !== 'all'
             ? '请尝试调整筛选条件'
             : '点击右上角「新建工具」注册公网 HTTP 接口供 Agent 调用'
         }
@@ -392,7 +390,7 @@ export function ToolPage() {
                     disabled={!jsonCheck.valid || !form.config.trim()}
                     onClick={formatConfigJson}
                   >
-                    <Wand2 className="h-3 w-3" aria-hidden="true" />
+                    <Braces className="h-3 w-3" aria-hidden="true" />
                     格式化 JSON
                   </Button>
                 </div>

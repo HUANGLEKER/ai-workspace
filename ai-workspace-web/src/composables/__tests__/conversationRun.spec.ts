@@ -1,5 +1,5 @@
-import type { ChatMessage } from '@/types'
 import { expect, it } from 'vitest'
+import type { ChatMessage } from '@/types'
 import {
   bindTurnIds,
   createConversationRun,

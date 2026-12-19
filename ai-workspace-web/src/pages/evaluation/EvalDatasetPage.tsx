@@ -1,8 +1,12 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Plus, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  type EvalCase,
-  type EvalDataset,
   addEvalCase,
   addEvalDataset,
+  type EvalCase,
+  type EvalDataset,
   getEvalCases,
   getEvalDatasets,
 } from '@/api/eval'
@@ -27,21 +31,14 @@ import {
   Textarea,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Plus, Search } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { formatTime, getErrorMessage } from '@/utils/format'
 
 const DATASET_TYPE_META: Record<string, { label: string; variant: BadgeProps['variant'] }> = {
   qa: { label: '问答评测', variant: 'info' },
   rag: { label: 'RAG 检索', variant: 'default' },
   agent: { label: 'Agent 代理', variant: 'warning' },
   workflow: { label: '工作流', variant: 'secondary' },
-}
-
-function getErrorMessage(err: unknown, fallback = '操作失败'): string {
-  return err instanceof Error ? localizeRequestError(err.message) : fallback
 }
 
 function parseTags(raw?: string): string[] {
@@ -64,20 +61,11 @@ function parseTags(raw?: string): string[] {
     .filter(Boolean)
 }
 
-function formatTime(value?: number | string): string {
-  if (!value) return '—'
-  if (typeof value === 'string') return value
-  const ms = value < 1e12 ? value * 1000 : value
-  const d = new Date(ms)
-  if (Number.isNaN(d.getTime())) return '—'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 export function EvalDatasetPage() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [casePage, setCasePage] = useState(1)
   const [selectedDatasetId, setSelectedDatasetId] = useState<number | undefined>()
 
@@ -94,8 +82,9 @@ export function EvalDatasetPage() {
   const [caseInputError, setCaseInputError] = useState<string | null>(null)
 
   const datasetsQuery = useQuery({
-    queryKey: ['eval', 'datasets', page, keyword],
-    queryFn: () => getEvalDatasets({ page, size: 10, keyword: keyword.trim() || undefined }),
+    queryKey: ['eval', 'datasets', page, debouncedKeyword],
+    queryFn: () =>
+      getEvalDatasets({ page, size: 10, keyword: debouncedKeyword.trim() || undefined }),
   })
 
   const datasetRecords = datasetsQuery.data?.records ?? []
@@ -105,7 +94,7 @@ export function EvalDatasetPage() {
       : datasetRecords[0]?.id
   const selectedDataset = datasetRecords.find((d) => d.id === effectiveDatasetId)
 
-  const caseScopeKey = `${effectiveDatasetId ?? ''}:${page}:${keyword}`
+  const caseScopeKey = `${effectiveDatasetId ?? ''}:${page}:${debouncedKeyword}`
   const prevCaseScopeRef = useRef(caseScopeKey)
   useEffect(() => {
     if (prevCaseScopeRef.current !== caseScopeKey) {
@@ -191,116 +180,122 @@ export function EvalDatasetPage() {
     addCaseMutation.mutate()
   }
 
-  const dsColumns: ColumnDef<EvalDataset>[] = [
-    {
-      accessorKey: 'id',
-      header: 'ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted tabular-nums">#{row.original.id}</span>
-      ),
-    },
-    {
-      accessorKey: 'name',
-      header: '数据集名称',
-      cell: ({ row }) => {
-        const isSelected = row.original.id === effectiveDatasetId
-        return (
-          <div className="flex items-center gap-2">
-            <span
-              className={isSelected ? 'font-semibold text-primary-text' : 'font-medium text-ink'}
-            >
-              {row.original.name}
-            </span>
-            {isSelected ? <Badge variant="default">当前查看</Badge> : null}
-          </div>
-        )
+  const dsColumns = useMemo<ColumnDef<EvalDataset>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: 'ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted tabular-nums">#{row.original.id}</span>
+        ),
       },
-    },
-    {
-      accessorKey: 'datasetType',
-      header: '类型',
-      cell: ({ row }) => {
-        const meta = DATASET_TYPE_META[row.original.datasetType]
-        return (
-          <Badge variant={meta?.variant ?? 'outline'}>
-            {meta?.label ?? row.original.datasetType}
-          </Badge>
-        )
+      {
+        accessorKey: 'name',
+        header: '数据集名称',
+        cell: ({ row }) => {
+          const isSelected = row.original.id === effectiveDatasetId
+          return (
+            <div className="flex items-center gap-2">
+              <span
+                className={isSelected ? 'font-semibold text-accent-fg' : 'font-medium text-ink'}
+              >
+                {row.original.name}
+              </span>
+              {isSelected ? <Badge variant="default">当前查看</Badge> : null}
+            </div>
+          )
+        },
       },
-    },
-    {
-      accessorKey: 'description',
-      header: '描述',
-      cell: ({ row }) => (
-        <span className="line-clamp-1 text-xs text-ink-muted">
-          {row.original.description || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '创建时间',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted tabular-nums">
-          {formatTime(row.original.createTime)}
-        </span>
-      ),
-    },
-  ]
+      {
+        accessorKey: 'datasetType',
+        header: '类型',
+        cell: ({ row }) => {
+          const meta = DATASET_TYPE_META[row.original.datasetType]
+          return (
+            <Badge variant={meta?.variant ?? 'outline'}>
+              {meta?.label ?? row.original.datasetType}
+            </Badge>
+          )
+        },
+      },
+      {
+        accessorKey: 'description',
+        header: '描述',
+        cell: ({ row }) => (
+          <span className="line-clamp-1 text-xs text-ink-muted">
+            {row.original.description || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '创建时间',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+    ],
+    [effectiveDatasetId],
+  )
 
-  const caseColumns: ColumnDef<EvalCase>[] = [
-    {
-      accessorKey: 'id',
-      header: '样本 ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted tabular-nums">#{row.original.id}</span>
-      ),
-    },
-    {
-      accessorKey: 'input',
-      header: '输入内容',
-      cell: ({ row }) => (
-        <span className="line-clamp-2 max-w-md text-xs leading-5 text-ink">
-          {row.original.input}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'expectedOutput',
-      header: '期望输出',
-      cell: ({ row }) => (
-        <span className="line-clamp-2 max-w-sm text-xs leading-5 text-ink-muted">
-          {row.original.expectedOutput || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'referenceAnswer',
-      header: '参考答案',
-      cell: ({ row }) => (
-        <span className="line-clamp-2 max-w-sm text-xs leading-5 text-ink-muted">
-          {row.original.referenceAnswer || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'tags',
-      header: '标签',
-      cell: ({ row }) => {
-        const tags = parseTags(row.original.tags)
-        if (tags.length === 0) return <span className="text-ink-muted">—</span>
-        return (
-          <div className="flex flex-wrap gap-1">
-            {tags.map((tag) => (
-              <Badge key={tag} variant="secondary">
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        )
+  const caseColumns = useMemo<ColumnDef<EvalCase>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: '样本 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted tabular-nums">#{row.original.id}</span>
+        ),
       },
-    },
-  ]
+      {
+        accessorKey: 'input',
+        header: '输入内容',
+        cell: ({ row }) => (
+          <span className="line-clamp-2 max-w-md text-xs leading-5 text-ink">
+            {row.original.input}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'expectedOutput',
+        header: '期望输出',
+        cell: ({ row }) => (
+          <span className="line-clamp-2 max-w-sm text-xs leading-5 text-ink-muted">
+            {row.original.expectedOutput || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'referenceAnswer',
+        header: '参考答案',
+        cell: ({ row }) => (
+          <span className="line-clamp-2 max-w-sm text-xs leading-5 text-ink-muted">
+            {row.original.referenceAnswer || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'tags',
+        header: '标签',
+        cell: ({ row }) => {
+          const tags = parseTags(row.original.tags)
+          if (tags.length === 0) return <span className="text-ink-muted">—</span>
+          return (
+            <div className="flex flex-wrap gap-1">
+              {tags.map((tag) => (
+                <Badge key={tag} variant="secondary">
+                  {tag}
+                </Badge>
+              ))}
+            </div>
+          )
+        },
+      },
+    ],
+    [],
+  )
 
   const selectedTypeMeta = selectedDataset
     ? DATASET_TYPE_META[selectedDataset.datasetType]
@@ -358,22 +353,25 @@ export function EvalDatasetPage() {
         data={datasetRecords}
         getRowId={(row) => String(row.id)}
         selectedRowId={effectiveDatasetId ?? null}
+        className="[&_tr[data-selected=true]]:bg-accent [&_tr[data-selected=true]>td:first-child]:shadow-[inset_2px_0_0_var(--c-primary)]"
         onRowClick={(row) => {
           setSelectedDatasetId(row.id)
           setCasePage(1)
         }}
         isLoading={datasetsQuery.isLoading}
         isError={datasetsQuery.isError}
-        error={datasetsQuery.error instanceof Error ? datasetsQuery.error.message : null}
+        error={
+          datasetsQuery.isError ? getErrorMessage(datasetsQuery.error, '数据集列表加载失败') : null
+        }
         onRetry={() => void datasetsQuery.refetch()}
-        emptyTitle={keyword.trim() ? '未找到匹配的数据集' : '暂无评测数据集'}
+        emptyTitle={debouncedKeyword.trim() ? '未找到匹配的数据集' : '暂无评测数据集'}
         emptyDescription={
-          keyword.trim()
+          debouncedKeyword.trim()
             ? '请尝试调整搜索关键词'
             : '创建评测数据集并添加测试样本后，即可发起自动化评测实验'
         }
         emptyAction={
-          keyword.trim() ? (
+          debouncedKeyword.trim() ? (
             <Button
               variant="outline"
               size="sm"
@@ -386,7 +384,7 @@ export function EvalDatasetPage() {
               清空搜索
             </Button>
           ) : (
-            <Button size="sm" onClick={openDatasetDialog}>
+            <Button variant="outline" size="sm" onClick={openDatasetDialog}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               新建数据集
             </Button>
@@ -429,12 +427,14 @@ export function EvalDatasetPage() {
             data={casesQuery.data?.records ?? []}
             isLoading={casesQuery.isLoading}
             isError={casesQuery.isError}
-            error={casesQuery.error instanceof Error ? casesQuery.error.message : null}
+            error={
+              casesQuery.isError ? getErrorMessage(casesQuery.error, '样本列表加载失败') : null
+            }
             onRetry={() => void casesQuery.refetch()}
             emptyTitle="该数据集暂无测试样本"
             emptyDescription="添加输入与期望输出或参考答案，用于评测目标模型表现"
             emptyAction={
-              <Button size="sm" onClick={openCaseDialog}>
+              <Button variant="outline" size="sm" onClick={openCaseDialog}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 添加样本
               </Button>

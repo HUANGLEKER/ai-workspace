@@ -23,6 +23,7 @@ describe('design system contract', () => {
     expect(appShell.topbar).toBe('h-12')
     expect(appShell.subNavBar).toBe('h-10')
     expect(appShell.sessionSidebar).toBe('w-[252px]')
+    expect(appShell.workflowSidebar).toBe('w-[228px]')
     expect(appShell.inspectorPanel).toBe('w-[320px]')
     expect(workspaceDensity.compact).toBe('gap-4')
     expect(workspaceDensity.comfortable).toBe('gap-5')

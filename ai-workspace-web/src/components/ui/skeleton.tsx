@@ -1,5 +1,5 @@
-import { cn } from '@/lib/cn'
 import type { HTMLAttributes } from 'react'
+import { cn } from '@/lib/cn'
 
 export interface SkeletonProps extends HTMLAttributes<HTMLDivElement> {}
 
@@ -13,13 +13,7 @@ export function Skeleton({ className, ...props }: SkeletonProps) {
   )
 }
 
-export function SkeletonRows({
-  rows = 4,
-  className,
-}: {
-  rows?: number
-  className?: string
-}) {
+export function SkeletonRows({ rows = 4, className }: { rows?: number; className?: string }) {
   const slots = Array.from({ length: rows }, (_, i) => ({
     key: `sk-row-${i}`,
     isLast: i === rows - 1,

@@ -1,8 +1,12 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Activity, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import {
-  type McpServer,
   addMcpServer,
   deleteMcpServer,
   listMcpServers,
+  type McpServer,
   testMcpServer,
   updateMcpServer,
 } from '@/api/mcp'
@@ -23,20 +27,25 @@ import {
   PageHeader,
   PageShell,
   PageToolbar,
+  SegmentedControl,
   Select,
   StatusBadge,
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Activity, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { getErrorMessage } from '@/utils/format'
+
+const TRANSPORT_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'sse', label: 'SSE' },
+  { value: 'stdio', label: 'stdio' },
+] as const
 
 export function McpPage() {
   const qc = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [transportFilter, setTransportFilter] = useState<'all' | 'sse' | 'stdio'>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<McpServer | null>(null)
@@ -55,7 +64,7 @@ export function McpPage() {
 
   const filteredData = useMemo(() => {
     const list = query.data ?? []
-    const kw = keyword.trim().toLowerCase()
+    const kw = debouncedKeyword.trim().toLowerCase()
     return list.filter((item) => {
       const tr = (item.transport || 'sse').toLowerCase()
       if (transportFilter !== 'all' && tr !== transportFilter) return false
@@ -67,7 +76,7 @@ export function McpPage() {
         (item.description || '').toLowerCase().includes(kw)
       )
     })
-  }, [query.data, keyword, transportFilter])
+  }, [query.data, debouncedKeyword, transportFilter])
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -88,8 +97,7 @@ export function McpPage() {
       toast.success(editing ? 'MCP 服务已更新' : 'MCP 服务已注册')
       void qc.invalidateQueries({ queryKey: ['mcp', 'servers'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '保存失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '保存失败')),
   })
 
   const testMutation = useMutation({
@@ -101,8 +109,7 @@ export function McpPage() {
       if (res.reachable) toast.success(`连接正常（${res.latency} ms）`)
       else toast.error(res.message || '连接不可达')
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '探测失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '探测失败')),
     onSettled: () => setTestingId(null),
   })
 
@@ -113,8 +120,7 @@ export function McpPage() {
       toast.success('MCP 服务已删除')
       void qc.invalidateQueries({ queryKey: ['mcp', 'servers'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '删除失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '删除失败')),
   })
 
   function openCreate() {
@@ -124,7 +130,7 @@ export function McpPage() {
     setDialogOpen(true)
   }
 
-  function openEdit(s: McpServer) {
+  const openEdit = useCallback((s: McpServer) => {
     setEditing(s)
     setFormErrors({})
     setForm({
@@ -135,7 +141,7 @@ export function McpPage() {
       command: s.command || '',
     })
     setDialogOpen(true)
-  }
+  }, [])
 
   function handleSave() {
     const nextErrors: { name?: string; endpoint?: string } = {}
@@ -150,97 +156,105 @@ export function McpPage() {
     saveMutation.mutate()
   }
 
-  const columns: ColumnDef<McpServer>[] = [
-    {
-      accessorKey: 'name',
-      header: '服务名称',
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="font-medium text-ink">{row.original.name}</div>
-          {row.original.description ? (
-            <div className="line-clamp-1 text-xs text-ink-muted">{row.original.description}</div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'transport',
-      header: '传输方式',
-      cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono">
-          {row.original.transport || 'sse'}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'url',
-      header: '地址 / 命令',
-      cell: ({ row }) => (
-        <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
-          {row.original.transport === 'stdio'
-            ? row.original.command || '—'
-            : row.original.url || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'enabled',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.enabled ?? 1} />,
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const s = row.original
-        const isTesting = testingId === s.id && testMutation.isPending
-        return (
-          <div className="flex items-center gap-1">
-            {s.id && s.transport !== 'stdio' ? (
-              <Tooltip content="连通测试">
-                <span className="inline-flex">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`测试 MCP 服务 ${s.name}`}
-                    loading={isTesting}
-                    disabled={testMutation.isPending && !isTesting}
-                    onClick={() => testMutation.mutate(s.id!)}
-                  >
-                    {isTesting ? null : <Activity className="h-3.5 w-3.5" aria-hidden="true" />}
-                  </Button>
-                </span>
-              </Tooltip>
+  const testMutate = testMutation.mutate
+  const testPending = testMutation.isPending
+
+  const columns = useMemo<ColumnDef<McpServer>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: '服务名称',
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="font-medium text-ink">{row.original.name}</div>
+            {row.original.description ? (
+              <div className="line-clamp-1 text-xs text-ink-muted">{row.original.description}</div>
             ) : null}
-            <Tooltip content="编辑服务">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`编辑 MCP 服务 ${s.name}`}
-                onClick={() => openEdit(s)}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            {s.id ? (
-              <Tooltip content="删除服务">
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'transport',
+        header: '传输方式',
+        cell: ({ row }) => (
+          <Badge variant="outline" className="font-mono">
+            {row.original.transport || 'sse'}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'url',
+        header: '地址 / 命令',
+        cell: ({ row }) => (
+          <span className="block max-w-xs truncate font-mono text-xs text-ink-muted">
+            {row.original.transport === 'stdio'
+              ? row.original.command || '—'
+              : row.original.url || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'enabled',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.enabled ?? 1} />,
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const s = row.original
+          const isTesting = testingId === s.id && testPending
+          return (
+            <div className="flex items-center gap-1">
+              {s.id && s.transport !== 'stdio' ? (
+                <Tooltip content="连通测试">
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`测试 MCP 服务 ${s.name}`}
+                      className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                      loading={isTesting}
+                      disabled={testPending && !isTesting}
+                      onClick={() => testMutate(s.id!)}
+                    >
+                      {isTesting ? null : <Activity className="h-3.5 w-3.5" aria-hidden="true" />}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null}
+              <Tooltip content="编辑服务">
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={`删除 MCP 服务 ${s.name}`}
-                  className="text-danger hover:bg-danger-bg hover:text-danger"
-                  onClick={() => setDeletingServer(s)}
+                  aria-label={`编辑 MCP 服务 ${s.name}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => openEdit(s)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </Tooltip>
-            ) : null}
-          </div>
-        )
+              {s.id ? (
+                <Tooltip content="删除服务">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除 MCP 服务 ${s.name}`}
+                    className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                    onClick={() => setDeletingServer(s)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+            </div>
+          )
+        },
       },
-    },
-  ]
+    ],
+    [openEdit, testMutate, testPending, testingId],
+  )
 
   return (
     <PageShell>
@@ -284,25 +298,12 @@ export function McpPage() {
                 className="pl-8"
               />
             </div>
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { key: 'all', label: '全部' },
-                  { key: 'sse', label: 'SSE' },
-                  { key: 'stdio', label: 'stdio' },
-                ] as const
-              ).map((item) => (
-                <Button
-                  key={item.key}
-                  size="xs"
-                  variant={transportFilter === item.key ? 'secondary' : 'ghost'}
-                  aria-pressed={transportFilter === item.key}
-                  onClick={() => setTransportFilter(item.key)}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="按传输方式筛选"
+              options={TRANSPORT_OPTIONS}
+              value={transportFilter}
+              onValueChange={(next) => setTransportFilter(next as 'all' | 'sse' | 'stdio')}
+            />
           </>
         }
         right={
@@ -317,11 +318,13 @@ export function McpPage() {
         data={filteredData}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, 'MCP 服务加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword || transportFilter !== 'all' ? '未找到匹配服务' : '暂无已注册 MCP 服务'}
+        emptyTitle={
+          debouncedKeyword || transportFilter !== 'all' ? '未找到匹配服务' : '暂无已注册 MCP 服务'
+        }
         emptyDescription={
-          keyword || transportFilter !== 'all'
+          debouncedKeyword || transportFilter !== 'all'
             ? '请尝试调整筛选条件'
             : '点击右上角「注册 MCP」接入外部 SSE 工具服务器'
         }

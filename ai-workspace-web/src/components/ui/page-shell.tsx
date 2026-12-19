@@ -1,6 +1,6 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { type PageWidth, pageWidths } from '@/styles/design'
-import type { ReactNode } from 'react'
 import { Skeleton } from './skeleton'
 
 export interface PageShellProps {
@@ -76,6 +76,14 @@ export interface StatStripProps {
   className?: string
 }
 
+function resolveStatGridCols(itemCount: number, maxColumns: 2 | 3 | 4): string {
+  const effective = Math.min(Math.max(itemCount, 1), maxColumns)
+  if (effective === 1) return 'grid-cols-1'
+  if (effective === 2) return 'grid-cols-1 sm:grid-cols-2'
+  if (effective === 3) return 'grid-cols-1 sm:grid-cols-3'
+  return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+}
+
 export function StatStrip({
   items,
   loading = false,
@@ -83,18 +91,12 @@ export function StatStrip({
   columns = 4,
   className,
 }: StatStripProps) {
-  const gridCols =
-    columns === 2
-      ? 'sm:grid-cols-2'
-      : columns === 3
-        ? 'sm:grid-cols-2 lg:grid-cols-3'
-        : 'sm:grid-cols-2 lg:grid-cols-4'
-
   if (loading) {
-    const count = skeletonCount ?? Math.max(items.length, columns)
+    const count = skeletonCount ?? (items.length > 0 ? items.length : columns)
+    const gridCols = resolveStatGridCols(count, columns)
     const placeholders = Array.from({ length: count }, (_, i) => `stat-skeleton-${i}`)
     return (
-      <div className={cn('grid grid-cols-1 gap-4', gridCols, className)} aria-busy="true">
+      <div className={cn('grid gap-4', gridCols, className)} aria-busy="true">
         {placeholders.map((slotKey) => (
           <div
             key={slotKey}
@@ -109,8 +111,10 @@ export function StatStrip({
     )
   }
 
+  const gridCols = resolveStatGridCols(items.length, columns)
+
   return (
-    <div className={cn('grid grid-cols-1 gap-4', gridCols, className)}>
+    <div className={cn('grid gap-4', gridCols, className)}>
       {items.map((item) => (
         <div
           key={item.key}

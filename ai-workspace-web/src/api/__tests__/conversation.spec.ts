@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { deleteChatMessage, sendMessageStream } from '../chat'
 import { deleteRagMessage, ragChatStream } from '../kb'
+
 const mocks = vi.hoisted(() => ({ stream: vi.fn(), remove: vi.fn() }))
 vi.mock('../sse', () => ({ streamSSE: mocks.stream }))
 vi.mock('../request', () => ({ default: { delete: mocks.remove } }))

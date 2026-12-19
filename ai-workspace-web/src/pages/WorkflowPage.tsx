@@ -1,12 +1,23 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import {
+  addEdge,
+  Background,
+  BackgroundVariant,
+  Controls,
+  type Edge,
+  MiniMap,
+  type Node,
+  type NodeTypes,
+  ReactFlow,
+  useEdgesState,
+  useNodesState,
+} from '@xyflow/react'
 import { listAgents } from '@/api/agent'
 import { listModels } from '@/api/chat'
 import { listKnowledgeBases } from '@/api/kb'
 import { streamEventSSE } from '@/api/sse'
 import {
-  type Workflow,
-  type WorkflowApproval,
-  type WorkflowRunEvent,
-  type WorkflowRunRecord,
   addWorkflow,
   approveWorkflowApproval,
   cancelWorkflowRun,
@@ -19,6 +30,10 @@ import {
   rejectWorkflowApproval,
   runWorkflow,
   updateWorkflow,
+  type Workflow,
+  type WorkflowApproval,
+  type WorkflowRunEvent,
+  type WorkflowRunRecord,
 } from '@/api/workflow'
 import {
   Badge,
@@ -44,34 +59,24 @@ import { WorkflowRunStepsDialog } from '@/features/workflow/WorkflowRunStepsDial
 import { WorkflowSidebar } from '@/features/workflow/WorkflowSidebar'
 import { WorkflowToolbar } from '@/features/workflow/WorkflowToolbar'
 import {
-  WORKFLOW_RF_NODE_TYPE,
-  type WorkflowNodeKind,
   parseWorkflowDefinition,
   serializeWorkflowDefinition,
+  WORKFLOW_RF_NODE_TYPE,
+  type WorkflowNodeKind,
 } from '@/features/workflow/workflowDefinition'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import {
-  Background,
-  BackgroundVariant,
-  Controls,
-  type Edge,
-  MiniMap,
-  type Node,
-  type NodeTypes,
-  ReactFlow,
-  addEdge,
-  useEdgesState,
-  useNodesState,
-} from '@xyflow/react'
+import { formatTime, getErrorMessage } from '@/utils/format'
 import '@xyflow/react/dist/style.css'
 import { Check, Eye, Plus, RefreshCw, X, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+type WorkflowTab = 'editor' | 'runs' | 'approvals'
+
 const NODE_TYPES: NodeTypes = {
   [WORKFLOW_RF_NODE_TYPE]: WorkflowNode,
 }
+
+const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1 } as const
+const PRO_OPTIONS = { hideAttribution: true } as const
 
 function generateIdempotencyKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -81,11 +86,15 @@ function generateIdempotencyKey(): string {
 
 export function WorkflowPage() {
   const qc = useQueryClient()
+  const [activeTab, setActiveTab] = useState<WorkflowTab>('editor')
+  const [hasApprovalActivity, setHasApprovalActivity] = useState(false)
+
   const [selectedId, setSelectedId] = useState<number | undefined>()
   const [wfName, setWfName] = useState('')
   const [wfDesc, setWfDesc] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
 
   const [runDialogOpen, setRunDialogOpen] = useState(false)
   const [runInput, setRunInput] = useState('')
@@ -127,19 +136,33 @@ export function WorkflowPage() {
   const runsQuery = useQuery({
     queryKey: ['workflow-runs', runPage],
     queryFn: () => pageWorkflowRuns(runPage, 10),
+    enabled: activeTab === 'runs',
   })
   const approvalsQuery = useQuery({
     queryKey: ['workflow-approvals'],
     queryFn: () => listWorkflowApprovals('PENDING'),
+    enabled: activeTab === 'approvals' || hasApprovalActivity,
   })
   const runStepsQuery = useQuery({
     queryKey: ['workflow-run-steps', inspectRunId],
     queryFn: () => listWorkflowRunSteps(inspectRunId!),
     enabled: inspectRunId !== null,
   })
-  const modelsQuery = useQuery({ queryKey: ['models'], queryFn: listModels })
-  const kbsQuery = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases })
-  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: listAgents })
+  const modelsQuery = useQuery({
+    queryKey: ['models'],
+    queryFn: listModels,
+    enabled: activeTab === 'editor',
+  })
+  const kbsQuery = useQuery({
+    queryKey: ['knowledge-bases'],
+    queryFn: listKnowledgeBases,
+    enabled: activeTab === 'editor',
+  })
+  const agentsQuery = useQuery({
+    queryKey: ['agents'],
+    queryFn: listAgents,
+    enabled: activeTab === 'editor',
+  })
 
   const workflowNameMap = useMemo(() => {
     const map = new Map<number, string>()
@@ -161,7 +184,10 @@ export function WorkflowPage() {
     return { kbNames, agentNames }
   }, [kbsQuery.data, agentsQuery.data])
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [nodes, selectedNodeId],
+  )
 
   function updateSelectedNodeData(patch: Record<string, unknown>) {
     if (!selectedNodeId) return
@@ -177,6 +203,7 @@ export function WorkflowPage() {
       prev.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId),
     )
     setSelectedNodeId(null)
+    setMobileInspectorOpen(false)
   }
 
   function loadWorkflow(wf: Workflow) {
@@ -184,16 +211,19 @@ export function WorkflowPage() {
     setWfName(wf.name)
     setWfDesc(wf.description || '')
     setSelectedNodeId(null)
+    setMobileInspectorOpen(false)
     const { nodes: nextNodes, edges: nextEdges } = parseWorkflowDefinition(wf.definition)
     setNodes(nextNodes)
     setEdges(nextEdges)
   }
 
   function startNewWorkflow() {
+    setActiveTab('editor')
     setSelectedId(undefined)
     setWfName('新建工作流')
     setWfDesc('')
     setSelectedNodeId(null)
+    setMobileInspectorOpen(false)
     const { nodes: nextNodes, edges: nextEdges } = parseWorkflowDefinition()
     setNodes(nextNodes)
     setEdges(nextEdges)
@@ -215,6 +245,7 @@ export function WorkflowPage() {
       ]
     })
     setSelectedNodeId(id)
+    setMobileInspectorOpen(true)
   }
 
   const saveMutation = useMutation({
@@ -242,9 +273,6 @@ export function WorkflowPage() {
       toast.success('工作流已保存')
       void qc.invalidateQueries({ queryKey: ['workflows'] })
     },
-    onError: (err) => {
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '保存工作流失败'))
-    },
   })
 
   const deleteMutation = useMutation({
@@ -258,12 +286,10 @@ export function WorkflowPage() {
         setNodes([])
         setEdges([])
         setSelectedNodeId(null)
+        setMobileInspectorOpen(false)
       }
       toast.success('工作流已删除')
       void qc.invalidateQueries({ queryKey: ['workflows'] })
-    },
-    onError: (err) => {
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '删除工作流失败'))
     },
   })
 
@@ -336,6 +362,7 @@ export function WorkflowPage() {
               normalizedType === 'APPROVAL_REQUIRED' ||
               normalizedStatus === 'WAITING_APPROVAL'
             ) {
+              setHasApprovalActivity(true)
               void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
               void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
             } else if (evt.status && isWorkflowTerminal(evt.status)) {
@@ -353,11 +380,11 @@ export function WorkflowPage() {
         },
         onError: (err) => {
           if (streamAbortRef.current !== ctrl) return
-          toast.error(localizeRequestError(err))
+          toast.error(getErrorMessage(err, '事件流连接异常'))
         },
       })
-    } catch (err) {
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '启动工作流失败'))
+    } catch {
+      // Axios request interceptor already renders a single localized error toast.
     } finally {
       startingRunRef.current = false
       setIsStartingRun(false)
@@ -372,9 +399,6 @@ export function WorkflowPage() {
       void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
       void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
     },
-    onError: (err) => {
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '取消运行失败'))
-    },
   })
 
   const approveMutation = useMutation({
@@ -386,174 +410,214 @@ export function WorkflowPage() {
       void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
       void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
     },
-    onError: (err) => {
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '提交审批决定失败'))
-    },
   })
 
-  const runColumns: ColumnDef<WorkflowRunRecord>[] = [
-    {
-      accessorKey: 'id',
-      header: 'Run ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium tabular-nums">#{row.original.id}</span>
-      ),
+  const { mutate: mutateApproval, isPending: isApprovalPending } = approveMutation
+  const handleApproveItem = useCallback(
+    (id: number) => {
+      mutateApproval({ id, approve: true })
     },
-    {
-      accessorKey: 'workflowId',
-      header: '工作流',
-      cell: ({ row }) => {
-        const name = workflowNameMap.get(row.original.workflowId)
-        return (
-          <div className="flex items-center gap-1.5">
-            {name ? <span className="font-medium text-ink">{name}</span> : null}
-            <span className="font-mono text-xs text-ink-muted tabular-nums">
-              #{row.original.workflowId}
-            </span>
-          </div>
-        )
+    [mutateApproval],
+  )
+
+  const runColumns = useMemo<ColumnDef<WorkflowRunRecord>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: 'Run ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium tabular-nums">#{row.original.id}</span>
+        ),
       },
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'currentNodeId',
-      header: '当前节点',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary">
-          {row.original.currentNodeId || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '创建时间',
-      cell: ({ row }) => (
-        <span className="text-xs text-ink-muted tabular-nums">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="xs" onClick={() => setInspectRunId(row.original.id)}>
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            步骤
-          </Button>
-          {!isWorkflowTerminal(row.original.status) ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="text-danger hover:bg-danger-bg hover:text-danger"
-              onClick={() => setPendingCancelRunId(row.original.id)}
-            >
-              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              取消
+      {
+        accessorKey: 'workflowId',
+        header: '工作流',
+        cell: ({ row }) => {
+          const name = workflowNameMap.get(row.original.workflowId)
+          return (
+            <div className="flex items-center gap-1.5">
+              {name ? <span className="font-medium text-ink">{name}</span> : null}
+              <span className="font-mono text-xs text-ink-muted tabular-nums">
+                #{row.original.workflowId}
+              </span>
+            </div>
+          )
+        },
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'currentNodeId',
+        header: '当前节点',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary">
+            {row.original.currentNodeId || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '创建时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-ink-muted tabular-nums">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="xs" onClick={() => setInspectRunId(row.original.id)}>
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              步骤
             </Button>
-          ) : null}
-        </div>
-      ),
-    },
-  ]
+            {!isWorkflowTerminal(row.original.status) ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:text-danger"
+                onClick={() => setPendingCancelRunId(row.original.id)}
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                取消
+              </Button>
+            ) : null}
+          </div>
+        ),
+      },
+    ],
+    [workflowNameMap],
+  )
 
-  const approvalColumns: ColumnDef<WorkflowApproval>[] = [
-    {
-      accessorKey: 'id',
-      header: '审批 ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium tabular-nums">#{row.original.id}</span>
-      ),
-    },
-    {
-      accessorKey: 'runId',
-      header: 'Run ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary tabular-nums">
-          #{row.original.runId}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'nodeId',
-      header: '节点',
-      cell: ({ row }) => <span className="font-mono text-xs text-ink">{row.original.nodeId}</span>,
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'createTime',
-      header: '创建时间',
-      cell: ({ row }) => (
-        <span className="text-xs text-ink-muted tabular-nums">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="xs"
-            disabled={approveMutation.isPending}
-            onClick={() => approveMutation.mutate({ id: row.original.id, approve: true })}
-          >
-            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            通过
-          </Button>
-          <Button
-            variant="destructive-outline"
-            size="xs"
-            disabled={approveMutation.isPending}
-            onClick={() => setPendingRejectApproval(row.original)}
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-            拒绝
-          </Button>
-        </div>
-      ),
-    },
-  ]
+  const approvalColumns = useMemo<ColumnDef<WorkflowApproval>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: '审批 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium tabular-nums">#{row.original.id}</span>
+        ),
+      },
+      {
+        accessorKey: 'runId',
+        header: 'Run ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary tabular-nums">
+            #{row.original.runId}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'nodeId',
+        header: '节点',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink">{row.original.nodeId}</span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'createTime',
+        header: '创建时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap text-xs text-ink-muted tabular-nums">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={isApprovalPending}
+              onClick={() => handleApproveItem(row.original.id)}
+            >
+              <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+              通过
+            </Button>
+            <Button
+              variant="destructive-outline"
+              size="xs"
+              disabled={isApprovalPending}
+              onClick={() => setPendingRejectApproval(row.original)}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              拒绝
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [handleApproveItem, isApprovalPending],
+  )
 
-  const pendingApprovalCount = approvalsQuery.data?.length ?? 0
+  const pendingApprovalCount = approvalsQuery.data?.length
+  const modelsError = modelsQuery.isError
+    ? getErrorMessage(modelsQuery.error, '模型列表加载失败')
+    : null
+  const kbsError = kbsQuery.isError ? getErrorMessage(kbsQuery.error, '知识库列表加载失败') : null
+  const agentsError = agentsQuery.isError
+    ? getErrorMessage(agentsQuery.error, 'Agent 列表加载失败')
+    : null
 
   return (
     <div className="flex h-full min-h-[calc(100vh-48px)] flex-col bg-canvas">
-      <Tabs defaultValue="editor" className="flex min-h-0 flex-1 flex-col">
-        {/* Compact Full-Bleed Studio Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2">
-          <div className="flex flex-wrap items-center gap-4">
-            <h1 className="text-base font-semibold tracking-tight text-ink">工作流编排</h1>
-            <TabsList variant="underline" className="border-b-0">
-              <TabsTrigger value="editor">画布编排</TabsTrigger>
-              <TabsTrigger value="runs">运行记录</TabsTrigger>
-              <TabsTrigger value="approvals" className="tabular-nums">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          const next = value as WorkflowTab
+          setActiveTab(next)
+          if (next === 'approvals') setHasApprovalActivity(true)
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {/* Consolidated 48px Single-Line Studio Header */}
+        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <h1 className="shrink-0 whitespace-nowrap text-base font-semibold tracking-tight text-ink">
+              工作流编排
+            </h1>
+            <TabsList variant="underline" className="min-w-0 overflow-x-auto border-b-0">
+              <TabsTrigger value="editor" className="shrink-0 whitespace-nowrap">
+                画布编排
+              </TabsTrigger>
+              <TabsTrigger value="runs" className="shrink-0 whitespace-nowrap">
+                运行记录
+              </TabsTrigger>
+              <TabsTrigger value="approvals" className="shrink-0 whitespace-nowrap tabular-nums">
                 待审批
-                {pendingApprovalCount > 0 ? (
-                  <Badge variant="warning" className="ml-0.5 px-1.5 py-0 text-[10px] tabular-nums">
-                    {pendingApprovalCount}
-                  </Badge>
-                ) : (
-                  <span className="text-ink-muted">(0)</span>
-                )}
+                {pendingApprovalCount != null ? (
+                  pendingApprovalCount > 0 ? (
+                    <Badge
+                      variant="warning"
+                      className="ml-0.5 px-1.5 py-0 text-[10px] tabular-nums"
+                    >
+                      {pendingApprovalCount}
+                    </Badge>
+                  ) : (
+                    <span className="text-ink-muted">(0)</span>
+                  )
+                ) : null}
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <Button size="sm" onClick={startNewWorkflow}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={startNewWorkflow}>
+            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             新建工作流
           </Button>
         </div>
@@ -561,7 +625,7 @@ export function WorkflowPage() {
         {/* Canvas Editor Tab — Full-Bleed 3-Pane Studio */}
         <TabsContent
           value="editor"
-          className="mt-0 flex min-h-0 flex-1 flex-col lg:flex-row data-[state=inactive]:hidden"
+          className="mt-0 flex min-h-0 flex-1 flex-row data-[state=inactive]:hidden"
         >
           <WorkflowSidebar
             workflows={workflowsQuery.data ?? []}
@@ -569,7 +633,9 @@ export function WorkflowPage() {
             isLoading={workflowsQuery.isLoading}
             isError={workflowsQuery.isError}
             errorMessage={
-              workflowsQuery.error instanceof Error ? workflowsQuery.error.message : null
+              workflowsQuery.isError
+                ? getErrorMessage(workflowsQuery.error, '加载工作流失败')
+                : null
             }
             desktopOpen={sidebarOpen}
             mobileOpen={mobileSidebarOpen}
@@ -588,6 +654,8 @@ export function WorkflowPage() {
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+              hasSelectedNode={selectedNode !== null}
+              onOpenMobileInspector={() => setMobileInspectorOpen(true)}
               onSave={() => saveMutation.mutate()}
               isSaving={saveMutation.isPending}
               canRun={Boolean(selectedId)}
@@ -606,13 +674,27 @@ export function WorkflowPage() {
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   onConnect={onConnect}
-                  onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-                  onPaneClick={() => setSelectedNodeId(null)}
+                  onNodeClick={(_, node) => {
+                    setSelectedNodeId(node.id)
+                    setMobileInspectorOpen(true)
+                  }}
+                  onPaneClick={() => {
+                    setSelectedNodeId(null)
+                    setMobileInspectorOpen(false)
+                  }}
+                  proOptions={PRO_OPTIONS}
                   fitView
+                  fitViewOptions={FIT_VIEW_OPTIONS}
                 >
                   <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
                   <Controls />
-                  <MiniMap zoomable pannable className="!hidden md:!block" />
+                  <MiniMap
+                    zoomable
+                    pannable
+                    nodeColor="var(--c-line-strong)"
+                    maskColor="var(--xy-minimap-mask-background-color)"
+                    className="!hidden md:!block"
+                  />
                 </ReactFlow>
               </WorkflowLookupContext.Provider>
             </div>
@@ -632,9 +714,17 @@ export function WorkflowPage() {
 
           <WorkflowInspector
             selectedNode={selectedNode}
+            mobileOpen={mobileInspectorOpen}
+            onMobileOpenChange={setMobileInspectorOpen}
             models={modelsQuery.data ?? []}
+            modelsError={modelsError}
+            onRetryModels={() => void modelsQuery.refetch()}
             knowledgeBases={kbsQuery.data ?? []}
+            kbsError={kbsError}
+            onRetryKbs={() => void kbsQuery.refetch()}
             agents={agentsQuery.data ?? []}
+            agentsError={agentsError}
+            onRetryAgents={() => void agentsQuery.refetch()}
             onUpdateNodeData={updateSelectedNodeData}
             onDeleteNode={deleteSelectedNode}
           />
@@ -677,7 +767,9 @@ export function WorkflowPage() {
               data={runsQuery.data?.records ?? []}
               isLoading={runsQuery.isLoading}
               isError={runsQuery.isError}
-              error={runsQuery.error instanceof Error ? runsQuery.error.message : null}
+              error={
+                runsQuery.isError ? getErrorMessage(runsQuery.error, '加载运行记录失败') : null
+              }
               onRetry={() => void runsQuery.refetch()}
               emptyTitle="暂无运行记录"
               emptyDescription="在画布中保存工作流并点击「异步运行」后，执行记录将在此展示"
@@ -700,7 +792,7 @@ export function WorkflowPage() {
             <PageToolbar
               left={
                 <span className="text-xs text-ink-muted tabular-nums">
-                  当前共有 {pendingApprovalCount} 条待审批任务
+                  当前共有 {pendingApprovalCount ?? 0} 条待审批任务
                 </span>
               }
               right={
@@ -728,7 +820,11 @@ export function WorkflowPage() {
               data={approvalsQuery.data ?? []}
               isLoading={approvalsQuery.isLoading}
               isError={approvalsQuery.isError}
-              error={approvalsQuery.error instanceof Error ? approvalsQuery.error.message : null}
+              error={
+                approvalsQuery.isError
+                  ? getErrorMessage(approvalsQuery.error, '加载待审批列表失败')
+                  : null
+              }
               onRetry={() => void approvalsQuery.refetch()}
               emptyTitle="暂无待处理审批"
               emptyDescription="当工作流运行至人工审批节点时，待确认任务将在此展示"
@@ -757,7 +853,9 @@ export function WorkflowPage() {
         steps={runStepsQuery.data ?? []}
         isLoading={runStepsQuery.isLoading}
         isError={runStepsQuery.isError}
-        errorMessage={runStepsQuery.error instanceof Error ? runStepsQuery.error.message : null}
+        errorMessage={
+          runStepsQuery.isError ? getErrorMessage(runStepsQuery.error, '加载运行步骤失败') : null
+        }
         onRetry={() => void runStepsQuery.refetch()}
       />
 

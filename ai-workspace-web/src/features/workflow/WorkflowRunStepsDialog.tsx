@@ -13,6 +13,7 @@ import {
   StatusBadge,
 } from '@/components/ui'
 import { localizeStatus } from '@/locales/zh-CN'
+import { formatTime } from '@/utils/format'
 import { getWorkflowNodeMeta } from './workflowDefinition'
 
 export interface WorkflowRunStepsDialogProps {
@@ -87,7 +88,9 @@ export function WorkflowRunStepsDialog({
                   </div>
 
                   {step.createTime ? (
-                    <div className="text-[11px] text-ink-muted tabular-nums">{step.createTime}</div>
+                    <div className="text-[11px] text-ink-muted tabular-nums">
+                      {formatTime(step.createTime, { includeSeconds: true })}
+                    </div>
                   ) : null}
 
                   {step.output ? (

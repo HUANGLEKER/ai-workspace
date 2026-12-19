@@ -1,3 +1,7 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
+import { ChevronDown, LogOut, Menu, Monitor, Moon, Search, Sun, User } from 'lucide-react'
+import { useState } from 'react'
 import { logout as apiLogout } from '@/api/auth'
 import {
   Button,
@@ -15,14 +19,47 @@ import { cn } from '@/lib/cn'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { appShell } from '@/styles/design'
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { ChevronDown, LogOut, Menu, Monitor, Moon, Search, Sun, User } from 'lucide-react'
-import { useState } from 'react'
 import { BrandMark } from './BrandMark'
 import { CommandPalette } from './CommandPalette'
 import { ForcePasswordChangeModal } from './ForcePasswordChangeModal'
-import { getActiveDomain, getVisibleDomains, isNavItemActive } from './navigation'
+import {
+  getActiveDomain,
+  getVisibleDomains,
+  isNavItemActive,
+  type NavDomain,
+  partitionDomainsByPlacement,
+} from './navigation'
+
+function RailDomainLink({ domain, isActive }: { domain: NavDomain; isActive: boolean }) {
+  const Icon = domain.icon
+  const targetPath = domain.items[0]?.path ?? '/dashboard'
+
+  return (
+    <div className="relative flex w-full items-center justify-center">
+      {isActive ? (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-1/2 h-[18px] w-0.5 -translate-y-1/2 rounded-r-full bg-primary"
+        />
+      ) : null}
+      <Tooltip content={domain.label} side="right">
+        <Link
+          to={targetPath}
+          aria-label={domain.label}
+          aria-current={isActive ? 'page' : undefined}
+          className={cn(
+            'flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+            isActive
+              ? 'bg-accent text-accent-fg'
+              : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
+          )}
+        >
+          <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+        </Link>
+      </Tooltip>
+    </div>
+  )
+}
 
 export function AppLayout() {
   const [commandOpen, setCommandOpen] = useState(false)
@@ -43,9 +80,13 @@ export function AppLayout() {
   const showAvatarImage = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl)
 
   const visibleDomains = getVisibleDomains(isAdmin)
+  const { main: mainDomains, bottom: bottomDomains } = partitionDomainsByPlacement(visibleDomains)
   const activeDomain = getActiveDomain(pathname, isAdmin) ?? visibleDomains[0]
   const activeItem = activeDomain?.items.find((item) => isNavItemActive(pathname, item.path))
   const hasSubNav = Boolean(activeDomain && activeDomain.items.length > 1)
+  const useCompactHeaderSubNav = Boolean(hasSubNav && activeItem?.compactHeaderSubNav)
+  const showDesktopDomainNav = Boolean(hasSubNav && !useCompactHeaderSubNav)
+  const suppressHeaderTitle = Boolean(activeItem?.suppressHeaderTitle)
   const pageTitle = activeItem?.title ?? (pathname === '/profile' ? '个人信息' : 'AI Workspace')
   const displayName = userInfo?.nickname || userInfo?.username || '用户'
   const initialLetter = displayName.slice(0, 1).toUpperCase()
@@ -86,42 +127,33 @@ export function AppLayout() {
             </Link>
           </Tooltip>
 
-          <nav className="flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-0.5">
-            {visibleDomains.map((domain) => {
-              const Icon = domain.icon
-              const isActive = activeDomain?.id === domain.id
-              const targetPath = domain.items[0]?.path ?? '/dashboard'
-              return (
-                <div key={domain.id} className="relative flex w-full items-center justify-center">
-                  {isActive ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1/2 h-[18px] w-0.5 -translate-y-1/2 rounded-r-full bg-primary"
-                    />
-                  ) : null}
-                  <Tooltip content={domain.label} side="right">
-                    <Link
-                      to={targetPath}
-                      aria-label={domain.label}
-                      aria-current={isActive ? 'page' : undefined}
-                      className={cn(
-                        'flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] transition-colors duration-[var(--duration-fast)]',
-                        isActive
-                          ? 'bg-accent text-accent-fg'
-                          : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
-                      )}
-                    >
-                      <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
-                    </Link>
-                  </Tooltip>
-                </div>
-              )
-            })}
+          <nav className="flex min-h-0 w-full flex-1 flex-col items-center">
+            <div className="flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-0.5">
+              {mainDomains.map((domain) => (
+                <RailDomainLink
+                  key={domain.id}
+                  domain={domain}
+                  isActive={activeDomain?.id === domain.id}
+                />
+              ))}
+            </div>
+
+            {bottomDomains.length > 0 ? (
+              <div className="mt-auto flex w-full shrink-0 flex-col items-center gap-1 border-t border-line pt-2">
+                {bottomDomains.map((domain) => (
+                  <RailDomainLink
+                    key={domain.id}
+                    domain={domain}
+                    isActive={activeDomain?.id === domain.id}
+                  />
+                ))}
+              </div>
+            ) : null}
           </nav>
         </aside>
 
-        {/* Secondary DomainNav on Desktop (lg+, 212px) */}
-        {hasSubNav && activeDomain ? (
+        {/* Secondary DomainNav on Desktop (lg+, 212px; hidden when compact inline header sub-tabs are active) */}
+        {showDesktopDomainNav && activeDomain ? (
           <aside
             aria-label={`${activeDomain.label}子导航`}
             className={cn(
@@ -142,7 +174,7 @@ export function AppLayout() {
                     to={item.path}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex h-8 items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-colors duration-[var(--duration-fast)]',
+                      'flex h-8 items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
                       active
                         ? 'bg-accent text-accent-fg'
                         : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
@@ -159,7 +191,7 @@ export function AppLayout() {
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* GlobalHeader (48px solid opaque surface, zero backdrop-blur) */}
+          {/* GlobalHeader (48px solid opaque surface, zero backdrop-blur, zero shadow) */}
           <header
             className={cn(
               'flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 sm:px-4',
@@ -177,9 +209,13 @@ export function AppLayout() {
                 <Menu className="h-4 w-4" aria-hidden="true" />
               </Button>
 
-              <nav aria-label="当前位置" className="flex min-w-0 items-center gap-1.5 text-sm">
-                {hasSubNav && activeDomain ? (
-                  <>
+              {useCompactHeaderSubNav && activeDomain ? (
+                <>
+                  {/* Compact breadcrumb on <lg where Tablet strip / Mobile Sheet carries domain sub-nav */}
+                  <nav
+                    aria-label="当前位置"
+                    className="flex min-w-0 items-center gap-1.5 text-sm lg:hidden"
+                  >
                     <span className="hidden shrink-0 text-xs font-medium text-ink-muted sm:inline">
                       {activeDomain.label}
                     </span>
@@ -189,10 +225,75 @@ export function AppLayout() {
                     >
                       /
                     </span>
-                  </>
-                ) : null}
-                <span className="truncate font-semibold text-ink">{pageTitle}</span>
-              </nav>
+                    <span className="truncate font-semibold tracking-tight text-ink">
+                      {pageTitle}
+                    </span>
+                  </nav>
+
+                  {/* Inline domain sub-tabs on lg+ reclaiming 212px left DomainNav width */}
+                  <div className="hidden min-w-0 items-center gap-2.5 lg:flex">
+                    <span className="shrink-0 text-xs font-semibold text-ink-muted">
+                      {activeDomain.label}
+                    </span>
+                    <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-line" />
+                    <nav
+                      aria-label={`${activeDomain.label}子导航`}
+                      className="flex min-w-0 items-center gap-1"
+                    >
+                      {activeDomain.items.map((item) => {
+                        const Icon = item.icon
+                        const active = isNavItemActive(pathname, item.path)
+                        return (
+                          <Link
+                            key={item.path}
+                            to={item.path}
+                            aria-current={active ? 'page' : undefined}
+                            className={cn(
+                              'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] px-2.5 text-xs font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+                              active
+                                ? 'bg-accent text-accent-fg'
+                                : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+                            )}
+                          >
+                            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>{item.title}</span>
+                          </Link>
+                        )
+                      })}
+                    </nav>
+                  </div>
+                </>
+              ) : suppressHeaderTitle ? (
+                /* Subtle context breadcrumb so full-bleed Studio pages keep a single authoritative <h1> */
+                <nav aria-label="当前位置" className="flex min-w-0 items-center gap-1.5 text-xs">
+                  <span className="shrink-0 font-medium text-ink-muted">AI Workspace</span>
+                  <span aria-hidden="true" className="shrink-0 text-line-strong">
+                    /
+                  </span>
+                  <span className="truncate font-medium text-ink-secondary">
+                    {activeDomain?.label ?? '工作流'}
+                  </span>
+                </nav>
+              ) : (
+                <nav aria-label="当前位置" className="flex min-w-0 items-center gap-1.5 text-sm">
+                  {hasSubNav && activeDomain ? (
+                    <>
+                      <span className="hidden shrink-0 text-xs font-medium text-ink-muted sm:inline">
+                        {activeDomain.label}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="hidden shrink-0 text-xs text-line-strong sm:inline"
+                      >
+                        /
+                      </span>
+                    </>
+                  ) : null}
+                  <span className="truncate font-semibold tracking-tight text-ink">
+                    {pageTitle}
+                  </span>
+                </nav>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
@@ -211,7 +312,7 @@ export function AppLayout() {
               <Button
                 variant="outline"
                 size="sm"
-                className="hidden h-8 w-44 justify-between border-line bg-surface-subtle/60 px-2.5 text-xs font-normal text-ink-muted hover:border-line-strong hover:bg-surface-hover hover:text-ink sm:inline-flex"
+                className="hidden h-8 w-44 justify-between border-line bg-surface-subtle px-2.5 text-xs font-normal text-ink-muted transition-[border-color,background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:border-line-strong hover:bg-surface-hover hover:text-ink sm:inline-flex"
                 onClick={() => setCommandOpen(true)}
               >
                 <span className="flex items-center gap-1.5">
@@ -267,7 +368,7 @@ export function AppLayout() {
                   <DropdownMenu.Content
                     align="end"
                     sideOffset={6}
-                    className="z-50 min-w-[180px] rounded-[var(--radius-panel)] border border-line bg-surface-raised p-1 shadow-[var(--shadow-popover)]"
+                    className="z-50 min-w-[180px] rounded-[var(--radius-panel)] border border-line bg-surface-raised p-1 shadow-[var(--shadow-popover)] transition-[opacity,transform] duration-[var(--duration-fast)] ease-[var(--ease-standard)] starting:opacity-0 starting:-translate-y-1"
                   >
                     <div className="px-2.5 py-1.5">
                       <p className="truncate text-xs font-semibold text-ink">{displayName}</p>
@@ -278,7 +379,7 @@ export function AppLayout() {
                     <DropdownMenu.Separator className="my-1 h-px bg-line" />
                     <DropdownMenu.Item
                       onSelect={() => void navigate({ to: '/profile' })}
-                      className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] text-ink outline-none hover:bg-surface-hover focus:bg-surface-hover"
+                      className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] text-ink outline-none transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:bg-surface-hover focus:bg-surface-hover"
                     >
                       <User className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
                       个人信息
@@ -286,7 +387,7 @@ export function AppLayout() {
                     <DropdownMenu.Separator className="my-1 h-px bg-line" />
                     <DropdownMenu.Item
                       onSelect={() => void handleLogout()}
-                      className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] text-danger outline-none hover:bg-danger-bg focus:bg-danger-bg"
+                      className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[13px] text-danger outline-none transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:bg-danger-bg focus:bg-danger-bg"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                       退出登录
@@ -297,7 +398,7 @@ export function AppLayout() {
             </div>
           </header>
 
-          {/* Tablet-only Horizontal Sub-Nav Strip (768px–1023px, fixes md dead-zone) */}
+          {/* Tablet-only Horizontal Sub-Nav Strip (768px–1023px, keeps md sub-nav accessible) */}
           {hasSubNav && activeDomain ? (
             <nav
               aria-label={`${activeDomain.label}子导航`}
@@ -315,7 +416,7 @@ export function AppLayout() {
                     to={item.path}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-xs font-medium transition-colors duration-[var(--duration-fast)]',
+                      'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] px-2.5 text-xs font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
                       active
                         ? 'bg-accent text-accent-fg'
                         : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
@@ -339,7 +440,7 @@ export function AppLayout() {
 
         {/* Accessible Radix Sheet Mobile Navigation Drawer (<768px) */}
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side="left" className="w-72 max-w-[85vw] p-0 md:hidden">
+          <SheetContent side="left" className="w-72 max-w-[85vw] bg-surface p-0 md:hidden">
             <SheetHeader className="flex flex-row items-center gap-2.5 space-y-0">
               <BrandMark size="sm" />
               <div className="min-w-0">
@@ -348,7 +449,7 @@ export function AppLayout() {
               </div>
             </SheetHeader>
             <SheetBody className="space-y-4 p-3">
-              {visibleDomains.map((domain) => (
+              {mainDomains.map((domain) => (
                 <div key={domain.id}>
                   <div className="mb-1 px-2 text-[11px] font-semibold text-ink-muted">
                     {domain.label}
@@ -364,7 +465,7 @@ export function AppLayout() {
                           aria-current={active ? 'page' : undefined}
                           onClick={() => setMobileNavOpen(false)}
                           className={cn(
-                            'flex h-8 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-colors',
+                            'flex h-8 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
                             active
                               ? 'bg-accent text-accent-fg'
                               : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
@@ -378,6 +479,41 @@ export function AppLayout() {
                   </div>
                 </div>
               ))}
+
+              {bottomDomains.length > 0 ? (
+                <div className="space-y-4 border-t border-line pt-3">
+                  {bottomDomains.map((domain) => (
+                    <div key={domain.id}>
+                      <div className="mb-1 px-2 text-[11px] font-semibold text-ink-muted">
+                        {domain.label}
+                      </div>
+                      <div className="space-y-0.5">
+                        {domain.items.map((item) => {
+                          const Icon = item.icon
+                          const active = isNavItemActive(pathname, item.path)
+                          return (
+                            <Link
+                              key={item.path}
+                              to={item.path}
+                              aria-current={active ? 'page' : undefined}
+                              onClick={() => setMobileNavOpen(false)}
+                              className={cn(
+                                'flex h-8 items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13px] font-medium transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+                                active
+                                  ? 'bg-accent text-accent-fg'
+                                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+                              )}
+                            >
+                              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{item.title}</span>
+                            </Link>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </SheetBody>
           </SheetContent>
         </Sheet>

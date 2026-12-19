@@ -1,11 +1,15 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { BarChart3, Pencil, Plus, RefreshCw } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import {
   type AuditLog,
   type CostSummaryBucket,
-  type LLMCallLog,
-  type ModelPrice,
   getCostSummary,
   getModelRanking,
+  type LLMCallLog,
   listModelPrices,
+  type ModelPrice,
   pageAuditLogs,
   pageLLMCallLogs,
   saveModelPrice,
@@ -33,6 +37,7 @@ import {
   PageHeader,
   PageShell,
   PageToolbar,
+  SegmentedControl,
   SkeletonRows,
   StatStrip,
   StatusBadge,
@@ -43,15 +48,26 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
+import { cn } from '@/lib/cn'
 import { useAuthStore } from '@/stores/auth'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { BarChart3, Pencil, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { formatTime, formatTokenCount, getErrorMessage } from '@/utils/format'
 
 type DatePreset = 'all' | 'today' | '7d' | '30d' | 'custom'
 type RankingMetric = 'cost' | 'tokens' | 'calls'
+type ObservabilityTab = 'calls' | 'ranking' | 'prices' | 'audit'
+
+const DATE_PRESET_OPTIONS = [
+  { value: 'today', label: '今日' },
+  { value: '7d', label: '近 7 天' },
+  { value: '30d', label: '近 30 天' },
+  { value: 'all', label: '全部' },
+] as const
+
+const RANKING_METRIC_OPTIONS = [
+  { value: 'cost', label: '按费用' },
+  { value: 'tokens', label: '按 Token' },
+  { value: 'calls', label: '按调用数' },
+] as const
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear()
@@ -80,6 +96,7 @@ function buildTimeRange(fromDate: string, toDate: string): { from?: string; to?:
 export function ObservabilityPage() {
   const qc = useQueryClient()
   const isAdmin = useAuthStore((s) => s.isAdmin)
+  const [activeTab, setActiveTab] = useState<ObservabilityTab>('calls')
   const [callPage, setCallPage] = useState(1)
   const [auditPage, setAuditPage] = useState(1)
   const [preset, setPreset] = useState<DatePreset>('all')
@@ -110,18 +127,22 @@ export function ObservabilityPage() {
   const rankingQuery = useQuery({
     queryKey: ['observability', 'ranking', timeRange],
     queryFn: () => getModelRanking(timeRange),
+    enabled: activeTab === 'ranking',
   })
   const callsQuery = useQuery({
     queryKey: ['observability', 'calls', callPage, timeRange],
     queryFn: () => pageLLMCallLogs({ page: callPage, size: 15, ...timeRange }),
+    enabled: activeTab === 'calls',
   })
   const auditQuery = useQuery({
     queryKey: ['observability', 'audit', auditPage, timeRange],
     queryFn: () => pageAuditLogs({ page: auditPage, size: 15, ...timeRange }),
+    enabled: activeTab === 'audit',
   })
   const pricesQuery = useQuery({
     queryKey: ['observability', 'prices'],
     queryFn: listModelPrices,
+    enabled: activeTab === 'prices',
   })
 
   const savePriceMutation = useMutation({
@@ -138,8 +159,7 @@ export function ObservabilityPage() {
       toast.success('模型单价已保存')
       void qc.invalidateQueries({ queryKey: ['observability', 'prices'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '保存失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '保存失败')),
   })
 
   function applyPreset(next: Exclude<DatePreset, 'custom'>) {
@@ -158,6 +178,21 @@ export function ObservabilityPage() {
     setFromDate(formatLocalDate(start))
     setToDate(formatLocalDate(today))
   }
+
+  function handleRefreshActive() {
+    void summaryQuery.refetch()
+    if (activeTab === 'calls') void callsQuery.refetch()
+    else if (activeTab === 'ranking') void rankingQuery.refetch()
+    else if (activeTab === 'prices') void pricesQuery.refetch()
+    else if (activeTab === 'audit') void auditQuery.refetch()
+  }
+
+  const isRefreshing =
+    summaryQuery.isFetching ||
+    (activeTab === 'calls' && callsQuery.isFetching) ||
+    (activeTab === 'ranking' && rankingQuery.isFetching) ||
+    (activeTab === 'prices' && pricesQuery.isFetching) ||
+    (activeTab === 'audit' && auditQuery.isFetching)
 
   function handleSavePrice() {
     const nextErrors: typeof priceErrors = {}
@@ -225,222 +260,254 @@ export function ObservabilityPage() {
     return { items: sorted.slice(0, 8), total }
   }, [rankingQuery.data, rankingMetric])
 
-  const callColumns: ColumnDef<LLMCallLog>[] = [
-    {
-      accessorKey: 'module',
-      header: '模块',
-      cell: ({ row }) => <Badge variant="outline">{row.original.module}</Badge>,
-    },
-    {
-      accessorKey: 'modelName',
-      header: '模型',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
-      ),
-    },
-    {
-      accessorKey: 'totalTokens',
-      header: 'Token（输入/输出）',
-      cell: ({ row }) => {
-        const { promptTokens, completionTokens, totalTokens } = row.original
-        if (totalTokens === null && promptTokens === null && completionTokens === null) {
-          return <span className="text-xs text-ink-muted">未采集</span>
-        }
-        return (
-          <span className="tabular-nums text-xs text-ink-secondary">
-            {totalTokens !== null ? totalTokens.toLocaleString() : '—'} (
-            {promptTokens !== null ? promptTokens.toLocaleString() : '—'} /{' '}
-            {completionTokens !== null ? completionTokens.toLocaleString() : '—'})
-          </span>
-        )
-      },
-    },
-    {
-      accessorKey: 'cost',
-      header: '费用',
-      cell: ({ row }) =>
-        row.original.cost === null ? (
-          <span className="text-xs text-ink-muted">未采集</span>
-        ) : (
-          <span className="font-mono tabular-nums text-xs">${row.original.cost.toFixed(5)}</span>
+  const callColumns = useMemo<ColumnDef<LLMCallLog>[]>(
+    () => [
+      {
+        accessorKey: 'module',
+        header: '模块',
+        cell: ({ row }) => (
+          <Badge variant="outline" className="whitespace-nowrap">
+            {row.original.module}
+          </Badge>
         ),
-    },
-    {
-      accessorKey: 'latencyMs',
-      header: '耗时(ms)',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-secondary">
-          {row.original.latencyMs.toLocaleString()}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'createTime',
-      header: '时间',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-muted">{row.original.createTime}</span>
-      ),
-    },
-  ]
+      },
+      {
+        accessorKey: 'modelName',
+        header: '模型',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
+        ),
+      },
+      {
+        accessorKey: 'totalTokens',
+        header: 'Token（输入/输出）',
+        cell: ({ row }) => {
+          const { promptTokens, completionTokens, totalTokens } = row.original
+          if (totalTokens === null && promptTokens === null && completionTokens === null) {
+            return <span className="whitespace-nowrap text-xs text-ink-muted">未采集</span>
+          }
+          return (
+            <span className="whitespace-nowrap tabular-nums text-xs text-ink-secondary">
+              {formatTokenCount(totalTokens)} ({formatTokenCount(promptTokens)} /{' '}
+              {formatTokenCount(completionTokens)})
+            </span>
+          )
+        },
+      },
+      {
+        accessorKey: 'cost',
+        header: () => <span className="whitespace-nowrap">预估成本</span>,
+        cell: ({ row }) =>
+          row.original.cost === null ? (
+            <span className="whitespace-nowrap text-xs text-ink-muted">未采集</span>
+          ) : (
+            <span className="whitespace-nowrap font-mono tabular-nums text-xs">
+              ${row.original.cost.toFixed(5)}
+            </span>
+          ),
+      },
+      {
+        accessorKey: 'latencyMs',
+        header: () => <span className="whitespace-nowrap">耗时(ms)</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-secondary">
+            {row.original.latencyMs.toLocaleString()}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'createTime',
+        header: '时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-muted">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  )
 
-  const rankingColumns: ColumnDef<CostSummaryBucket>[] = [
-    {
-      accessorKey: 'modelName',
-      header: '模型',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink">
-          {row.original.modelName || '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'totalCalls',
-      header: '调用次数',
-      cell: ({ row }) => (
-        <span className="tabular-nums">{row.original.totalCalls.toLocaleString()}</span>
-      ),
-    },
-    {
-      accessorKey: 'unknownCalls',
-      header: '未采集用量次数',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-ink-secondary">
-          {(row.original.unknownCalls ?? 0).toLocaleString()}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'totalTokens',
-      header: '已知 Token',
-      cell: ({ row }) => (
-        <span className="tabular-nums">{row.original.totalTokens.toLocaleString()}</span>
-      ),
-    },
-    {
-      accessorKey: 'totalCost',
-      header: '已知费用',
-      cell: ({ row }) => (
-        <span className="font-mono tabular-nums text-xs">${row.original.totalCost.toFixed(4)}</span>
-      ),
-    },
-    {
-      accessorKey: 'avgLatency',
-      header: '平均延迟(ms)',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-ink-secondary">
-          {Math.round(row.original.avgLatency).toLocaleString()}
-        </span>
-      ),
-    },
-  ]
+  const rankingColumns = useMemo<ColumnDef<CostSummaryBucket>[]>(
+    () => [
+      {
+        accessorKey: 'modelName',
+        header: '模型',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink">
+            {row.original.modelName || '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'totalCalls',
+        header: () => <span className="whitespace-nowrap">调用次数</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums">
+            {row.original.totalCalls.toLocaleString()}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'unknownCalls',
+        header: () => <span className="whitespace-nowrap">未采集用量</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-ink-secondary">
+            {(row.original.unknownCalls ?? 0).toLocaleString()}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'totalTokens',
+        header: () => <span className="whitespace-nowrap">已知 Token</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums">
+            {row.original.totalTokens.toLocaleString()}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'totalCost',
+        header: () => <span className="whitespace-nowrap">预估成本</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono tabular-nums text-xs">
+            ${row.original.totalCost.toFixed(4)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'avgLatency',
+        header: () => <span className="whitespace-nowrap">平均延迟</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-ink-secondary">
+            {Math.round(row.original.avgLatency).toLocaleString()} ms
+          </span>
+        ),
+      },
+    ],
+    [],
+  )
 
-  const priceColumns: ColumnDef<ModelPrice>[] = [
-    {
-      accessorKey: 'provider',
-      header: 'Provider',
-      cell: ({ row }) => <Badge variant="outline">{row.original.provider}</Badge>,
-    },
-    {
-      accessorKey: 'modelName',
-      header: '模型名称',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
-      ),
-    },
-    {
-      accessorKey: 'inputPricePer1k',
-      header: '输入单价 / 1k',
-      cell: ({ row }) => (
-        <span className="font-mono tabular-nums text-xs">{row.original.inputPricePer1k}</span>
-      ),
-    },
-    {
-      accessorKey: 'outputPricePer1k',
-      header: '输出单价 / 1k',
-      cell: ({ row }) => (
-        <span className="font-mono tabular-nums text-xs">{row.original.outputPricePer1k}</span>
-      ),
-    },
-    {
-      accessorKey: 'currency',
-      header: '币种',
-      cell: ({ row }) => <Badge variant="secondary">{row.original.currency || 'USD'}</Badge>,
-    },
-    ...(isAdmin
-      ? [
-          {
-            id: 'edit',
-            header: '操作',
-            enableSorting: false,
-            cell: ({ row }: { row: { original: ModelPrice } }) => (
-              <Tooltip content="编辑单价">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`编辑模型单价 ${row.original.modelName}`}
-                  onClick={() => {
-                    setPriceErrors({})
-                    setPriceForm({
-                      provider: row.original.provider,
-                      modelName: row.original.modelName,
-                      inputPricePer1k: String(row.original.inputPricePer1k),
-                      outputPricePer1k: String(row.original.outputPricePer1k),
-                      currency: row.original.currency || 'USD',
-                    })
-                    setPriceOpen(true)
-                  }}
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            ),
-          } satisfies ColumnDef<ModelPrice>,
-        ]
-      : []),
-  ]
+  const priceColumns = useMemo<ColumnDef<ModelPrice>[]>(
+    () => [
+      {
+        accessorKey: 'provider',
+        header: 'Provider',
+        cell: ({ row }) => <Badge variant="outline">{row.original.provider}</Badge>,
+      },
+      {
+        accessorKey: 'modelName',
+        header: '模型名称',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink">{row.original.modelName}</span>
+        ),
+      },
+      {
+        accessorKey: 'inputPricePer1k',
+        header: () => <span className="whitespace-nowrap">输入单价 / 1k</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono tabular-nums text-xs">
+            {row.original.inputPricePer1k}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'outputPricePer1k',
+        header: () => <span className="whitespace-nowrap">输出单价 / 1k</span>,
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono tabular-nums text-xs">
+            {row.original.outputPricePer1k}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'currency',
+        header: '币种',
+        cell: ({ row }) => <Badge variant="secondary">{row.original.currency || 'USD'}</Badge>,
+      },
+      ...(isAdmin
+        ? [
+            {
+              id: 'edit',
+              header: '操作',
+              enableSorting: false,
+              cell: ({ row }: { row: { original: ModelPrice } }) => (
+                <Tooltip content="编辑单价">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`编辑模型单价 ${row.original.modelName}`}
+                    className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                    onClick={() => {
+                      setPriceErrors({})
+                      setPriceForm({
+                        provider: row.original.provider,
+                        modelName: row.original.modelName,
+                        inputPricePer1k: String(row.original.inputPricePer1k),
+                        outputPricePer1k: String(row.original.outputPricePer1k),
+                        currency: row.original.currency || 'USD',
+                      })
+                      setPriceOpen(true)
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              ),
+            } satisfies ColumnDef<ModelPrice>,
+          ]
+        : []),
+    ],
+    [isAdmin],
+  )
 
-  const auditColumns: ColumnDef<AuditLog>[] = [
-    {
-      accessorKey: 'action',
-      header: '动作',
-      cell: ({ row }) => <Badge variant="outline">{row.original.action}</Badge>,
-    },
-    {
-      accessorKey: 'resourceType',
-      header: '资源类型',
-      cell: ({ row }) => (
-        <span className="text-xs text-ink-secondary">{row.original.resourceType}</span>
-      ),
-    },
-    {
-      accessorKey: 'resourceId',
-      header: '资源 ID',
-      cell: ({ row }) => (
-        <span className="font-mono tabular-nums text-xs text-ink-muted">
-          {row.original.resourceId ?? '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'ip',
-      header: '来源 IP',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted">{row.original.ip || '—'}</span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '时间',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-muted">{row.original.createTime}</span>
-      ),
-    },
-  ]
+  const auditColumns = useMemo<ColumnDef<AuditLog>[]>(
+    () => [
+      {
+        accessorKey: 'action',
+        header: '动作',
+        cell: ({ row }) => <Badge variant="outline">{row.original.action}</Badge>,
+      },
+      {
+        accessorKey: 'resourceType',
+        header: '资源类型',
+        cell: ({ row }) => (
+          <span className="text-xs text-ink-secondary">{row.original.resourceType}</span>
+        ),
+      },
+      {
+        accessorKey: 'resourceId',
+        header: '资源 ID',
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums text-xs text-ink-muted">
+            {row.original.resourceId ?? '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'ip',
+        header: '来源 IP',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted">{row.original.ip || '—'}</span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-muted">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  )
 
   return (
     <PageShell>
@@ -452,26 +519,12 @@ export function ObservabilityPage() {
 
       <PageToolbar
         left={
-          <div className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                { key: 'today', label: '今天' },
-                { key: '7d', label: '近 7 天' },
-                { key: '30d', label: '近 30 天' },
-                { key: 'all', label: '全部' },
-              ] as const
-            ).map((item) => (
-              <Button
-                key={item.key}
-                size="xs"
-                variant={preset === item.key ? 'secondary' : 'ghost'}
-                aria-pressed={preset === item.key}
-                onClick={() => applyPreset(item.key)}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel="统计时间区间"
+            options={DATE_PRESET_OPTIONS}
+            value={preset === 'custom' ? '' : preset}
+            onValueChange={(next) => applyPreset(next as Exclude<DatePreset, 'custom'>)}
+          />
         }
         right={
           <div className="flex flex-wrap items-center gap-2">
@@ -503,10 +556,22 @@ export function ObservabilityPage() {
               }}
             />
             {fromDate || toDate ? (
-              <Button variant="ghost" size="xs" onClick={() => applyPreset('all')}>
+              <Button variant="ghost" size="sm" onClick={() => applyPreset('all')}>
                 重置
               </Button>
             ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={handleRefreshActive}
+            >
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')}
+                aria-hidden="true"
+              />
+              刷新
+            </Button>
           </div>
         }
       />
@@ -514,7 +579,7 @@ export function ObservabilityPage() {
       {summaryQuery.isError ? (
         <ErrorState
           title="调用汇总加载失败"
-          message={summaryQuery.error instanceof Error ? summaryQuery.error.message : null}
+          message={getErrorMessage(summaryQuery.error, '调用汇总加载失败')}
           onRetry={() => void summaryQuery.refetch()}
         />
       ) : (
@@ -522,17 +587,16 @@ export function ObservabilityPage() {
       )}
 
       {unknownCalls > 0 ? (
-        <InlineAlert variant="warning" title="存在未采集到用量的调用">
-          当前统计窗口内共有{' '}
+        <InlineAlert variant="warning" className="py-2">
+          当前窗口有{' '}
           <span className="font-semibold tabular-nums text-ink">
             {unknownCalls.toLocaleString()}
           </span>{' '}
-          次调用未返回 Provider 用量帧，缺失用量不会按 0 计入；上方已知 Token
-          与费用汇总仅代表已采集到用量的部分，不可视为完整总计。
+          次调用未采集到 Provider 用量帧（不会按 0 计入），上方 Token 与费用仅代表已知部分。
         </InlineAlert>
       ) : null}
 
-      <Tabs defaultValue="calls">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as ObservabilityTab)}>
         <TabsList variant="underline">
           <TabsTrigger value="calls">LLM 调用日志</TabsTrigger>
           <TabsTrigger value="ranking">模型排行</TabsTrigger>
@@ -546,7 +610,7 @@ export function ObservabilityPage() {
             data={callsQuery.data?.records ?? []}
             isLoading={callsQuery.isLoading}
             isError={callsQuery.isError}
-            error={callsQuery.error instanceof Error ? callsQuery.error.message : null}
+            error={callsQuery.error ? getErrorMessage(callsQuery.error, '调用日志加载失败') : null}
             onRetry={() => void callsQuery.refetch()}
             emptyTitle="暂无调用记录"
             emptyDescription="当前时间范围内没有记录到 LLM 调用日志"
@@ -570,25 +634,12 @@ export function ObservabilityPage() {
                     : '按当前筛选区间展示各模型占比（仅统计已采集用量）'}
                 </CardDescription>
               </div>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { key: 'cost', label: '按费用' },
-                    { key: 'tokens', label: '按 Token' },
-                    { key: 'calls', label: '按调用数' },
-                  ] as const
-                ).map((item) => (
-                  <Button
-                    key={item.key}
-                    size="xs"
-                    variant={rankingMetric === item.key ? 'secondary' : 'ghost'}
-                    aria-pressed={rankingMetric === item.key}
-                    onClick={() => setRankingMetric(item.key)}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
-              </div>
+              <SegmentedControl
+                ariaLabel="模型排行指标维度"
+                options={RANKING_METRIC_OPTIONS}
+                value={rankingMetric}
+                onValueChange={(next) => setRankingMetric(next as RankingMetric)}
+              />
             </CardHeader>
             <CardContent>
               {rankingQuery.isLoading ? (
@@ -596,7 +647,7 @@ export function ObservabilityPage() {
               ) : rankingQuery.isError ? (
                 <ErrorState
                   title="模型分布加载失败"
-                  message={rankingQuery.error instanceof Error ? rankingQuery.error.message : null}
+                  message={getErrorMessage(rankingQuery.error, '模型分布加载失败')}
                   onRetry={() => void rankingQuery.refetch()}
                   compact
                 />
@@ -636,9 +687,9 @@ export function ObservabilityPage() {
                             {formattedValue} · {pct.toFixed(1)}%
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+                        <div className="h-2 w-full overflow-hidden rounded-[var(--radius-xs)] bg-surface-subtle">
                           <div
-                            className="h-full rounded-full bg-primary transition-[width] duration-[var(--duration-standard)]"
+                            className="h-full rounded-[var(--radius-xs)] bg-primary transition-[width] duration-[var(--duration-standard)]"
                             style={{ width: `${Math.max(pct, value > 0 ? 2 : 0)}%` }}
                           />
                         </div>
@@ -655,7 +706,9 @@ export function ObservabilityPage() {
             data={rankingQuery.data ?? []}
             isLoading={rankingQuery.isLoading}
             isError={rankingQuery.isError}
-            error={rankingQuery.error instanceof Error ? rankingQuery.error.message : null}
+            error={
+              rankingQuery.error ? getErrorMessage(rankingQuery.error, '排行数据加载失败') : null
+            }
             onRetry={() => void rankingQuery.refetch()}
             emptyTitle="暂无排行数据"
           />
@@ -695,7 +748,9 @@ export function ObservabilityPage() {
             data={pricesQuery.data ?? []}
             isLoading={pricesQuery.isLoading}
             isError={pricesQuery.isError}
-            error={pricesQuery.error instanceof Error ? pricesQuery.error.message : null}
+            error={
+              pricesQuery.error ? getErrorMessage(pricesQuery.error, '模型定价加载失败') : null
+            }
             onRetry={() => void pricesQuery.refetch()}
             emptyTitle="暂无模型定价"
             emptyDescription={
@@ -710,7 +765,7 @@ export function ObservabilityPage() {
             data={auditQuery.data?.records ?? []}
             isLoading={auditQuery.isLoading}
             isError={auditQuery.isError}
-            error={auditQuery.error instanceof Error ? auditQuery.error.message : null}
+            error={auditQuery.error ? getErrorMessage(auditQuery.error, '审计日志加载失败') : null}
             onRetry={() => void auditQuery.refetch()}
             emptyTitle="暂无审计日志"
             emptyDescription="当前时间范围内未记录到写操作审计事件"

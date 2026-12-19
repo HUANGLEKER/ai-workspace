@@ -1,8 +1,8 @@
-import { cn } from '@/lib/cn'
 import { Slot } from '@radix-ui/react-slot'
-import { type VariantProps, cva } from 'class-variance-authority'
+import { cva, type VariantProps } from 'class-variance-authority'
 import { Loader2 } from 'lucide-react'
 import type { ComponentProps } from 'react'
+import { cn } from '@/lib/cn'
 
 export const buttonVariants = cva(
   'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-control)] font-medium transition-colors duration-[var(--duration-fast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:translate-y-[0.5px] disabled:pointer-events-none disabled:opacity-45 cursor-pointer',

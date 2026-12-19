@@ -1,15 +1,7 @@
 import type { Edge, Node } from '@xyflow/react'
 
 export type WorkflowNodeKind =
-  | 'start'
-  | 'end'
-  | 'llm'
-  | 'rag'
-  | 'agent'
-  | 'code'
-  | 'condition'
-  | 'approval'
-  | 'http'
+  'start' | 'end' | 'llm' | 'rag' | 'agent' | 'code' | 'condition' | 'approval' | 'http'
 
 export type WorkflowNodeMetaType = WorkflowNodeKind | 'unknown'
 
@@ -105,7 +97,7 @@ export function normalizeWorkflowNodeType(rawType: unknown): string {
 export function getWorkflowNodeMeta(rawType: unknown): WorkflowNodeMeta {
   const raw = rawType == null ? '' : String(rawType).trim()
   const key = raw.toLowerCase()
-  if (Object.prototype.hasOwnProperty.call(WORKFLOW_NODE_META, key)) {
+  if (Object.hasOwn(WORKFLOW_NODE_META, key)) {
     return WORKFLOW_NODE_META[key as WorkflowNodeKind]
   }
   return {

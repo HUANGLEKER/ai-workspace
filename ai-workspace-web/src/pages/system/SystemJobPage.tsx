@@ -1,6 +1,8 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Pencil, Play, Plus, Power, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import {
-  type SysJob,
-  type SysJobLog,
   addJob,
   changeJobStatus,
   cleanJobLogs,
@@ -9,6 +11,8 @@ import {
   pageJobLogs,
   pageJobs,
   runJob,
+  type SysJob,
+  type SysJobLog,
   updateJob,
 } from '@/api/job'
 import {
@@ -36,10 +40,7 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Pencil, Play, Plus, Power, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { formatTime, getErrorMessage } from '@/utils/format'
 
 const CRON_PRESETS = [
   { label: '每分钟', value: '0 * * * * *' },
@@ -50,6 +51,7 @@ const CRON_PRESETS = [
 
 export function SystemJobPage() {
   const qc = useQueryClient()
+  const [activeTab, setActiveTab] = useState<'jobs' | 'logs'>('jobs')
   const [page, setPage] = useState(1)
   const [logPage, setLogPage] = useState(1)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -75,6 +77,7 @@ export function SystemJobPage() {
   const logsQuery = useQuery({
     queryKey: ['system', 'job-logs', logPage],
     queryFn: () => pageJobLogs({ page: logPage, size: 10 }),
+    enabled: activeTab === 'logs',
   })
   const handlersQuery = useQuery({
     queryKey: ['system', 'job-handlers'],
@@ -146,7 +149,7 @@ export function SystemJobPage() {
     setDialogOpen(true)
   }
 
-  function openEdit(j: SysJob) {
+  const openEdit = useCallback((j: SysJob) => {
     setEditing(j)
     setFormErrors({})
     setForm({
@@ -156,7 +159,7 @@ export function SystemJobPage() {
       remark: j.remark || '',
     })
     setDialogOpen(true)
-  }
+  }, [])
 
   function handleSave() {
     const nextErrors: typeof formErrors = {}
@@ -168,155 +171,170 @@ export function SystemJobPage() {
     saveMutation.mutate()
   }
 
-  const jobColumns: ColumnDef<SysJob>[] = [
-    {
-      accessorKey: 'jobName',
-      header: '任务名称',
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="font-medium text-ink">{row.original.jobName}</div>
-          {row.original.remark ? (
-            <div className="line-clamp-1 text-xs text-ink-muted">{row.original.remark}</div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'invokeTarget',
-      header: 'Handler',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
-      ),
-    },
-    {
-      accessorKey: 'cronExpression',
-      header: 'Cron 表达式',
-      cell: ({ row }) => (
-        <code className="whitespace-nowrap rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
-          {row.original.cronExpression}
-        </code>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => (
-        <StatusBadge
-          status={row.original.status === 0 ? 'RUNNING' : 'PAUSED'}
-          variant={row.original.status === 0 ? 'success' : 'secondary'}
-        />
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const j = row.original
-        const toggleLabel = j.status === 0 ? '停用' : '启用'
-        return (
-          <div className="flex items-center gap-1">
-            <Tooltip content="编辑任务">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`编辑任务 ${j.jobName}`}
-                onClick={() => openEdit(j)}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            {j.id ? (
-              <>
-                <Tooltip content="立即执行">
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`立即执行 ${j.jobName}`}
-                      disabled={runMutation.isPending}
-                      onClick={() => runMutation.mutate(j.id!)}
-                    >
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip content={toggleLabel}>
-                  <span className="inline-flex">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`${toggleLabel} ${j.jobName}`}
-                      disabled={statusMutation.isPending}
-                      onClick={() =>
-                        statusMutation.mutate({ id: j.id!, status: j.status === 0 ? 1 : 0 })
-                      }
-                    >
-                      <Power
-                        className={`h-3.5 w-3.5 ${j.status === 0 ? 'text-success' : 'text-ink-muted'}`}
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip content="删除">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`删除任务 ${j.jobName}`}
-                    className="text-danger hover:bg-danger-bg hover:text-danger"
-                    onClick={() => setDeletingJob(j)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              </>
+  const runMutate = runMutation.mutate
+  const runPending = runMutation.isPending
+  const statusMutate = statusMutation.mutate
+  const statusPending = statusMutation.isPending
+
+  const jobColumns = useMemo<ColumnDef<SysJob>[]>(
+    () => [
+      {
+        accessorKey: 'jobName',
+        header: '任务名称',
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="font-medium text-ink">{row.original.jobName}</div>
+            {row.original.remark ? (
+              <div className="line-clamp-1 text-xs text-ink-muted">{row.original.remark}</div>
             ) : null}
           </div>
-        )
+        ),
       },
-    },
-  ]
+      {
+        accessorKey: 'invokeTarget',
+        header: 'Handler',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
+        ),
+      },
+      {
+        accessorKey: 'cronExpression',
+        header: 'Cron 表达式',
+        cell: ({ row }) => (
+          <code className="whitespace-nowrap rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
+            {row.original.cronExpression}
+          </code>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.status === 0 ? 'RUNNING' : 'PAUSED'}
+            variant={row.original.status === 0 ? 'success' : 'secondary'}
+          />
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const j = row.original
+          const toggleLabel = j.status === 0 ? '停用' : '启用'
+          return (
+            <div className="flex items-center gap-1">
+              <Tooltip content="编辑任务">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`编辑任务 ${j.jobName}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => openEdit(j)}
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              {j.id ? (
+                <>
+                  <Tooltip content="立即执行">
+                    <span className="inline-flex">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`立即执行 ${j.jobName}`}
+                        className="text-ink-muted hover:bg-accent hover:text-primary-text focus-visible:bg-accent focus-visible:text-primary-text"
+                        disabled={runPending}
+                        onClick={() => runMutate(j.id!)}
+                      >
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  <Tooltip content={toggleLabel}>
+                    <span className="inline-flex">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`${toggleLabel} ${j.jobName}`}
+                        className={
+                          j.status === 0
+                            ? 'text-ink-muted hover:bg-warning-bg hover:text-warning focus-visible:bg-warning-bg focus-visible:text-warning'
+                            : 'text-ink-muted hover:bg-success-bg hover:text-success focus-visible:bg-success-bg focus-visible:text-success'
+                        }
+                        disabled={statusPending}
+                        onClick={() => statusMutate({ id: j.id!, status: j.status === 0 ? 1 : 0 })}
+                      >
+                        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  <Tooltip content="删除">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`删除任务 ${j.jobName}`}
+                      className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                      onClick={() => setDeletingJob(j)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
+                </>
+              ) : null}
+            </div>
+          )
+        },
+      },
+    ],
+    [openEdit, runMutate, runPending, statusMutate, statusPending],
+  )
 
-  const logColumns: ColumnDef<SysJobLog>[] = [
-    {
-      accessorKey: 'jobName',
-      header: '任务名称',
-      cell: ({ row }) => <span className="font-medium text-ink">{row.original.jobName}</span>,
-    },
-    {
-      accessorKey: 'invokeTarget',
-      header: 'Handler',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '结果',
-      cell: ({ row }) => <StatusBadge status={row.original.status === 0 ? 'SUCCESS' : 'FAILED'} />,
-    },
-    {
-      accessorKey: 'costMs',
-      header: '耗时(ms)',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-secondary">
-          {row.original.costMs !== undefined && row.original.costMs !== null
-            ? row.original.costMs.toLocaleString()
-            : '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '执行时间',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-muted">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-  ]
+  const logColumns = useMemo<ColumnDef<SysJobLog>[]>(
+    () => [
+      {
+        accessorKey: 'jobName',
+        header: '任务名称',
+        cell: ({ row }) => <span className="font-medium text-ink">{row.original.jobName}</span>,
+      },
+      {
+        accessorKey: 'invokeTarget',
+        header: 'Handler',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary">{row.original.invokeTarget}</span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '结果',
+        cell: ({ row }) => (
+          <StatusBadge status={row.original.status === 0 ? 'SUCCESS' : 'FAILED'} />
+        ),
+      },
+      {
+        accessorKey: 'costMs',
+        header: '耗时(ms)',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-secondary">
+            {row.original.costMs !== undefined && row.original.costMs !== null
+              ? row.original.costMs.toLocaleString()
+              : '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '执行时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-muted">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  )
 
   return (
     <PageShell>
@@ -332,7 +350,7 @@ export function SystemJobPage() {
         }
       />
 
-      <Tabs defaultValue="jobs">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'jobs' | 'logs')}>
         <TabsList variant="underline">
           <TabsTrigger value="jobs">任务列表</TabsTrigger>
           <TabsTrigger value="logs">执行日志</TabsTrigger>
@@ -344,7 +362,7 @@ export function SystemJobPage() {
             data={jobsQuery.data?.records ?? []}
             isLoading={jobsQuery.isLoading}
             isError={jobsQuery.isError}
-            error={jobsQuery.error instanceof Error ? jobsQuery.error.message : null}
+            error={jobsQuery.error ? getErrorMessage(jobsQuery.error, '定时任务加载失败') : null}
             onRetry={() => void jobsQuery.refetch()}
             emptyTitle="暂无定时任务"
             emptyDescription="点击右上角「新建任务」创建后台定时调度"
@@ -383,7 +401,7 @@ export function SystemJobPage() {
             data={logsQuery.data?.records ?? []}
             isLoading={logsQuery.isLoading}
             isError={logsQuery.isError}
-            error={logsQuery.error instanceof Error ? logsQuery.error.message : null}
+            error={logsQuery.error ? getErrorMessage(logsQuery.error, '执行日志加载失败') : null}
             onRetry={() => void logsQuery.refetch()}
             emptyTitle="暂无执行日志"
             emptyDescription="任务调度或手动触发执行后，日志记录将显示在此处"

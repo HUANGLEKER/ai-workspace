@@ -1,9 +1,13 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Braces, CheckCircle2, Plus, RotateCcw, Search, Trash2, XCircle } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import {
-  type Plugin,
-  type PluginManifest,
   deletePlugin,
   importPluginManifest,
   listPlugins,
+  type Plugin,
+  type PluginManifest,
 } from '@/api/plugin'
 import {
   Badge,
@@ -25,11 +29,8 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { CheckCircle2, Plus, RotateCcw, Search, Trash2, Wand2, XCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { getErrorMessage } from '@/utils/format'
 
 const SAMPLE_MANIFEST = JSON.stringify(
   {
@@ -78,6 +79,7 @@ function parseManifestValidation(text: string): {
 export function PluginPage() {
   const qc = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [manifestText, setManifestText] = useState(SAMPLE_MANIFEST)
   const [deletingPlugin, setDeletingPlugin] = useState<Plugin | null>(null)
@@ -88,7 +90,7 @@ export function PluginPage() {
 
   const filteredData = useMemo(() => {
     const list = query.data ?? []
-    const kw = keyword.trim().toLowerCase()
+    const kw = debouncedKeyword.trim().toLowerCase()
     if (!kw) return list
     return list.filter(
       (item) =>
@@ -96,7 +98,7 @@ export function PluginPage() {
         (item.version || '').toLowerCase().includes(kw) ||
         (item.description || '').toLowerCase().includes(kw),
     )
-  }, [query.data, keyword])
+  }, [query.data, debouncedKeyword])
 
   const importMutation = useMutation({
     mutationFn: async () => {
@@ -108,10 +110,7 @@ export function PluginPage() {
       toast.success('插件已导入')
       void qc.invalidateQueries({ queryKey: ['plugins'] })
     },
-    onError: (err) =>
-      toast.error(
-        localizeRequestError(err instanceof Error ? err.message : 'Manifest 解析或导入失败'),
-      ),
+    onError: (err) => toast.error(getErrorMessage(err, 'Manifest 解析或导入失败')),
   })
 
   const deleteMutation = useMutation({
@@ -121,8 +120,7 @@ export function PluginPage() {
       toast.success('插件已删除')
       void qc.invalidateQueries({ queryKey: ['plugins'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '删除失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '删除失败')),
   })
 
   function formatManifest() {
@@ -134,58 +132,61 @@ export function PluginPage() {
     }
   }
 
-  const columns: ColumnDef<Plugin>[] = [
-    {
-      accessorKey: 'name',
-      header: '插件名称',
-      cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
-    },
-    {
-      accessorKey: 'version',
-      header: '版本',
-      cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono tabular-nums">
-          v{row.original.version}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'toolCount',
-      header: '工具数',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs font-medium text-ink-secondary">
-          {(row.original.toolCount ?? 0).toLocaleString()}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'description',
-      header: '描述',
-      cell: ({ row }) => (
-        <span className="line-clamp-1 text-xs text-ink-secondary">
-          {row.original.description || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Tooltip content="删除插件">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`删除插件 ${row.original.name}`}
-            className="text-danger hover:bg-danger-bg hover:text-danger"
-            onClick={() => setDeletingPlugin(row.original)}
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </Tooltip>
-      ),
-    },
-  ]
+  const columns = useMemo<ColumnDef<Plugin>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: '插件名称',
+        cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
+      },
+      {
+        accessorKey: 'version',
+        header: '版本',
+        cell: ({ row }) => (
+          <Badge variant="outline" className="font-mono tabular-nums">
+            v{row.original.version}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'toolCount',
+        header: '工具数',
+        cell: ({ row }) => (
+          <span className="tabular-nums text-xs font-medium text-ink-secondary">
+            {(row.original.toolCount ?? 0).toLocaleString()}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'description',
+        header: '描述',
+        cell: ({ row }) => (
+          <span className="line-clamp-1 text-xs text-ink-secondary">
+            {row.original.description || '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Tooltip content="删除插件">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`删除插件 ${row.original.name}`}
+              className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+              onClick={() => setDeletingPlugin(row.original)}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        ),
+      },
+    ],
+    [],
+  )
 
   return (
     <PageShell>
@@ -230,11 +231,11 @@ export function PluginPage() {
         data={filteredData}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, '插件列表加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword ? '未找到匹配插件' : '暂无已导入插件'}
+        emptyTitle={debouncedKeyword ? '未找到匹配插件' : '暂无已导入插件'}
         emptyDescription={
-          keyword ? '请尝试调整搜索关键词' : '点击右上角「导入 Manifest」导入插件定义'
+          debouncedKeyword ? '请尝试调整搜索关键词' : '点击右上角「导入 Manifest」导入插件定义'
         }
       />
 
@@ -291,7 +292,7 @@ export function PluginPage() {
                     disabled={!manifestCheck.valid}
                     onClick={formatManifest}
                   >
-                    <Wand2 className="h-3 w-3" aria-hidden="true" />
+                    <Braces className="h-3 w-3" aria-hidden="true" />
                     格式化 JSON
                   </Button>
                 </div>

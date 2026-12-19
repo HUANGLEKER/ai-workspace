@@ -1,7 +1,7 @@
-import { cn } from '@/lib/cn'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import type { HTMLAttributes, ReactNode } from 'react'
+import { cn } from '@/lib/cn'
 
 export const Sheet = DialogPrimitive.Root
 export const SheetTrigger = DialogPrimitive.Trigger
@@ -22,11 +22,13 @@ export function SheetContent({
 }: SheetContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)]" />
+      <DialogPrimitive.Overlay className="ui-overlay-enter fixed inset-0 z-50 bg-[var(--c-overlay)]" />
       <DialogPrimitive.Content
         className={cn(
           'fixed top-0 bottom-0 z-50 flex w-80 max-w-[90vw] flex-col bg-surface text-ink shadow-[var(--shadow-dialog)] focus:outline-none',
-          side === 'left' ? 'left-0 border-r border-line' : 'right-0 border-l border-line',
+          side === 'left'
+            ? 'ui-sheet-enter-left left-0 border-r border-line'
+            : 'ui-sheet-enter-right right-0 border-l border-line',
           className,
         )}
         {...props}

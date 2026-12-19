@@ -1,8 +1,8 @@
+import { CheckCircle2, Loader2, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { initSlideCaptcha, verifySlideCaptcha } from '@/api/auth'
 import { Button } from '@/components/ui'
 import type { SlideCaptchaInit } from '@/types'
-import { CheckCircle2, Loader2, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
 
 interface SlideCaptchaProps {
   onVerified: (captchaToken: string) => void

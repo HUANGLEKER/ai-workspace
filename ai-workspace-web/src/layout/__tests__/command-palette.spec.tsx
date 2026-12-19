@@ -63,4 +63,30 @@ describe('CommandPalette', () => {
     rerender(<CommandPalette open onOpenChange={onOpenChange} />)
     expect((screen.getByLabelText('搜索页面或快捷操作') as HTMLInputElement).value).toBe('')
   })
+
+  it('cycles active item with ArrowDown/ArrowUp and supports clearing query', () => {
+    const onOpenChange = vi.fn()
+    render(<CommandPalette open onOpenChange={onOpenChange} />)
+
+    const input = screen.getByPlaceholderText('搜索页面、功能或路由路径…') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '知识' } })
+
+    const kbBtn = screen.getByRole('button', { name: /知识库\s*\/knowledge\/base/ })
+    const docBtn = screen.getByRole('button', { name: /文档管理/ })
+    const ragBtn = screen.getByRole('button', { name: /知识库问答/ })
+
+    expect(kbBtn).toHaveAttribute('data-active', 'true')
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(docBtn).toHaveAttribute('data-active', 'true')
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(ragBtn).toHaveAttribute('data-active', 'true')
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(docBtn).toHaveAttribute('data-active', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }))
+    expect(input.value).toBe('')
+  })
 })

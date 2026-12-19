@@ -1,3 +1,5 @@
+import { BookOpen, ChevronDown, ChevronUp, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -13,8 +15,6 @@ import {
 import { cn } from '@/lib/cn'
 import { appShell } from '@/styles/design'
 import type { RagSource } from '@/types'
-import { BookOpen, ChevronDown, ChevronUp, FileText, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
 
 export interface RagCitationInspectorProps {
   sources: RagSource[]
@@ -30,9 +30,26 @@ function formatRelation(rel: Record<string, unknown>): string {
   const pred = rel.relation ?? rel.predicate ?? rel.type ?? rel.edge
   const dst = rel.target ?? rel.object ?? rel.to ?? rel.tail
   if (src && pred && dst) {
-    return `${String(src)} — ${String(pred)} → ${String(dst)}`
+    return `${String(src)} -> ${String(pred)} -> ${String(dst)}`
   }
   return JSON.stringify(rel)
+}
+
+function buildProvenanceParts(source: RagSource): string[] {
+  const parts: string[] = []
+  if (source.source_kind) parts.push(source.source_kind)
+  if (source.page_no != null) parts.push(`第 ${source.page_no} 页`)
+  if (source.sheet_name) parts.push(`Sheet: ${source.sheet_name}`)
+  if (source.start_offset != null && source.end_offset != null) {
+    parts.push(`偏移 ${source.start_offset}-${source.end_offset}`)
+  }
+  if (source.section_title) parts.push(source.section_title)
+  if (source.rerank_score != null) {
+    parts.push(`精排 ${source.rerank_score.toFixed(2)}`)
+  } else if (source.score != null) {
+    parts.push(`相关度 ${source.score.toFixed(2)}`)
+  }
+  return parts
 }
 
 function CitationEntry({
@@ -48,6 +65,7 @@ function CitationEntry({
   const itemRef = useRef<HTMLDivElement>(null)
   const excerpt = source.quote || source.content || ''
   const isLong = excerpt.length > 220
+  const provenanceParts = buildProvenanceParts(source)
 
   useEffect(() => {
     if (highlighted) {
@@ -64,51 +82,27 @@ function CitationEntry({
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-1.5">
-          <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-start gap-1.5">
-              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-ink-muted leading-4">
-                #{index + 1}
-              </span>
-              <span
-                className="min-w-0 break-words text-xs font-semibold leading-4 text-ink"
-                title={source.file_name || undefined}
-              >
-                {source.file_name || `来源 #${index + 1}`}
-              </span>
-            </div>
-          </div>
+        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-primary-text leading-4">
+            [{index + 1}]
+          </span>
+          <span
+            className="min-w-0 break-words text-xs font-semibold leading-4 text-ink"
+            title={source.file_name || undefined}
+          >
+            {source.file_name || `来源 #${index + 1}`}
+          </span>
         </div>
         {source.cited ? (
           <StatusBadge status="APPROVED" variant="success" label="已引用" className="shrink-0" />
         ) : null}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        {source.source_kind ? <Badge variant="outline">{source.source_kind}</Badge> : null}
-        {source.page_no != null ? (
-          <Badge variant="secondary" className="tabular-nums">
-            第 {source.page_no} 页
-          </Badge>
-        ) : null}
-        {source.sheet_name ? <Badge variant="secondary">Sheet: {source.sheet_name}</Badge> : null}
-        {source.section_title ? <Badge variant="secondary">{source.section_title}</Badge> : null}
-        {source.start_offset != null && source.end_offset != null ? (
-          <Badge variant="outline" className="font-mono tabular-nums">
-            offset {source.start_offset}–{source.end_offset}
-          </Badge>
-        ) : null}
-        {source.rerank_score != null ? (
-          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
-            精排 {source.rerank_score.toFixed(2)}
-          </span>
-        ) : source.score != null ? (
-          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
-            相关度 {source.score.toFixed(2)}
-          </span>
-        ) : null}
-      </div>
+      {provenanceParts.length > 0 ? (
+        <p className="mt-1.5 font-mono text-[11px] leading-4 tabular-nums text-ink-muted break-words">
+          {provenanceParts.join(' · ')}
+        </p>
+      ) : null}
 
       {excerpt ? (
         <div className="mt-2.5 border-l-2 border-line-strong pl-2.5">
@@ -147,9 +141,12 @@ function CitationEntry({
           <div className="text-[11px] font-medium text-ink-muted">关联实体</div>
           <div className="flex flex-wrap gap-1">
             {source.entities.map((entity) => (
-              <Badge key={entity} variant="secondary">
+              <span
+                key={entity}
+                className="inline-flex items-center rounded-[var(--radius-xs)] border border-line bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-4 text-ink-secondary"
+              >
                 {entity}
-              </Badge>
+              </span>
             ))}
           </div>
         </div>
@@ -166,7 +163,7 @@ function CitationEntry({
                   key={`${source.chunk_id ?? source.document_id}-${formatted}`}
                   className="font-mono break-all"
                 >
-                  · {formatted}
+                  {formatted}
                 </li>
               )
             })}

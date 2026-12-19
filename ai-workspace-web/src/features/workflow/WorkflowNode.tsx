@@ -1,5 +1,3 @@
-import { Badge } from '@/components/ui'
-import { cn } from '@/lib/cn'
 import { Handle, type NodeProps, Position } from '@xyflow/react'
 import {
   BookOpen,
@@ -14,8 +12,10 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { memo } from 'react'
+import { Badge } from '@/components/ui'
+import { cn } from '@/lib/cn'
 import { useWorkflowLookup } from './WorkflowLookupContext'
-import { type WorkflowNodeMetaType, getWorkflowNodeMeta } from './workflowDefinition'
+import { getWorkflowNodeMeta, type WorkflowNodeMetaType } from './workflowDefinition'
 
 const NODE_ICONS: Record<WorkflowNodeMetaType, typeof Cpu> = {
   start: Play,
@@ -92,7 +92,7 @@ export const WorkflowNode = memo(function WorkflowNode({ data, selected }: NodeP
   return (
     <div
       className={cn(
-        'w-[216px] overflow-hidden rounded-[var(--radius-control)] border bg-surface text-ink transition-colors duration-[var(--duration-fast)]',
+        'w-[216px] overflow-hidden rounded-[var(--radius-panel)] border bg-surface text-ink transition-[border-color,box-shadow] duration-[var(--duration-fast)]',
         selected ? 'border-primary ring-2 ring-primary/25' : 'border-line hover:border-line-strong',
       )}
     >

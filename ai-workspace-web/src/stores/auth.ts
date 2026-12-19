@@ -1,6 +1,6 @@
+import { create } from 'zustand'
 import { getUserInfo } from '@/api/auth'
 import type { UserInfo } from '@/types'
-import { create } from 'zustand'
 import { bindSession, resetUserScope, sessionToken, userEpoch } from './userScope'
 
 export interface AuthState {

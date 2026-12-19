@@ -1,3 +1,9 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation } from '@tanstack/react-query'
+import { Mail, ShieldCheck, Upload, User } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { z } from 'zod'
 import { updatePassword, updateProfile } from '@/api/auth'
 import request from '@/api/request'
 import {
@@ -15,18 +21,17 @@ import {
   PageShell,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
 import { useAuthStore } from '@/stores/auth'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation } from '@tanstack/react-query'
-import { Mail, ShieldCheck, Upload, User } from 'lucide-react'
-import { useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
-import { z } from 'zod'
+import { getErrorMessage } from '@/utils/format'
 
 const profileSchema = z.object({
   nickname: z.string().trim().min(1, '请输入昵称'),
-  email: z.string().trim().email('邮箱格式不正确').or(z.literal('')),
+  email: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || z.email().safeParse(val).success, {
+      error: '邮箱格式不正确',
+    }),
 })
 
 const passwordSchema = z
@@ -37,7 +42,7 @@ const passwordSchema = z
   })
   .refine((v) => v.newPassword === v.confirmPassword, {
     path: ['confirmPassword'],
-    message: '两次输入的新密码不一致',
+    error: '两次输入的新密码不一致',
   })
 
 function localizeRole(role: string): string {
@@ -102,8 +107,7 @@ export function ProfilePage() {
       await refreshUserInfo()
       toast.success('头像已更新')
     } catch (err) {
-      const msg = localizeRequestError(err instanceof Error ? err.message : '头像上传失败')
-      setAvatarError(msg)
+      setAvatarError(getErrorMessage(err, '头像上传失败'))
     } finally {
       setUploadingAvatar(false)
     }
@@ -238,6 +242,12 @@ export function ProfilePage() {
                 />
               </FormField>
 
+              {profileMutation.isError ? (
+                <InlineAlert variant="danger">
+                  {getErrorMessage(profileMutation.error, '个人资料更新失败')}
+                </InlineAlert>
+              ) : null}
+
               <Button type="submit" loading={profileMutation.isPending}>
                 {profileMutation.isPending ? '保存中…' : '保存资料'}
               </Button>
@@ -307,7 +317,13 @@ export function ProfilePage() {
                 />
               </FormField>
 
-              <Button type="submit" loading={passwordMutation.isPending}>
+              {passwordMutation.isError ? (
+                <InlineAlert variant="danger">
+                  {getErrorMessage(passwordMutation.error, '密码修改失败')}
+                </InlineAlert>
+              ) : null}
+
+              <Button type="submit" variant="secondary" loading={passwordMutation.isPending}>
                 {passwordMutation.isPending ? '提交中…' : '更新密码'}
               </Button>
             </form>

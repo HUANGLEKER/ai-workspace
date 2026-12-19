@@ -1,8 +1,13 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import type { ColumnDef } from '@tanstack/react-table'
+import { ArrowRight, GitCompare, Play, RefreshCw, Search } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { listAgents } from '@/api/agent'
 import {
+  compareEvalExperiments,
   type EvalCompareResult,
   type EvalExperiment,
-  compareEvalExperiments,
   getEvalDatasets,
   getEvalExperiments,
   runEvalExperiment,
@@ -21,6 +26,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  ErrorState,
   FormField,
   InlineAlert,
   Input,
@@ -34,13 +40,10 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/cn'
-import { localizeRequestError, localizeStatus } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
-import { ArrowRight, GitCompare, Play, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { localizeStatus } from '@/locales/zh-CN'
+import { formatTime, formatTokenCount, getErrorMessage } from '@/utils/format'
 
 const TARGET_TYPE_META: Record<string, { label: string; variant: BadgeProps['variant'] }> = {
   prompt: { label: '提示词', variant: 'info' },
@@ -49,24 +52,24 @@ const TARGET_TYPE_META: Record<string, { label: string; variant: BadgeProps['var
   workflow: { label: '工作流', variant: 'secondary' },
 }
 
-function getErrorMessage(err: unknown, fallback = '操作失败'): string {
-  return err instanceof Error ? localizeRequestError(err.message) : fallback
-}
-
-function formatTime(value?: number | string): string {
-  if (!value) return '—'
-  if (typeof value === 'string') return value
-  const ms = value < 1e12 ? value * 1000 : value
-  const d = new Date(ms)
-  if (Number.isNaN(d.getTime())) return '—'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 function formatSignedNumber(value: number, digits = 0, suffix = ''): string {
   const formatted = digits > 0 ? value.toFixed(digits) : value.toLocaleString()
   const prefix = value > 0 ? '+' : ''
   return `${prefix}${formatted}${suffix}`
+}
+
+function pickSummaryNumber(
+  summary: Record<string, unknown> | undefined,
+  keys: string[],
+): number | null {
+  if (!summary) return null
+  for (const key of keys) {
+    const val = summary[key]
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return val
+    }
+  }
+  return null
 }
 
 function formatSummaryNumber(
@@ -75,14 +78,9 @@ function formatSummaryNumber(
   digits = 0,
   nullText = '—',
 ): string {
-  if (!summary) return nullText
-  for (const key of keys) {
-    const val = summary[key]
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      return digits > 0 ? val.toFixed(digits) : val.toLocaleString()
-    }
-  }
-  return nullText
+  const val = pickSummaryNumber(summary, keys)
+  if (val === null) return nullText
+  return digits > 0 ? val.toFixed(digits) : val.toLocaleString()
 }
 
 function isExperimentActive(status?: string): boolean {
@@ -94,6 +92,8 @@ export function EvalExperimentPage() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [filterDatasetId, setFilterDatasetId] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ datasetId: '', targetType: 'prompt', targetId: '' })
   const [formErrors, setFormErrors] = useState<{ datasetId?: string; targetId?: string }>({})
@@ -168,11 +168,16 @@ export function EvalExperimentPage() {
       .map((w) => ({ id: w.id!, name: w.name }))
   }, [form.targetType, promptsQuery.data, kbQuery.data, agentsQuery.data, workflowsQuery.data])
 
-  const targetLoading =
-    (form.targetType === 'prompt' && promptsQuery.isLoading) ||
-    (form.targetType === 'rag' && kbQuery.isLoading) ||
-    (form.targetType === 'agent' && agentsQuery.isLoading) ||
-    (form.targetType === 'workflow' && workflowsQuery.isLoading)
+  const activeTargetQuery =
+    form.targetType === 'prompt'
+      ? promptsQuery
+      : form.targetType === 'rag'
+        ? kbQuery
+        : form.targetType === 'agent'
+          ? agentsQuery
+          : workflowsQuery
+
+  const targetLoading = activeTargetQuery.isLoading
 
   const datasetMap = useMemo(() => {
     const map = new Map<number, string>()
@@ -203,6 +208,22 @@ export function EvalExperimentPage() {
   })
 
   const records = experimentsQuery.data?.records ?? []
+  const filteredRecords = useMemo(() => {
+    const q = debouncedKeyword.trim().toLowerCase()
+    if (!q) return records
+    return records.filter((item) => {
+      const dsName = (datasetMap.get(item.datasetId) ?? '').toLowerCase()
+      const typeLabel = (TARGET_TYPE_META[item.targetType]?.label ?? item.targetType).toLowerCase()
+      return (
+        String(item.id).includes(q) ||
+        `#${item.id}`.includes(q) ||
+        String(item.targetId).includes(q) ||
+        dsName.includes(q) ||
+        typeLabel.includes(q) ||
+        item.targetType.toLowerCase().includes(q)
+      )
+    })
+  }, [records, debouncedKeyword, datasetMap])
   const compareOptions = allExperimentsQuery.data?.records ?? records
   const hasRunning = records.some((item) => isExperimentActive(item.status))
 
@@ -241,84 +262,87 @@ export function EvalExperimentPage() {
     runMutation.mutate()
   }
 
-  const columns: ColumnDef<EvalExperiment>[] = [
-    {
-      accessorKey: 'id',
-      header: '实验 ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink tabular-nums">
-          #{row.original.id}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'datasetId',
-      header: '数据集',
-      cell: ({ row }) => {
-        const name = datasetMap.get(row.original.datasetId)
-        return (
-          <div className="min-w-0">
-            <div className="truncate font-medium text-ink">
-              {name ?? `数据集 #${row.original.datasetId}`}
-            </div>
-            <div className="font-mono text-[11px] text-ink-muted tabular-nums">
-              #{row.original.datasetId}
-            </div>
-          </div>
-        )
+  const columns = useMemo<ColumnDef<EvalExperiment>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: '实验 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink tabular-nums">
+            #{row.original.id}
+          </span>
+        ),
       },
-    },
-    {
-      accessorKey: 'targetType',
-      header: '目标类型',
-      cell: ({ row }) => {
-        const meta = TARGET_TYPE_META[row.original.targetType]
-        return (
-          <Badge variant={meta?.variant ?? 'outline'}>
-            {meta?.label ?? row.original.targetType}
-          </Badge>
-        )
+      {
+        accessorKey: 'datasetId',
+        header: '数据集',
+        cell: ({ row }) => {
+          const name = datasetMap.get(row.original.datasetId)
+          return (
+            <div className="min-w-0">
+              <div className="truncate font-medium text-ink">
+                {name ?? `数据集 #${row.original.datasetId}`}
+              </div>
+              <div className="font-mono text-[11px] text-ink-muted tabular-nums">
+                #{row.original.datasetId}
+              </div>
+            </div>
+          )
+        },
       },
-    },
-    {
-      accessorKey: 'targetId',
-      header: '目标 ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary tabular-nums">
-          #{row.original.targetId}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'createTime',
-      header: '创建时间',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted tabular-nums">
-          {formatTime(row.original.createTime)}
-        </span>
-      ),
-    },
-    {
-      id: 'report',
-      header: '报告',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Link
-          to="/evaluation/experiment/$id"
-          params={{ id: String(row.original.id) }}
-          className="inline-flex items-center gap-1 text-xs font-medium text-primary-text hover:underline"
-        >
-          查看报告
-          <ArrowRight className="h-3 w-3" aria-hidden="true" />
-        </Link>
-      ),
-    },
-  ]
+      {
+        accessorKey: 'targetType',
+        header: '目标类型',
+        cell: ({ row }) => {
+          const meta = TARGET_TYPE_META[row.original.targetType]
+          return (
+            <Badge variant={meta?.variant ?? 'outline'}>
+              {meta?.label ?? row.original.targetType}
+            </Badge>
+          )
+        },
+      },
+      {
+        accessorKey: 'targetId',
+        header: '目标 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary tabular-nums">
+            #{row.original.targetId}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'createTime',
+        header: '创建时间',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+      {
+        id: 'report',
+        header: '报告',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Link
+            to="/evaluation/experiment/$id"
+            params={{ id: String(row.original.id) }}
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary-text hover:underline"
+          >
+            查看报告
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </Link>
+        ),
+      },
+    ],
+    [datasetMap],
+  )
 
   return (
     <PageShell>
@@ -346,27 +370,48 @@ export function EvalExperimentPage() {
 
       <PageToolbar
         left={
-          <div className="w-60">
-            <Select
-              size="sm"
-              aria-label="按数据集筛选实验"
-              value={filterDatasetId}
-              onChange={(e) => {
-                setFilterDatasetId(e.target.value)
-                setPage(1)
-              }}
-            >
-              <option value="">全部数据集</option>
-              {(datasetsQuery.data?.records ?? []).map((d) => (
-                <option key={d.id} value={d.id}>
-                  #{d.id} {d.name}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <>
+            <div className="w-56">
+              <Select
+                size="sm"
+                aria-label="按数据集筛选实验"
+                value={filterDatasetId}
+                onChange={(e) => {
+                  setFilterDatasetId(e.target.value)
+                  setPage(1)
+                }}
+              >
+                <option value="">全部数据集</option>
+                {(datasetsQuery.data?.records ?? []).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    #{d.id} {d.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                aria-hidden="true"
+              />
+              <Input
+                size="sm"
+                aria-label="筛选当前页实验"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="按实验 ID、数据集或类型筛选…"
+                className="pl-8"
+              />
+            </div>
+          </>
         }
         right={
           <>
+            {debouncedKeyword.trim() ? (
+              <Badge variant="secondary" className="tabular-nums">
+                当前页筛选：{filteredRecords.length} / {records.length} 条
+              </Badge>
+            ) : null}
             {hasRunning ? (
               <Badge variant="info" dot>
                 运行中实验自动刷新
@@ -378,6 +423,7 @@ export function EvalExperimentPage() {
                   variant="outline"
                   size="icon-sm"
                   aria-label="刷新实验列表"
+                  className="text-ink-muted hover:text-ink"
                   disabled={experimentsQuery.isFetching}
                   onClick={() => void experimentsQuery.refetch()}
                 >
@@ -392,27 +438,59 @@ export function EvalExperimentPage() {
         }
       />
 
+      {datasetsQuery.isError ? (
+        <ErrorState
+          compact
+          title="数据集选项加载失败"
+          message={getErrorMessage(datasetsQuery.error, '数据集选项加载失败')}
+          onRetry={() => void datasetsQuery.refetch()}
+        />
+      ) : null}
+
       <DataTable
         columns={columns}
-        data={records}
+        data={filteredRecords}
         isLoading={experimentsQuery.isLoading}
         isError={experimentsQuery.isError}
-        error={experimentsQuery.error instanceof Error ? experimentsQuery.error.message : null}
-        onRetry={() => void experimentsQuery.refetch()}
-        emptyTitle="暂无评测实验"
-        emptyDescription="选择评测数据集与目标资源，立即发起一次配置快照评测"
-        emptyAction={
-          <Button size="sm" onClick={openRunDialog}>
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            发起实验
-          </Button>
+        error={
+          experimentsQuery.isError
+            ? getErrorMessage(experimentsQuery.error, '评测实验列表加载失败')
+            : null
         }
-        pagination={{
-          page,
-          size: 10,
-          total: experimentsQuery.data?.total ?? 0,
-          onPageChange: setPage,
-        }}
+        onRetry={() => void experimentsQuery.refetch()}
+        emptyTitle={debouncedKeyword.trim() ? '当前页无匹配实验' : '暂无评测实验'}
+        emptyDescription={
+          debouncedKeyword.trim()
+            ? '请尝试清空筛选词或翻页查找'
+            : '选择评测数据集与目标资源，立即发起一次配置快照评测'
+        }
+        emptyAction={
+          debouncedKeyword.trim() ? (
+            <Button variant="outline" size="sm" onClick={() => setKeyword('')}>
+              清空筛选
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={openRunDialog}>
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              发起实验
+            </Button>
+          )
+        }
+        pagination={
+          debouncedKeyword.trim()
+            ? {
+                page: 1,
+                size: Math.max(filteredRecords.length, 10),
+                total: filteredRecords.length,
+                onPageChange: () => {},
+              }
+            : {
+                page,
+                size: 10,
+                total: experimentsQuery.data?.total ?? 0,
+                onPageChange: setPage,
+              }
+        }
       />
 
       <Dialog
@@ -434,6 +512,22 @@ export function EvalExperimentPage() {
               <InlineAlert variant="danger">
                 {getErrorMessage(runMutation.error, '启动实验失败')}
               </InlineAlert>
+            ) : null}
+            {datasetsQuery.isError ? (
+              <ErrorState
+                compact
+                title="数据集列表加载失败"
+                message={getErrorMessage(datasetsQuery.error, '无法加载可选评测数据集')}
+                onRetry={() => void datasetsQuery.refetch()}
+              />
+            ) : null}
+            {activeTargetQuery.isError ? (
+              <ErrorState
+                compact
+                title="目标资源列表加载失败"
+                message={getErrorMessage(activeTargetQuery.error, '无法加载归属资源列表')}
+                onRetry={() => void activeTargetQuery.refetch()}
+              />
             ) : null}
             <FormField
               label="评测数据集"
@@ -559,6 +653,14 @@ export function EvalExperimentPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {allExperimentsQuery.isError ? (
+              <ErrorState
+                compact
+                title="可选实验列表加载失败"
+                message={getErrorMessage(allExperimentsQuery.error, '无法加载完整对比实验列表')}
+                onRetry={() => void allExperimentsQuery.refetch()}
+              />
+            ) : null}
             {compareMutation.isError ? (
               <InlineAlert variant="danger">
                 {getErrorMessage(compareMutation.error, '实验对比失败')}
@@ -693,32 +795,34 @@ export function EvalExperimentPage() {
                       },
                       {
                         label: '目标模型 Token',
-                        a: formatSummaryNumber(
-                          compareResult.experimentSummary,
-                          ['total_tokens', 'totalTokens', 'targetTokens'],
-                          0,
-                          '未采集',
+                        a: formatTokenCount(
+                          pickSummaryNumber(compareResult.experimentSummary, [
+                            'total_tokens',
+                            'totalTokens',
+                            'targetTokens',
+                          ]),
                         ),
-                        b: formatSummaryNumber(
-                          compareResult.baselineSummary,
-                          ['total_tokens', 'totalTokens', 'targetTokens'],
-                          0,
-                          '未采集',
+                        b: formatTokenCount(
+                          pickSummaryNumber(compareResult.baselineSummary, [
+                            'total_tokens',
+                            'totalTokens',
+                            'targetTokens',
+                          ]),
                         ),
                       },
                       {
                         label: '评审模型 Token',
-                        a: formatSummaryNumber(
-                          compareResult.experimentSummary,
-                          ['judge_total_tokens', 'judgeTokens'],
-                          0,
-                          '未采集',
+                        a: formatTokenCount(
+                          pickSummaryNumber(compareResult.experimentSummary, [
+                            'judge_total_tokens',
+                            'judgeTokens',
+                          ]),
                         ),
-                        b: formatSummaryNumber(
-                          compareResult.baselineSummary,
-                          ['judge_total_tokens', 'judgeTokens'],
-                          0,
-                          '未采集',
+                        b: formatTokenCount(
+                          pickSummaryNumber(compareResult.baselineSummary, [
+                            'judge_total_tokens',
+                            'judgeTokens',
+                          ]),
                         ),
                       },
                     ] as const

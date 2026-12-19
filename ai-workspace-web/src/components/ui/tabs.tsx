@@ -1,6 +1,6 @@
-import { cn } from '@/lib/cn'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { createContext, useContext } from 'react'
+import { cn } from '@/lib/cn'
 
 export type TabsVariant = 'pill' | 'underline'
 

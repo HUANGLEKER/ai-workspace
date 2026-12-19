@@ -1,8 +1,8 @@
+import DOMPurify from 'dompurify'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import { cn } from '@/lib/cn'
 import { useThemeStore } from '@/stores/theme'
 import { renderMarkdown } from '@/utils/markdown'
-import DOMPurify from 'dompurify'
-import { memo, useEffect, useMemo, useRef } from 'react'
 
 interface MarkdownViewProps {
   content: string
@@ -21,10 +21,10 @@ export const MarkdownView = memo(function MarkdownView({
   const isDark = useThemeStore((s) => s.isDark)
 
   const html = useMemo(() => {
-    const safeHtml = renderMarkdown(content)
-    if (caret === 'none') return safeHtml
+    if (caret === 'none') return renderMarkdown(content)
     const modifier = caret === 'fade' ? 'streaming-caret--fade' : 'streaming-caret--blink'
-    return `${safeHtml}<span class="streaming-caret ${modifier}" aria-hidden="true">|</span>`
+    const caretHtml = `<span class="streaming-caret ${modifier}" aria-hidden="true"></span>`
+    return renderMarkdown(content, caretHtml)
   }, [content, caret])
 
   // Delegated copy-code click handler (Chinese localized feedback)

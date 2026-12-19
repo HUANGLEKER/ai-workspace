@@ -1,5 +1,5 @@
-import { cn } from '@/lib/cn'
 import type { ComponentProps } from 'react'
+import { cn } from '@/lib/cn'
 
 export interface InputProps extends Omit<ComponentProps<'input'>, 'size'> {
   size?: 'sm' | 'md'

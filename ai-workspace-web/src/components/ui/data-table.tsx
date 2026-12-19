@@ -1,14 +1,14 @@
-import { cn } from '@/lib/cn'
 import {
   type ColumnDef,
-  type SortingState,
   flexRender,
   getCoreRowModel,
   getSortedRowModel,
+  type SortingState,
   useReactTable,
 } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import { cn } from '@/lib/cn'
 import { Button } from './button'
 import { EmptyState } from './empty-state'
 import { ErrorState } from './error-state'

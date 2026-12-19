@@ -1,5 +1,5 @@
-import { bindAuthSession, useAuthStore } from '@/stores/auth'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { bindAuthSession, useAuthStore } from '@/stores/auth'
 import { refreshSession } from '../authSession'
 
 vi.mock('@/api/auth', () => ({ getUserInfo: vi.fn() }))

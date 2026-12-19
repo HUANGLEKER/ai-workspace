@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { Brain, Globe, MessageSquareText } from 'lucide-react'
+import { useState } from 'react'
 import {
   createSession,
   deleteChatMessage,
@@ -10,27 +13,21 @@ import {
   updateSessionPreferences,
   updateSessionPrompt,
 } from '@/api/chat'
-import { Button, ConfirmDialog, InlineAlert, PromptDialog, Tooltip, toast } from '@/components/ui'
-import {
-  bindTurnIds,
-  createConversationRun,
-  mergeUsage,
-  regenerationTarget,
-} from '@/composables/conversationRun'
+import { Button, ConfirmDialog, InlineAlert, PromptDialog, Tooltip } from '@/components/ui'
 import {
   ConversationComposer,
   ConversationHeader,
-  type ConversationMessage,
   MessageThread,
   SessionSidebar,
   type StarterPrompt,
   SystemPromptDialog,
+  useConversationWorkspace,
 } from '@/features/conversation'
 import { cn } from '@/lib/cn'
-import type { ChatSession, MemoryReference, TokenUsage } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, Globe, MessageSquareText } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ChatSession, MemoryReference } from '@/types'
+import { getErrorMessage } from '@/utils/format'
+
+const CHAT_SESSIONS_KEY = ['chat', 'sessions'] as const
 
 const CHAT_STARTER_PROMPTS: StarterPrompt[] = [
   {
@@ -56,372 +53,107 @@ const CHAT_STARTER_PROMPTS: StarterPrompt[] = [
 ]
 
 export function ChatPage() {
-  const qc = useQueryClient()
-  const [activeSessionId, setActiveSessionId] = useState<number | undefined>()
-  const [newSessionModel, setNewSessionModel] = useState('')
-  const [messages, setMessages] = useState<ConversationMessage[]>([])
-  const [loadingHistory, setLoadingHistory] = useState(false)
-  const [historyError, setHistoryError] = useState<string | null>(null)
-  const [input, setInput] = useState('')
-  const [streaming, setStreaming] = useState(false)
-  const [statusText, setStatusText] = useState('')
   const [webSearch, setWebSearch] = useState(false)
   const [useMemory, setUseMemory] = useState(false)
   const [lastMemories, setLastMemories] = useState<MemoryReference[]>([])
 
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
-
-  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
-  const [promptDraft, setPromptDraft] = useState('')
-  const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null)
-  const [deleteSessionTarget, setDeleteSessionTarget] = useState<ChatSession | null>(null)
-  const [deleteMessageId, setDeleteMessageId] = useState<number | null>(null)
-  const [deletingMessage, setDeletingMessage] = useState(false)
-
-  const activeSessionRef = useRef<number | undefined>(activeSessionId)
-  activeSessionRef.current = activeSessionId
-  const historyReqRef = useRef(0)
-  const runRef = useRef<ReturnType<typeof createConversationRun> | null>(null)
-  const endRef = useRef<HTMLDivElement>(null)
-  const composerRef = useRef<HTMLTextAreaElement>(null)
-
-  if (!runRef.current) {
-    runRef.current = createConversationRun(() => activeSessionRef.current)
-  }
-
-  useEffect(() => {
-    return () => {
-      runRef.current?.dispose()
-    }
-  }, [])
-
   const modelsQuery = useQuery({ queryKey: ['chat', 'models'], queryFn: listModels })
-  const sessionsQuery = useQuery({ queryKey: ['chat', 'sessions'], queryFn: listSessions })
+  const sessionsQuery = useQuery({ queryKey: CHAT_SESSIONS_KEY, queryFn: listSessions })
 
-  const sortedSessions = useMemo(() => {
-    const list = [...(sessionsQuery.data ?? [])]
-    return list.sort((a, b) => Number(b.pinned) - Number(a.pinned))
-  }, [sessionsQuery.data])
-
-  const activeSession: ChatSession | undefined = sortedSessions.find(
-    (s) => s.id === activeSessionId,
-  )
-
-  async function loadSessionMessages(id: number) {
-    const reqId = ++historyReqRef.current
-    setLoadingHistory(true)
-    setHistoryError(null)
-    try {
-      const list = await listMessages(id)
-      if (reqId === historyReqRef.current && activeSessionRef.current === id) {
-        setMessages(list)
-      }
-    } catch (err) {
-      if (reqId === historyReqRef.current && activeSessionRef.current === id) {
-        const msg = err instanceof Error ? err.message : '加载历史消息失败'
-        setHistoryError(msg)
-      }
-    } finally {
-      if (reqId === historyReqRef.current) setLoadingHistory(false)
-    }
-  }
-
-  async function selectSession(session: ChatSession) {
-    if (session.id === activeSessionId) return
-    runRef.current?.invalidate()
-    setStreaming(false)
-    setStatusText('')
-    setLastMemories([])
-    setActiveSessionId(session.id)
-    activeSessionRef.current = session.id
-    setMessages([])
-    await loadSessionMessages(session.id)
-  }
-
-  const createSessionMutation = useMutation({
-    mutationFn: () => createSession({ title: '新对话', modelName: newSessionModel || undefined }),
-    onSuccess: (created) => {
-      qc.setQueryData<ChatSession[]>(['chat', 'sessions'], (prev) => [
-        created,
-        ...(prev ?? []).filter((s) => s.id !== created.id),
-      ])
-      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-      runRef.current?.invalidate()
-      historyReqRef.current += 1
-      setLoadingHistory(false)
-      setHistoryError(null)
-      setStreaming(false)
-      setStatusText('')
-      setActiveSessionId(created.id)
-      activeSessionRef.current = created.id
-      setMessages([])
-      setLastMemories([])
-    },
-  })
-
-  const deleteSessionMutation = useMutation({
-    mutationFn: deleteSession,
-    onSuccess: (_, deletedId) => {
-      if (activeSessionRef.current === deletedId) {
-        runRef.current?.invalidate()
-        historyReqRef.current += 1
-        setLoadingHistory(false)
-        setHistoryError(null)
-        setStreaming(false)
-        setStatusText('')
-        setActiveSessionId(undefined)
-        activeSessionRef.current = undefined
-        setMessages([])
-        setLastMemories([])
-      }
-      setDeleteSessionTarget(null)
-      toast.success('会话已删除')
-      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-    },
-  })
-
-  const renameMutation = useMutation({
-    mutationFn: ({ id, title }: { id: number; title: string }) => renameSession(id, title),
-    onSuccess: () => {
-      setRenameTarget(null)
-      toast.success('会话名称已更新')
-      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-    },
-  })
-
-  const prefMutation = useMutation({
-    mutationFn: ({ id, pinned, favorite }: { id: number; pinned: boolean; favorite: boolean }) =>
-      updateSessionPreferences(id, { pinned, favorite }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
-  })
-
-  const promptMutation = useMutation({
-    mutationFn: () => updateSessionPrompt(activeSessionId!, promptDraft),
-    onSuccess: () => {
-      setPromptDialogOpen(false)
-      toast.success('会话系统提示词已保存')
-      void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-    },
-  })
-
-  async function runTurn(
-    sessionId: number,
-    content: string,
-    opts?: { regenerateMessageId?: number; userMsgOverride?: ConversationMessage },
-  ) {
-    const turn = runRef.current!.start(sessionId)
-    setStreaming(true)
-    setStatusText('')
-
-    const userMsg: ConversationMessage = opts?.userMsgOverride ?? {
-      role: 'user',
-      content,
-    }
-    const assistantMsg: ConversationMessage = {
-      role: 'assistant',
-      content: '',
-      usage: null,
-    }
-
-    setMessages((prev) =>
-      opts?.userMsgOverride ? [...prev, assistantMsg] : [...prev, userMsg, assistantMsg],
-    )
-
-    let accUsage: TokenUsage | null = null
-
-    await sendMessageStream(
-      sessionId,
-      content,
-      (chunk) => {
-        if (!turn.active()) return
-        setMessages((prev) => {
-          const next = [...prev]
-          const last = next[next.length - 1]
-          if (last && last.role === 'assistant') {
-            next[next.length - 1] = { ...last, content: last.content + chunk }
-          }
-          return next
-        })
-        endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-      },
-      () => {
-        if (!turn.active()) return
-        setStreaming(false)
-        setStatusText('')
-      },
-      (err) => {
-        if (!turn.active()) return
-        setStreaming(false)
-        setStatusText('')
-        toast.error(err)
-      },
-      turn.signal,
-      (usage) => {
-        if (!turn.active()) return
-        accUsage = mergeUsage(accUsage, usage)
-        const snapshot = accUsage
-        setMessages((prev) => {
-          const next = [...prev]
-          const last = next[next.length - 1]
-          if (last && last.role === 'assistant') {
-            next[next.length - 1] = { ...last, usage: snapshot }
-          }
-          return next
-        })
-      },
-      () => {
-        if (!turn.active()) return
-        void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-      },
-      {
-        isActive: turn.active,
-        regenerateMessageId: opts?.regenerateMessageId,
-        webSearch,
-        useMemory,
-        onStatus: (s) => {
-          if (turn.active()) setStatusText(s)
+  const workspace = useConversationWorkspace<ChatSession>({
+    sessions: sessionsQuery.data,
+    sessionsQueryKey: CHAT_SESSIONS_KEY,
+    defaultSessionTitle: '新对话',
+    historyErrorFallback: '加载历史消息失败',
+    sessionDeletedMessage: '会话已删除',
+    promptSavedMessage: '会话系统提示词已保存',
+    onWorkspaceReset: () => setLastMemories([]),
+    listMessages,
+    createSession,
+    deleteSession,
+    renameSession,
+    updatePreferences: updateSessionPreferences,
+    updatePrompt: updateSessionPrompt,
+    deleteMessage: deleteChatMessage,
+    streamTurn: ({ sessionId, content, signal, isActive, regenerateMessageId, callbacks }) =>
+      sendMessageStream(
+        sessionId,
+        content,
+        callbacks.onChunk,
+        callbacks.onDone,
+        callbacks.onError,
+        signal,
+        callbacks.onUsage,
+        () => callbacks.onTitle(),
+        {
+          isActive,
+          regenerateMessageId,
+          webSearch,
+          useMemory,
+          onStatus: callbacks.onStatus,
+          onMemory: (mems) => {
+            if (isActive()) setLastMemories(mems)
+          },
+          onMessageIds: (ids) => callbacks.onMessageIds(ids),
         },
-        onMemory: (mems) => {
-          if (turn.active()) setLastMemories(mems)
-        },
-        onMessageIds: (ids) => {
-          if (!turn.active()) return
-          setMessages((prev) => {
-            const draft = [...prev]
-            const bound = bindTurnIds(draft, userMsg, ids)
-            if (!bound) return prev
-            const last = prev[prev.length - 1]
-            const updatedAssistant: ConversationMessage = {
-              ...(last?.role === 'assistant' ? last : assistantMsg),
-              id: bound.id,
-              replyToMessageId: bound.replyToMessageId,
-            }
-            return [...draft, updatedAssistant]
-          })
-        },
-      },
-    )
-  }
-
-  async function handleSend() {
-    const text = input.trim()
-    if (!text || streaming || loadingHistory) return
-    setInput('')
-    let sid = activeSessionId
-    if (!sid) {
-      try {
-        const created = await createSession({
-          title: text.slice(0, 24),
-          modelName: newSessionModel || undefined,
-        })
-        sid = created.id
-        activeSessionRef.current = sid
-        setActiveSessionId(sid)
-        qc.setQueryData<ChatSession[]>(['chat', 'sessions'], (prev) => [
-          created,
-          ...(prev ?? []).filter((s) => s.id !== created.id),
-        ])
-        void qc.invalidateQueries({ queryKey: ['chat', 'sessions'] })
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : '创建会话失败')
-        return
-      }
-    }
-    await runTurn(sid, text)
-  }
-
-  async function handleRegenerate(index: number) {
-    if (!activeSessionId || streaming || loadingHistory) return
-    const target = regenerationTarget(messages, index)
-    if (!target) return
-    await runTurn(activeSessionId, target.user.content, {
-      regenerateMessageId: target.assistantId,
-      userMsgOverride: target.user,
-    })
-  }
-
-  async function handleConfirmDeleteMessage() {
-    if (!activeSessionId || deleteMessageId == null || streaming) return
-    setDeletingMessage(true)
-    try {
-      await deleteChatMessage(activeSessionId, deleteMessageId)
-      setMessages((prev) => prev.filter((m) => m.id !== deleteMessageId))
-      setDeleteMessageId(null)
-      toast.success('消息已删除')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '删除消息失败')
-    } finally {
-      setDeletingMessage(false)
-    }
-  }
-
-  function handleSelectStarter(prompt: string) {
-    setInput(prompt)
-    composerRef.current?.focus()
-  }
+      ),
+  })
 
   return (
-    <div className="flex h-full min-h-0 bg-surface">
+    <div className="flex h-full min-h-0 bg-canvas">
       <SessionSidebar
-        sessions={sortedSessions}
-        activeSessionId={activeSessionId}
+        sessions={workspace.sortedSessions}
+        activeSessionId={workspace.activeSessionId}
         loading={sessionsQuery.isLoading}
         error={
-          sessionsQuery.isError
-            ? sessionsQuery.error instanceof Error
-              ? sessionsQuery.error.message
-              : '加载会话列表失败'
-            : null
+          sessionsQuery.isError ? getErrorMessage(sessionsQuery.error, '加载会话列表失败') : null
         }
         onRetry={() => void sessionsQuery.refetch()}
-        creating={createSessionMutation.isPending}
+        creating={workspace.createSessionMutation.isPending}
         newButtonLabel="新建对话"
         untitledLabel="未命名对话"
         emptyTitle="暂无对话记录"
         emptyDescription="点击上方按钮或在右侧输入问题即可开始新对话"
         drawerTitle="对话列表"
         drawerDescription="切换历史会话或管理置顶与收藏"
-        desktopOpen={desktopSidebarOpen}
-        mobileOpen={mobileSidebarOpen}
-        onMobileOpenChange={setMobileSidebarOpen}
-        onCreate={() => createSessionMutation.mutate()}
-        onSelect={(session) => void selectSession(session)}
+        desktopOpen={workspace.desktopSidebarOpen}
+        mobileOpen={workspace.mobileSidebarOpen}
+        onMobileOpenChange={workspace.setMobileSidebarOpen}
+        onCreate={() => workspace.createSessionMutation.mutate()}
+        onSelect={(session) => void workspace.selectSession(session)}
         onTogglePin={(session) =>
-          prefMutation.mutate({
+          workspace.prefMutation.mutate({
             id: session.id,
             pinned: !session.pinned,
             favorite: session.favorite,
           })
         }
         onToggleFavorite={(session) =>
-          prefMutation.mutate({
+          workspace.prefMutation.mutate({
             id: session.id,
             pinned: session.pinned,
             favorite: !session.favorite,
           })
         }
-        onRenameRequest={(session) => setRenameTarget(session)}
-        onDeleteRequest={(session) => setDeleteSessionTarget(session)}
+        onRenameRequest={(session) => workspace.setRenameTarget(session)}
+        onDeleteRequest={(session) => workspace.setDeleteSessionTarget(session)}
       />
 
-      <section className="flex min-w-0 flex-1 flex-col bg-surface">
+      <section className="flex min-w-0 flex-1 flex-col bg-canvas">
         <ConversationHeader
-          title={activeSession?.title || '新对话'}
-          hasActiveSession={Boolean(activeSession)}
-          boundModelName={activeSession?.modelName}
-          newSessionModel={newSessionModel}
-          onNewSessionModelChange={setNewSessionModel}
+          title={workspace.activeSession?.title || '新对话'}
+          hasActiveSession={Boolean(workspace.activeSession)}
+          boundModelName={workspace.activeSession?.modelName}
+          newSessionModel={workspace.newSessionModel}
+          onNewSessionModelChange={workspace.setNewSessionModel}
           models={modelsQuery.data ?? []}
           modelsLoading={modelsQuery.isLoading}
-          desktopSidebarOpen={desktopSidebarOpen}
-          onToggleDesktopSidebar={() => setDesktopSidebarOpen((v) => !v)}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          hasSystemPrompt={Boolean(activeSession?.systemPrompt?.trim())}
-          onOpenSystemPrompt={() => {
-            setPromptDraft(activeSession?.systemPrompt ?? '')
-            setPromptDialogOpen(true)
-          }}
+          desktopSidebarOpen={workspace.desktopSidebarOpen}
+          mobileSidebarOpen={workspace.mobileSidebarOpen}
+          onToggleDesktopSidebar={() => workspace.setDesktopSidebarOpen((v) => !v)}
+          onOpenMobileSidebar={() => workspace.setMobileSidebarOpen(true)}
+          hasSystemPrompt={Boolean(workspace.activeSession?.systemPrompt?.trim())}
+          onOpenSystemPrompt={workspace.openSystemPrompt}
           extraActions={
             <>
               <Tooltip content={webSearch ? '已开启联网检索' : '开启联网检索增强实时信息'}>
@@ -458,9 +190,9 @@ export function ChatPage() {
           }
         />
 
-        {modelsQuery.isError && !activeSession ? (
+        {modelsQuery.isError && !workspace.activeSession ? (
           <div className="shrink-0 border-b border-line bg-surface px-4 py-2 sm:px-6">
-            <div className="mx-auto max-w-[760px]">
+            <div className="mx-auto max-w-[740px]">
               <InlineAlert
                 variant="warning"
                 action={
@@ -476,96 +208,97 @@ export function ChatPage() {
         ) : null}
 
         <MessageThread
-          messages={messages}
-          loadingHistory={loadingHistory}
-          historyError={historyError}
+          messages={workspace.messages}
+          loadingHistory={workspace.loadingHistory}
+          historyError={workspace.historyError}
           onRetryHistory={
-            activeSessionId ? () => void loadSessionMessages(activeSessionId) : undefined
+            workspace.activeSessionId
+              ? () => void workspace.loadSessionMessages(workspace.activeSessionId!)
+              : undefined
           }
-          streaming={streaming}
+          streaming={workspace.streaming}
           streamingPlaceholder="思考中…"
-          statusText={statusText}
+          statusText={workspace.statusText}
           emptyIcon={<MessageSquareText className="h-5 w-5" aria-hidden="true" />}
           emptyTitle="开始新的 AI 对话"
-          emptyDescription="支持流式输出、Markdown 代码高亮、Mermaid 图表渲染、联网搜索与长期记忆增强。"
+          emptyDescription="支持流式输出、代码高亮、Mermaid 图表渲染、联网搜索与长期记忆"
           starterPrompts={CHAT_STARTER_PROMPTS}
-          starterDisabled={loadingHistory || streaming}
-          onSelectStarter={handleSelectStarter}
-          onRegenerate={(idx) => void handleRegenerate(idx)}
-          onDeleteMessage={(msgId) => setDeleteMessageId(msgId)}
+          starterDisabled={workspace.loadingHistory || workspace.streaming}
+          onSelectStarter={workspace.handleSelectStarter}
+          onRegenerate={(idx) => void workspace.handleRegenerate(idx)}
+          onDeleteMessage={(msgId) => workspace.setDeleteMessageId(msgId)}
           memories={lastMemories}
-          endRef={endRef}
         />
 
         <ConversationComposer
-          value={input}
-          onChange={setInput}
-          onSend={() => void handleSend()}
-          onStop={() => runRef.current?.stop()}
-          streaming={streaming}
-          disabled={loadingHistory}
+          value={workspace.input}
+          onChange={workspace.setInput}
+          onSend={() => void workspace.handleSend()}
+          onStop={workspace.handleStop}
+          streaming={workspace.streaming}
+          disabled={workspace.loadingHistory}
           placeholder="输入消息，Enter 发送，Shift+Enter 换行…"
           submitLabel="发送"
-          textareaRef={composerRef}
+          textareaRef={workspace.composerRef}
         />
       </section>
 
       <SystemPromptDialog
-        open={promptDialogOpen}
-        onOpenChange={setPromptDialogOpen}
+        open={workspace.promptDialogOpen}
+        onOpenChange={workspace.setPromptDialogOpen}
         title="会话系统提示词"
         description="为当前对话设定角色定位、输出格式或约束规则"
         placeholder="为当前会话设定角色或输出规范（留空则使用默认行为）…"
-        value={promptDraft}
-        onChange={setPromptDraft}
-        saving={promptMutation.isPending}
-        onSave={() => promptMutation.mutate()}
+        value={workspace.promptDraft}
+        onChange={workspace.setPromptDraft}
+        saving={workspace.promptMutation.isPending}
+        onSave={() => workspace.promptMutation.mutate()}
       />
 
       <PromptDialog
-        open={Boolean(renameTarget)}
+        open={Boolean(workspace.renameTarget)}
         onOpenChange={(open) => {
-          if (!open) setRenameTarget(null)
+          if (!open) workspace.setRenameTarget(null)
         }}
         title="重命名会话"
         label="会话名称"
         placeholder="输入新的会话名称"
-        defaultValue={renameTarget?.title ?? ''}
+        defaultValue={workspace.renameTarget?.title ?? ''}
         maxLength={80}
-        loading={renameMutation.isPending}
+        loading={workspace.renameMutation.isPending}
         onConfirm={(nextTitle) => {
-          if (!renameTarget) return
-          renameMutation.mutate({ id: renameTarget.id, title: nextTitle })
+          if (!workspace.renameTarget) return
+          workspace.renameMutation.mutate({ id: workspace.renameTarget.id, title: nextTitle })
         }}
       />
 
       <ConfirmDialog
-        open={Boolean(deleteSessionTarget)}
+        open={Boolean(workspace.deleteSessionTarget)}
         onOpenChange={(open) => {
-          if (!open) setDeleteSessionTarget(null)
+          if (!open) workspace.setDeleteSessionTarget(null)
         }}
         title="删除会话"
-        description={`确认删除会话「${deleteSessionTarget?.title || '未命名对话'}」及其全部消息记录？此操作不可撤销。`}
+        description={`确认删除会话「${workspace.deleteSessionTarget?.title || '未命名对话'}」及其全部消息记录？此操作不可撤销。`}
         confirmText="确认删除"
         variant="destructive"
-        loading={deleteSessionMutation.isPending}
+        loading={workspace.deleteSessionMutation.isPending}
         onConfirm={() => {
-          if (!deleteSessionTarget) return
-          deleteSessionMutation.mutate(deleteSessionTarget.id)
+          if (!workspace.deleteSessionTarget) return
+          workspace.deleteSessionMutation.mutate(workspace.deleteSessionTarget.id)
         }}
       />
 
       <ConfirmDialog
-        open={deleteMessageId != null}
+        open={workspace.deleteMessageId != null}
         onOpenChange={(open) => {
-          if (!open) setDeleteMessageId(null)
+          if (!open) workspace.setDeleteMessageId(null)
         }}
         title="删除消息"
         description="确认删除此条消息？删除后将无法在当前会话中恢复。"
         confirmText="确认删除"
         variant="destructive"
-        loading={deletingMessage}
-        onConfirm={() => void handleConfirmDeleteMessage()}
+        loading={workspace.deleteMessageMutation.isPending}
+        onConfirm={workspace.handleConfirmDeleteMessage}
       />
     </div>
   )

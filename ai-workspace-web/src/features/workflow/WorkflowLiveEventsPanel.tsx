@@ -1,7 +1,8 @@
-import type { WorkflowRunEvent } from '@/api/workflow'
-import { Badge, Button, StatusBadge, Tooltip } from '@/components/ui'
 import { ChevronDown, ChevronUp, Eye, Radio, X } from 'lucide-react'
 import { useState } from 'react'
+import type { WorkflowRunEvent } from '@/api/workflow'
+import { Badge, Button, StatusBadge, Tooltip } from '@/components/ui'
+import { formatTime } from '@/utils/format'
 
 export interface WorkflowLiveEventsPanelProps {
   runId: number
@@ -76,7 +77,7 @@ export function WorkflowLiveEventsPanel({
                   {evt.status ? <StatusBadge status={evt.status} /> : null}
                   {evt.timestamp ? (
                     <span className="ml-auto text-[11px] text-ink-muted tabular-nums">
-                      {evt.timestamp}
+                      {formatTime(evt.timestamp, { includeSeconds: true })}
                     </span>
                   ) : null}
                 </div>

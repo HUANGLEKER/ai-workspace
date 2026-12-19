@@ -1,32 +1,19 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Activity, ArrowRight, ChevronRight, Plus, RefreshCw, Server } from 'lucide-react'
 import { getDashboardStats, getDashboardWorkspace } from '@/api/dashboard'
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  buttonVariants,
   EmptyState,
   ErrorState,
   PageHeader,
   PageShell,
   SkeletonRows,
   StatStrip,
-  StatusBadge,
 } from '@/components/ui'
-import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import {
-  Activity,
-  ArrowRight,
-  BookOpen,
-  FlaskConical,
-  GitBranch,
-  MessageSquare,
-  RefreshCw,
-  Server,
-} from 'lucide-react'
+import { cn } from '@/lib/cn'
+import { formatTime, getErrorMessage } from '@/utils/format'
 
 const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   chat: 'AI 对话',
@@ -54,31 +41,11 @@ function localizeActivityType(type: string): string {
   return ACTIVITY_TYPE_LABELS[key] ?? (type || '活动')
 }
 
-const QUICK_ACTIONS = [
-  {
-    to: '/chat',
-    title: 'AI 对话',
-    description: '发起多轮对话、联网搜索与记忆增强',
-    icon: MessageSquare,
-  },
-  {
-    to: '/knowledge/rag',
-    title: '知识库问答',
-    description: '基于私有知识库检索并溯源引用片段',
-    icon: BookOpen,
-  },
-  {
-    to: '/workflow',
-    title: '工作流编排',
-    description: '可视化编排多节点异步执行与审批流程',
-    icon: GitBranch,
-  },
-  {
-    to: '/evaluation/experiment',
-    title: '评测实验',
-    description: '基于数据集批量评测并对比模型表现',
-    icon: FlaskConical,
-  },
+const QUICK_LINKS = [
+  { to: '/chat', label: 'AI 对话' },
+  { to: '/knowledge/rag', label: '知识库问答' },
+  { to: '/workflow', label: '编排工作流' },
+  { to: '/agent', label: 'Agent 调试' },
 ] as const
 
 export function DashboardPage() {
@@ -123,6 +90,8 @@ export function DashboardPage() {
 
   const isKpiLoading = workspaceQuery.isLoading && statsQuery.isLoading
   const isRefreshing = workspaceQuery.isFetching || statsQuery.isFetching
+  const systemStatus = workspace?.systemStatus ?? []
+  const onlineCount = systemStatus.filter((item) => item.status === 'UP').length
 
   const refetchAll = () => {
     void workspaceQuery.refetch()
@@ -136,158 +105,179 @@ export function DashboardPage() {
         description="统一管理 AI 对话、知识库、Agent 智能体与自动化工作流"
         divided
         actions={
-          <Button variant="outline" size="sm" disabled={isRefreshing} onClick={refetchAll}>
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            刷新数据
-          </Button>
+          <>
+            <Button variant="outline" size="sm" disabled={isRefreshing} onClick={refetchAll}>
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')}
+                aria-hidden="true"
+              />
+              刷新数据
+            </Button>
+            <Link to="/workflow" className={buttonVariants({ size: 'sm' })}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              新建工作流
+            </Link>
+          </>
         }
       />
 
       {workspaceQuery.isError && statsQuery.isError ? (
         <ErrorState
           title="工作台指标加载失败"
-          message={
-            workspaceQuery.error instanceof Error
-              ? workspaceQuery.error.message
-              : statsQuery.error instanceof Error
-                ? statsQuery.error.message
-                : null
-          }
+          message={getErrorMessage(workspaceQuery.error ?? statsQuery.error, '工作台指标加载失败')}
           onRetry={refetchAll}
         />
       ) : (
         <StatStrip items={kpiItems} loading={isKpiLoading} skeletonCount={4} />
       )}
 
-      <section aria-label="快捷入口" className="space-y-2.5">
-        <h2 className="text-xs font-medium text-ink-muted">快捷入口</h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {QUICK_ACTIONS.map((item) => {
-            const Icon = item.icon
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className="group flex items-start gap-3 rounded-[var(--radius-panel)] border border-line bg-surface p-3.5 transition-colors duration-[var(--duration-fast)] hover:border-line-strong hover:bg-surface-hover"
-              >
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-line bg-surface-subtle text-ink-secondary transition-colors group-hover:border-primary/30 group-hover:bg-accent group-hover:text-accent-fg">
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-1 text-sm font-medium text-ink">
-                    <span className="truncate">{item.title}</span>
-                    <ArrowRight
-                      className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-primary-text"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className="mt-0.5 block line-clamp-1 text-xs text-ink-muted">
-                    {item.description}
-                  </span>
-                </span>
-              </Link>
-            )
-          })}
-        </div>
-      </section>
+      <nav
+        aria-label="快捷入口"
+        className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-line py-2.5 text-[13px]"
+      >
+        <span className="text-xs font-medium text-ink-muted">快捷启动</span>
+        {QUICK_LINKS.map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="group inline-flex items-center gap-1 font-medium text-ink-secondary transition-colors duration-[var(--duration-fast)] hover:text-primary-text"
+          >
+            <span>{item.label}</span>
+            <ArrowRight
+              className="h-3.5 w-3.5 text-ink-muted transition-[color,transform] duration-[var(--duration-fast)] group-hover:translate-x-0.5 group-hover:text-primary-text"
+              aria-hidden="true"
+            />
+          </Link>
+        ))}
+      </nav>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>近期动态</CardTitle>
-            <CardDescription>你最近的会话、文档与工作流活动记录</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {workspaceQuery.isLoading ? (
+        <section className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface lg:col-span-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-4 py-3">
+            <h2 className="text-sm font-semibold tracking-tight text-ink">近期动态</h2>
+            <span className="text-xs text-ink-muted">最近会话、文档与工作流记录</span>
+          </div>
+          {workspaceQuery.isLoading ? (
+            <div className="p-4">
               <SkeletonRows rows={5} />
-            ) : workspaceQuery.isError ? (
+            </div>
+          ) : workspaceQuery.isError ? (
+            <div className="p-4">
               <ErrorState
                 title="近期动态加载失败"
-                message={
-                  workspaceQuery.error instanceof Error ? workspaceQuery.error.message : null
-                }
+                message={getErrorMessage(workspaceQuery.error, '近期动态加载失败')}
                 onRetry={() => void workspaceQuery.refetch()}
                 compact
               />
-            ) : workspace?.activities && workspace.activities.length > 0 ? (
-              <ul className="divide-y divide-line">
-                {workspace.activities.map((act) => (
-                  <li
-                    key={`${act.type}-${act.resourceId}-${act.occurredAt}`}
-                    className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
+            </div>
+          ) : workspace?.activities && workspace.activities.length > 0 ? (
+            <ul className="divide-y divide-line">
+              {workspace.activities.map((act) => (
+                <li key={`${act.type}-${act.resourceId}-${act.occurredAt}`}>
+                  <Link
+                    to={act.path}
+                    className="group flex items-center justify-between gap-4 px-4 py-3 transition-colors duration-[var(--duration-fast)] hover:bg-surface-hover focus-visible:bg-surface-hover"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="truncate text-sm font-medium text-ink">{act.title}</div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                        <Badge variant="secondary">{localizeActivityType(act.type)}</Badge>
-                        <span className="tabular-nums">{act.occurredAt}</span>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="truncate text-[13.5px] font-medium text-ink transition-colors duration-[var(--duration-fast)] group-hover:text-primary-text">
+                        {act.title}
                       </div>
+                      <div className="text-xs text-ink-muted">{localizeActivityType(act.type)}</div>
                     </div>
-                    <Link
-                      to={act.path}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium text-primary-text transition-colors hover:bg-accent"
-                    >
-                      打开
-                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <span className="text-xs tabular-nums text-ink-muted">
+                        {formatTime(act.occurredAt)}
+                      </span>
+                      <ChevronRight
+                        className="h-4 w-4 text-ink-muted/60 transition-[color,transform] duration-[var(--duration-fast)] group-hover:translate-x-0.5 group-hover:text-ink"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="p-4">
               <EmptyState
                 icon={<Activity className="h-4 w-4" aria-hidden="true" />}
                 title="暂无近期活动"
                 description="发起一次 AI 对话或运行工作流后，动态将自动显示在此处"
                 compact
               />
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          )}
+        </section>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>服务健康状态</CardTitle>
-            <CardDescription>Gateway 与 AI Runtime 运行状态</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {workspaceQuery.isLoading ? (
+        <section className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface">
+          <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <h2 className="text-sm font-semibold tracking-tight text-ink">服务健康状态</h2>
+            {systemStatus.length > 0 ? (
+              <span
+                className={cn(
+                  'font-mono text-xs font-medium tabular-nums',
+                  onlineCount === systemStatus.length ? 'text-success' : 'text-warning',
+                )}
+              >
+                {onlineCount}/{systemStatus.length} 在线
+              </span>
+            ) : null}
+          </div>
+          {workspaceQuery.isLoading ? (
+            <div className="p-4">
               <SkeletonRows rows={4} />
-            ) : workspaceQuery.isError ? (
+            </div>
+          ) : workspaceQuery.isError ? (
+            <div className="p-4">
               <ErrorState
                 title="健康状态加载失败"
-                message={
-                  workspaceQuery.error instanceof Error ? workspaceQuery.error.message : null
-                }
+                message={getErrorMessage(workspaceQuery.error, '健康状态加载失败')}
                 onRetry={() => void workspaceQuery.refetch()}
                 compact
               />
-            ) : workspace?.systemStatus && workspace.systemStatus.length > 0 ? (
-              <div className="divide-y divide-line">
-                {workspace.systemStatus.map((item) => (
-                  <div
+            </div>
+          ) : systemStatus.length > 0 ? (
+            <ul className="divide-y divide-line">
+              {systemStatus.map((item) => {
+                const isUp = item.status === 'UP'
+                const isDown = item.status === 'DOWN'
+                return (
+                  <li
                     key={item.key}
-                    className="flex items-center justify-between gap-3 py-2.5 text-sm first:pt-0 last:pb-0"
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]"
                   >
-                    <span className="truncate font-medium text-ink">{item.label}</span>
-                    <StatusBadge
-                      status={item.status}
-                      label={item.status === 'UNKNOWN' ? '未知' : undefined}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : (
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={cn(
+                          'h-2 w-2 shrink-0 rounded-full',
+                          isUp ? 'bg-success' : isDown ? 'bg-danger' : 'bg-warning',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate font-medium text-ink">{item.label}</span>
+                    </span>
+                    <span
+                      className={cn(
+                        'shrink-0 whitespace-nowrap font-mono text-xs font-medium',
+                        isUp ? 'text-success' : isDown ? 'text-danger' : 'text-warning',
+                      )}
+                    >
+                      {isUp ? '正常' : isDown ? '异常' : '未知'}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <div className="p-4">
               <EmptyState
                 icon={<Server className="h-4 w-4" aria-hidden="true" />}
                 title="暂无状态数据"
                 compact
               />
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          )}
+        </section>
       </div>
     </PageShell>
   )

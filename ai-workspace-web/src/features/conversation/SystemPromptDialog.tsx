@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import {
   Button,
   Dialog,
@@ -9,7 +10,6 @@ import {
   FormField,
   Textarea,
 } from '@/components/ui'
-import { useId } from 'react'
 
 export interface SystemPromptDialogProps {
   open: boolean

@@ -5,6 +5,7 @@ import type { MemoryReference, PageResult } from '@/types'
  * Memory 按 userId 私有，Go 后端负责权限与元数据，FastAPI 负责抽取和语义召回。
  */
 import request from './request'
+
 export type { MemoryReference }
 
 export interface MemoryItem {

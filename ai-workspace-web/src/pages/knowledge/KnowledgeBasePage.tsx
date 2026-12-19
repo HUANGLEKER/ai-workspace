@@ -1,3 +1,16 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import {
+  Database,
+  FileText,
+  MessageSquareText,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
 import {
   createKnowledgeBase,
   deleteKnowledgeBase,
@@ -34,29 +47,14 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import type { KnowledgeBase } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import {
-  Database,
-  FileText,
-  MessageSquareText,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-} from 'lucide-react'
-import { useMemo, useState } from 'react'
-
-function getErrorMessage(err: unknown, fallback = '操作失败'): string {
-  return err instanceof Error ? localizeRequestError(err.message) : fallback
-}
+import { formatTime, getErrorMessage } from '@/utils/format'
 
 export function KnowledgeBasePage() {
   const qc = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<KnowledgeBase | null>(null)
   const [form, setForm] = useState({ kbName: '', description: '' })
@@ -68,13 +66,13 @@ export function KnowledgeBasePage() {
 
   const filteredList = useMemo(() => {
     const items = query.data ?? []
-    const q = keyword.trim().toLowerCase()
+    const q = debouncedKeyword.trim().toLowerCase()
     if (!q) return items
     return items.filter(
       (kb) =>
         kb.kbName.toLowerCase().includes(q) || (kb.description ?? '').toLowerCase().includes(q),
     )
-  }, [query.data, keyword])
+  }, [query.data, debouncedKeyword])
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -175,7 +173,7 @@ export function KnowledgeBasePage() {
         }
         right={
           <span className="text-xs text-ink-muted tabular-nums">
-            {keyword.trim()
+            {debouncedKeyword.trim()
               ? `匹配 ${filteredList.length.toLocaleString()} / 共 ${totalCount.toLocaleString()} 个知识库`
               : `共 ${totalCount.toLocaleString()} 个知识库`}
           </span>
@@ -187,7 +185,7 @@ export function KnowledgeBasePage() {
       ) : query.isError ? (
         <ErrorState
           title="知识库列表加载失败"
-          message={query.error instanceof Error ? query.error.message : null}
+          message={getErrorMessage(query.error, '知识库列表加载失败')}
           onRetry={() => void query.refetch()}
         />
       ) : totalCount === 0 ? (
@@ -197,7 +195,7 @@ export function KnowledgeBasePage() {
             title="暂无知识库"
             description="创建私有知识库以管理文档索引并支持 RAG 检索问答"
             action={
-              <Button size="sm" onClick={openCreateDialog}>
+              <Button variant="outline" size="sm" onClick={openCreateDialog}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 新建知识库
               </Button>
@@ -239,7 +237,9 @@ export function KnowledgeBasePage() {
                     </span>
                   </div>
                   {kb.createTime ? (
-                    <span className="font-mono text-[11px] tabular-nums">{kb.createTime}</span>
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {formatTime(kb.createTime)}
+                    </span>
                   ) : null}
                 </CardContent>
               </div>
@@ -265,6 +265,7 @@ export function KnowledgeBasePage() {
                         variant="ghost"
                         size="icon-sm"
                         aria-label={`重建知识库「${kb.kbName}」索引`}
+                        className="text-ink-muted hover:bg-surface-hover hover:text-primary-text focus-visible:text-primary-text"
                         disabled={rebuildMutation.isPending}
                         onClick={() => setRebuildTarget(kb)}
                       >
@@ -277,6 +278,7 @@ export function KnowledgeBasePage() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label={`编辑知识库「${kb.kbName}」`}
+                      className="text-ink-muted hover:bg-surface-hover hover:text-primary-text focus-visible:text-primary-text"
                       onClick={() => openEditDialog(kb)}
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -287,7 +289,7 @@ export function KnowledgeBasePage() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label={`删除知识库「${kb.kbName}」`}
-                      className="text-danger hover:bg-danger-bg hover:text-danger"
+                      className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:text-danger"
                       onClick={() => setDeleteTarget(kb)}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

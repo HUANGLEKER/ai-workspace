@@ -1,5 +1,5 @@
-import { resetUserScope } from '@/stores/userScope'
 import { expect, it, vi } from 'vitest'
+import { resetUserScope } from '@/stores/userScope'
 
 const mocks = vi.hoisted(() => ({ refresh: vi.fn(), logout: vi.fn(), navigate: vi.fn() }))
 vi.mock('../authSession', () => ({ refreshSession: mocks.refresh }))

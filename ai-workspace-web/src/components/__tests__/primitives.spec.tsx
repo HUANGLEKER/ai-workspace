@@ -16,6 +16,11 @@ import {
   InlineAlert,
   Input,
   PromptDialog,
+  SegmentedControl,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   StatStrip,
   StatusBadge,
 } from '../ui'
@@ -23,6 +28,41 @@ import {
 afterEach(() => {
   cleanup()
 })
+
+function ControlledDialogHarness() {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <Button type="button" onClick={() => setOpen(true)}>
+        新建提示词
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>新建提示词</DialogTitle>
+          </DialogHeader>
+          <Input aria-label="标题" />
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function SegmentedControlHarness() {
+  const [val, setVal] = useState<'all' | 'fav' | 'recent'>('all')
+  return (
+    <SegmentedControl
+      ariaLabel="会话筛选"
+      value={val}
+      onValueChange={setVal}
+      options={[
+        { value: 'all', label: '全部', count: 12 },
+        { value: 'fav', label: '已收藏', count: 3 },
+        { value: 'recent', label: '最近' },
+      ]}
+    />
+  )
+}
 
 describe('Precision Slate UI Primitives', () => {
   it('Button loading state disables button and sets aria-busy', () => {
@@ -78,25 +118,6 @@ describe('Precision Slate UI Primitives', () => {
   })
 
   it('controlled Dialog without DialogTrigger returns focus to trigger on Escape', async () => {
-    function ControlledDialogHarness() {
-      const [open, setOpen] = useState(false)
-      return (
-        <div>
-          <Button type="button" onClick={() => setOpen(true)}>
-            新建提示词
-          </Button>
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogContent aria-describedby={undefined}>
-              <DialogHeader>
-                <DialogTitle>新建提示词</DialogTitle>
-              </DialogHeader>
-              <Input aria-label="标题" />
-            </DialogContent>
-          </Dialog>
-        </div>
-      )
-    }
-
     render(<ControlledDialogHarness />)
     const trigger = screen.getByRole('button', { name: '新建提示词' })
     trigger.focus()
@@ -293,5 +314,99 @@ describe('Precision Slate UI Primitives', () => {
       expect(writeText).toHaveBeenCalledWith('const x = 1\n')
       expect(copyBtn).toHaveTextContent('已复制')
     })
+  })
+
+  it('MarkdownView places streaming caret inline inside prose via CARET_SENTINEL', () => {
+    const { container, rerender } = render(<MarkdownView content="正在生成回答" caret="blink" />)
+    const paragraph = container.querySelector('p')
+    expect(paragraph).not.toBeNull()
+    const caret = paragraph?.querySelector('span.streaming-caret.streaming-caret--blink')
+    expect(caret).not.toBeNull()
+    expect(caret).toHaveAttribute('aria-hidden', 'true')
+    expect(paragraph?.textContent).toBe('正在生成回答')
+
+    rerender(<MarkdownView content={'```ts\nconst a = 1\n```'} caret="fade" />)
+    expect(container.querySelector('code.hljs.language-ts')).not.toBeNull()
+    expect(container.querySelector('span.streaming-caret.streaming-caret--fade')).not.toBeNull()
+  })
+
+  it('SegmentedControl supports radiogroup semantics, counts, clicks, and arrow keys', () => {
+    render(<SegmentedControlHarness />)
+    const group = screen.getByRole('radiogroup', { name: '会话筛选' })
+    expect(group).toBeInTheDocument()
+
+    const radios = screen.getAllByRole('radio')
+    expect(radios).toHaveLength(3)
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true')
+    expect(radios[0]).toHaveTextContent('全部12')
+    expect(radios[1]).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(radios[1])
+    expect(radios[1]).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.keyDown(radios[1], { key: 'ArrowRight' })
+    expect(radios[2]).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(radios[2])
+
+    fireEvent.keyDown(radios[2], { key: 'Home' })
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('StatusBadge enforces whitespace-nowrap and shrink-0', () => {
+    render(<StatusBadge status="PENDING" label="限流中" />)
+    const badge = screen.getByText('限流中')
+    expect(badge.className).toContain('whitespace-nowrap')
+    expect(badge.className).toContain('shrink-0')
+  })
+
+  it('StatStrip adapts desktop grid columns to item count', () => {
+    const mk = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ key: `k-${i}`, label: `指标 ${i + 1}`, value: i }))
+
+    const { container, rerender } = render(<StatStrip items={mk(1)} />)
+    expect(container.firstElementChild?.className).toContain('grid-cols-1')
+    expect(container.firstElementChild?.className).not.toContain('lg:grid-cols-4')
+
+    rerender(<StatStrip items={mk(2)} />)
+    expect(container.firstElementChild?.className).toContain('sm:grid-cols-2')
+    expect(container.firstElementChild?.className).not.toContain('lg:grid-cols-4')
+
+    rerender(<StatStrip items={mk(3)} />)
+    expect(container.firstElementChild?.className).toContain('sm:grid-cols-3')
+    expect(container.firstElementChild?.className).not.toContain('lg:grid-cols-4')
+
+    rerender(<StatStrip items={mk(4)} />)
+    expect(container.firstElementChild?.className).toContain('lg:grid-cols-4')
+  })
+
+  it('DialogContent supports showClose={false}, preventOutsideClose, and Sheet entrance animation', () => {
+    const onOpenChange = vi.fn()
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent showClose={false} preventOutsideClose aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>修改初始密码</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.className).toContain('ui-dialog-enter')
+    expect(screen.queryByRole('button', { name: '关闭弹窗' })).not.toBeInTheDocument()
+
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    cleanup()
+    render(
+      <Sheet open onOpenChange={() => {}}>
+        <SheetContent side="left" aria-describedby={undefined}>
+          <SheetHeader>
+            <SheetTitle>导航菜单</SheetTitle>
+          </SheetHeader>
+        </SheetContent>
+      </Sheet>,
+    )
+    expect(screen.getByRole('dialog').className).toContain('ui-sheet-enter-left')
   })
 })

@@ -1,0 +1,488 @@
+import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from '@/components/ui'
+import {
+  bindTurnIds,
+  createConversationRun,
+  mergeUsage,
+  regenerationTarget,
+} from '@/composables/conversationRun'
+import type { RagSource, TokenUsage } from '@/types'
+import { getErrorMessage } from '@/utils/format'
+import type { ConversationMessage, ConversationSessionItem } from './types'
+
+export interface ConversationStreamCallbacks {
+  onChunk: (chunk: string) => void
+  onUsage: (usage: TokenUsage) => void
+  onStatus: (status: string) => void
+  onTitle: () => void
+  onSources: (sources: RagSource[]) => void
+  onMessageIds: (
+    ids: { userId: number; assistantId: number },
+    extraAssistantFields?: Partial<ConversationMessage>,
+  ) => void
+  onDone: () => void
+  onError: (err: string) => void
+}
+
+export interface ConversationStreamParams {
+  sessionId: number
+  content: string
+  signal: AbortSignal
+  isActive: () => boolean
+  regenerateMessageId?: number
+  boundModel?: string
+  callbacks: ConversationStreamCallbacks
+}
+
+export interface UseConversationWorkspaceOptions<T extends ConversationSessionItem> {
+  sessions: T[] | undefined
+  sessionsQueryKey: QueryKey
+  getSessionCacheKey?: (session: T) => QueryKey
+  defaultSessionTitle: string
+  historyErrorFallback: string
+  sessionDeletedMessage: string
+  promptSavedMessage: string
+  initialAssistantFields?: Partial<ConversationMessage>
+  canSelectSession?: (session: T) => boolean
+  canSend?: (activeSession: T | undefined, activeSessionId: number | undefined) => boolean
+  getContextKey?: () => unknown
+  isCreatedSessionCurrent?: (created: T) => boolean
+  onWorkspaceReset?: () => void
+  onHistoryLoaded?: (messages: ConversationMessage[]) => void
+  onMessageDeleted?: (messageId: number) => void
+  listMessages: (sessionId: number) => Promise<ConversationMessage[]>
+  createSession: (data: { title: string; modelName?: string }) => Promise<T>
+  deleteSession: (id: number) => Promise<void>
+  renameSession: (id: number, title: string) => Promise<void>
+  updatePreferences: (
+    id: number,
+    preferences: { pinned: boolean; favorite: boolean },
+  ) => Promise<void>
+  updatePrompt: (id: number, systemPrompt: string) => Promise<void>
+  deleteMessage: (sessionId: number, messageId: number) => Promise<void>
+  streamTurn: (params: ConversationStreamParams) => Promise<void>
+}
+
+export function useConversationWorkspace<T extends ConversationSessionItem>(
+  options: UseConversationWorkspaceOptions<T>,
+) {
+  const qc = useQueryClient()
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+
+  const [activeSessionId, setActiveSessionId] = useState<number | undefined>()
+  const [newSessionModel, setNewSessionModel] = useState('')
+  const [messages, setMessages] = useState<ConversationMessage[]>([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [input, setInput] = useState('')
+  const [streaming, setStreaming] = useState(false)
+  const [statusText, setStatusText] = useState('')
+
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const [promptDraft, setPromptDraft] = useState('')
+  const [renameTarget, setRenameTarget] = useState<T | null>(null)
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<T | null>(null)
+  const [deleteMessageId, setDeleteMessageId] = useState<number | null>(null)
+
+  const activeSessionRef = useRef<number | undefined>(activeSessionId)
+  activeSessionRef.current = activeSessionId
+  const historyReqRef = useRef(0)
+  const creatingOnSendRef = useRef(false)
+  const runRef = useRef<ReturnType<typeof createConversationRun> | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+
+  if (!runRef.current) {
+    runRef.current = createConversationRun(() => activeSessionRef.current)
+  }
+
+  useEffect(() => {
+    return () => {
+      runRef.current?.dispose()
+    }
+  }, [])
+
+  const sortedSessions = useMemo(() => {
+    const list = [...(options.sessions ?? [])]
+    return list.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+  }, [options.sessions])
+
+  const activeSession = useMemo(
+    () => sortedSessions.find((s) => s.id === activeSessionId),
+    [sortedSessions, activeSessionId],
+  )
+
+  function resetWorkspace(next?: { sessionId?: number }) {
+    runRef.current?.invalidate()
+    historyReqRef.current += 1
+    setLoadingHistory(false)
+    setHistoryError(null)
+    setStreaming(false)
+    setStatusText('')
+    setActiveSessionId(next?.sessionId)
+    activeSessionRef.current = next?.sessionId
+    setMessages([])
+    optionsRef.current.onWorkspaceReset?.()
+  }
+
+  async function loadSessionMessages(sessionId: number) {
+    const reqId = ++historyReqRef.current
+    const expectedContext = optionsRef.current.getContextKey?.()
+    setLoadingHistory(true)
+    setHistoryError(null)
+    try {
+      const list = await optionsRef.current.listMessages(sessionId)
+      const contextMatches =
+        !optionsRef.current.getContextKey || optionsRef.current.getContextKey() === expectedContext
+      if (
+        reqId === historyReqRef.current &&
+        activeSessionRef.current === sessionId &&
+        contextMatches
+      ) {
+        setMessages(list)
+        optionsRef.current.onHistoryLoaded?.(list)
+      }
+    } catch (err) {
+      if (reqId === historyReqRef.current && activeSessionRef.current === sessionId) {
+        setHistoryError(getErrorMessage(err, optionsRef.current.historyErrorFallback))
+      }
+    } finally {
+      if (reqId === historyReqRef.current) setLoadingHistory(false)
+    }
+  }
+
+  async function selectSession(session: T) {
+    if (optionsRef.current.canSelectSession && !optionsRef.current.canSelectSession(session)) {
+      return
+    }
+    if (session.id === activeSessionId) return
+    runRef.current?.invalidate()
+    setStreaming(false)
+    setStatusText('')
+    setActiveSessionId(session.id)
+    activeSessionRef.current = session.id
+    setMessages([])
+    optionsRef.current.onWorkspaceReset?.()
+    await loadSessionMessages(session.id)
+  }
+
+  function upsertSessionCache(created: T) {
+    const cacheKey = optionsRef.current.getSessionCacheKey
+      ? optionsRef.current.getSessionCacheKey(created)
+      : optionsRef.current.sessionsQueryKey
+    qc.setQueryData<T[]>(cacheKey, (prev) => [
+      created,
+      ...(prev ?? []).filter((s) => s.id !== created.id),
+    ])
+    void qc.invalidateQueries({ queryKey: cacheKey })
+  }
+
+  const createSessionMutation = useMutation({
+    mutationFn: () =>
+      optionsRef.current.createSession({
+        title: optionsRef.current.defaultSessionTitle,
+        modelName: newSessionModel || undefined,
+      }),
+    onSuccess: (created) => {
+      upsertSessionCache(created)
+      if (
+        optionsRef.current.isCreatedSessionCurrent &&
+        !optionsRef.current.isCreatedSessionCurrent(created)
+      ) {
+        return
+      }
+      resetWorkspace({ sessionId: created.id })
+    },
+  })
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: (id: number) => optionsRef.current.deleteSession(id),
+    onSuccess: (_, deletedId) => {
+      if (activeSessionRef.current === deletedId) {
+        resetWorkspace()
+      }
+      setDeleteSessionTarget(null)
+      toast.success(optionsRef.current.sessionDeletedMessage)
+      void qc.invalidateQueries({ queryKey: optionsRef.current.sessionsQueryKey })
+    },
+  })
+
+  const renameMutation = useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) =>
+      optionsRef.current.renameSession(id, title),
+    onSuccess: () => {
+      setRenameTarget(null)
+      toast.success('会话名称已更新')
+      void qc.invalidateQueries({ queryKey: optionsRef.current.sessionsQueryKey })
+    },
+  })
+
+  const prefMutation = useMutation({
+    mutationFn: ({ id, pinned, favorite }: { id: number; pinned: boolean; favorite: boolean }) =>
+      optionsRef.current.updatePreferences(id, { pinned, favorite }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: optionsRef.current.sessionsQueryKey }),
+  })
+
+  const promptMutation = useMutation({
+    mutationFn: () => optionsRef.current.updatePrompt(activeSessionId!, promptDraft),
+    onSuccess: () => {
+      setPromptDialogOpen(false)
+      toast.success(optionsRef.current.promptSavedMessage)
+      void qc.invalidateQueries({ queryKey: optionsRef.current.sessionsQueryKey })
+    },
+  })
+
+  const deleteMessageMutation = useMutation({
+    mutationFn: ({ sessionId, messageId }: { sessionId: number; messageId: number }) =>
+      optionsRef.current.deleteMessage(sessionId, messageId),
+    onSuccess: (_, { sessionId, messageId }) => {
+      if (activeSessionRef.current === sessionId) {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId))
+        optionsRef.current.onMessageDeleted?.(messageId)
+      }
+      setDeleteMessageId(null)
+      toast.success('消息已删除')
+    },
+  })
+
+  async function runTurn(
+    sessionId: number,
+    content: string,
+    opts?: {
+      regenerateMessageId?: number
+      userMsgOverride?: ConversationMessage
+      boundModel?: string
+    },
+  ) {
+    const turn = runRef.current!.start(sessionId)
+    setStreaming(true)
+    setStatusText('')
+
+    const userMsg: ConversationMessage = opts?.userMsgOverride ?? {
+      role: 'user',
+      content,
+    }
+    const assistantMsg: ConversationMessage = {
+      role: 'assistant',
+      content: '',
+      usage: null,
+      ...optionsRef.current.initialAssistantFields,
+    }
+
+    setMessages((prev) =>
+      opts?.userMsgOverride ? [...prev, assistantMsg] : [...prev, userMsg, assistantMsg],
+    )
+
+    let accUsage: TokenUsage | null = null
+
+    await optionsRef.current.streamTurn({
+      sessionId,
+      content,
+      signal: turn.signal,
+      isActive: turn.active,
+      regenerateMessageId: opts?.regenerateMessageId,
+      boundModel: opts?.boundModel,
+      callbacks: {
+        onChunk: (chunk) => {
+          if (!turn.active()) return
+          setMessages((prev) => {
+            const next = [...prev]
+            const last = next[next.length - 1]
+            if (last && last.role === 'assistant') {
+              next[next.length - 1] = { ...last, content: last.content + chunk }
+            }
+            return next
+          })
+        },
+        onUsage: (usage) => {
+          if (!turn.active()) return
+          accUsage = mergeUsage(accUsage, usage)
+          const snapshot = accUsage
+          setMessages((prev) => {
+            const next = [...prev]
+            const last = next[next.length - 1]
+            if (last && last.role === 'assistant') {
+              next[next.length - 1] = { ...last, usage: snapshot }
+            }
+            return next
+          })
+        },
+        onStatus: (status) => {
+          if (turn.active()) setStatusText(status)
+        },
+        onTitle: () => {
+          if (turn.active()) {
+            void qc.invalidateQueries({ queryKey: optionsRef.current.sessionsQueryKey })
+          }
+        },
+        onSources: (sources) => {
+          if (!turn.active()) return
+          setMessages((prev) => {
+            const next = [...prev]
+            const lastIdx = next.length - 1
+            const last = next[lastIdx]
+            if (last && last.role === 'assistant') {
+              next[lastIdx] = { ...last, sources }
+            }
+            return next
+          })
+        },
+        onMessageIds: (ids, extraAssistantFields) => {
+          if (!turn.active()) return
+          setMessages((prev) => {
+            const draft = [...prev]
+            const bound = bindTurnIds(draft, userMsg, ids)
+            if (!bound) return prev
+            const last = prev[prev.length - 1]
+            const updatedAssistant: ConversationMessage = {
+              ...(last?.role === 'assistant' ? last : assistantMsg),
+              ...extraAssistantFields,
+              id: bound.id,
+              replyToMessageId: bound.replyToMessageId,
+            }
+            return [...draft, updatedAssistant]
+          })
+        },
+        onDone: () => {
+          if (!turn.active()) return
+          setStreaming(false)
+          setStatusText('')
+        },
+        onError: (err) => {
+          if (!turn.active()) return
+          setStreaming(false)
+          setStatusText('')
+          toast.error(err)
+        },
+      },
+    })
+  }
+
+  async function handleSend() {
+    const text = input.trim()
+    if (!text || streaming || loadingHistory || creatingOnSendRef.current) return
+    if (optionsRef.current.canSend && !optionsRef.current.canSend(activeSession, activeSessionId)) {
+      return
+    }
+    setInput('')
+    let sid = activeSessionId
+    let boundModel: string | undefined = activeSession?.modelName
+    if (!sid) {
+      creatingOnSendRef.current = true
+      try {
+        const created = await optionsRef.current.createSession({
+          title: text.slice(0, 24),
+          modelName: newSessionModel || undefined,
+        })
+        upsertSessionCache(created)
+        if (
+          optionsRef.current.isCreatedSessionCurrent &&
+          !optionsRef.current.isCreatedSessionCurrent(created)
+        ) {
+          return
+        }
+        sid = created.id
+        boundModel = created.modelName || newSessionModel || undefined
+        activeSessionRef.current = sid
+        setActiveSessionId(sid)
+      } catch {
+        // Axios interceptor already displays a single localized error toast.
+        setInput((cur) => (cur ? cur : text))
+        return
+      } finally {
+        creatingOnSendRef.current = false
+      }
+    }
+    await runTurn(sid, text, { boundModel })
+  }
+
+  async function handleRegenerate(index: number) {
+    if (!activeSessionId || streaming || loadingHistory) return
+    if (optionsRef.current.canSend && !optionsRef.current.canSend(activeSession, activeSessionId)) {
+      return
+    }
+    const target = regenerationTarget(messages, index)
+    if (!target) return
+    await runTurn(activeSessionId, target.user.content, {
+      regenerateMessageId: target.assistantId,
+      userMsgOverride: target.user,
+      boundModel: activeSession?.modelName,
+    })
+  }
+
+  function handleConfirmDeleteMessage() {
+    if (
+      !activeSessionId ||
+      deleteMessageId == null ||
+      streaming ||
+      deleteMessageMutation.isPending
+    ) {
+      return
+    }
+    deleteMessageMutation.mutate({ sessionId: activeSessionId, messageId: deleteMessageId })
+  }
+
+  function handleSelectStarter(prompt: string) {
+    setInput(prompt)
+    composerRef.current?.focus()
+  }
+
+  function handleStop() {
+    runRef.current?.stop()
+  }
+
+  function openSystemPrompt() {
+    setPromptDraft(activeSession?.systemPrompt ?? '')
+    setPromptDialogOpen(true)
+  }
+
+  return {
+    activeSessionId,
+    activeSession,
+    sortedSessions,
+    newSessionModel,
+    setNewSessionModel,
+    messages,
+    setMessages,
+    loadingHistory,
+    historyError,
+    input,
+    setInput,
+    streaming,
+    statusText,
+    desktopSidebarOpen,
+    setDesktopSidebarOpen,
+    mobileSidebarOpen,
+    setMobileSidebarOpen,
+    promptDialogOpen,
+    setPromptDialogOpen,
+    promptDraft,
+    setPromptDraft,
+    renameTarget,
+    setRenameTarget,
+    deleteSessionTarget,
+    setDeleteSessionTarget,
+    deleteMessageId,
+    setDeleteMessageId,
+    composerRef,
+    createSessionMutation,
+    deleteSessionMutation,
+    renameMutation,
+    prefMutation,
+    promptMutation,
+    deleteMessageMutation,
+    resetWorkspace,
+    loadSessionMessages,
+    selectSession,
+    handleSend,
+    handleRegenerate,
+    handleConfirmDeleteMessage,
+    handleSelectStarter,
+    handleStop,
+    openSystemPrompt,
+  }
+}

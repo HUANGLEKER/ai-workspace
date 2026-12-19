@@ -1,3 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link, useParams } from '@tanstack/react-router'
+import type { ColumnDef } from '@tanstack/react-table'
+import { ArrowLeft, Eye, Search } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { type EvalCase, type EvalResult, getEvalCases, getEvalExperimentReport } from '@/api/eval'
 import {
   Button,
@@ -10,20 +15,22 @@ import {
   DialogTitle,
   ErrorState,
   InlineAlert,
+  Input,
   PageHeader,
   PageShell,
+  PageToolbar,
+  SegmentedControl,
   type StatItem,
   StatStrip,
   StatusBadge,
   Tooltip,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/cn'
 import { localizeStatus } from '@/locales/zh-CN'
-import { useQuery } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
-import { ArrowLeft, Eye } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { formatTokenCount, getErrorMessage } from '@/utils/format'
+
+type ResultStatusFilter = 'all' | 'passed' | 'failed'
 
 interface ParsedTokenUsage {
   promptTokens: number | null
@@ -104,11 +111,6 @@ function extractResultUsage(result: EvalResult): {
   return { target, judge }
 }
 
-function formatNullableUsage(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '未采集'
-  return v.toLocaleString()
-}
-
 function getScoreToneClass(score: number): string {
   if (score >= 0.8) return 'bg-success'
   if (score >= 0.5) return 'bg-warning'
@@ -128,6 +130,9 @@ export function EvalExperimentReportPage() {
   const expId = Number(id)
   const validExpId = Number.isFinite(expId) && expId > 0
   const [selectedResult, setSelectedResult] = useState<EvalResult | null>(null)
+  const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
+  const [statusFilter, setStatusFilter] = useState<ResultStatusFilter>('all')
 
   const reportQuery = useQuery({
     queryKey: ['eval', 'report', expId],
@@ -137,6 +142,34 @@ export function EvalExperimentReportPage() {
 
   const exp = reportQuery.data?.experiment
   const results = reportQuery.data?.results ?? []
+
+  const passedCount = useMemo(() => results.filter((r) => !r.errorMsg).length, [results])
+  const failedCount = results.length - passedCount
+
+  const statusFilterOptions = useMemo(
+    () =>
+      [
+        { value: 'all', label: '全部', count: results.length },
+        { value: 'passed', label: '通过', count: passedCount },
+        { value: 'failed', label: '失败', count: failedCount },
+      ] as const,
+    [results.length, passedCount, failedCount],
+  )
+
+  const filteredResults = useMemo(() => {
+    const q = debouncedKeyword.trim().toLowerCase()
+    return results.filter((r) => {
+      if (statusFilter === 'passed' && r.errorMsg) return false
+      if (statusFilter === 'failed' && !r.errorMsg) return false
+      if (!q) return true
+      return (
+        String(r.caseId).includes(q) ||
+        `#${r.caseId}`.includes(q) ||
+        (r.output ?? '').toLowerCase().includes(q) ||
+        (r.errorMsg ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [results, statusFilter, debouncedKeyword])
 
   const casesQuery = useQuery({
     queryKey: ['eval', 'report-cases', exp?.datasetId],
@@ -207,120 +240,127 @@ export function EvalExperimentReportPage() {
     {
       key: 'targetTokens',
       label: '目标模型 Token',
-      value: formatNullableUsage(targetTokens),
+      value: formatTokenCount(targetTokens),
       hint: targetTokens === null ? '供应商未返回完整用量' : '目标执行累计 Token',
     },
     {
       key: 'judgeTokens',
       label: '评审模型 Token',
-      value: formatNullableUsage(judgeTokens),
+      value: formatTokenCount(judgeTokens),
       hint: judgeTokens === null ? '无评审用量或未采集' : '自动评审累计 Token',
     },
   ]
 
-  const columns: ColumnDef<EvalResult>[] = [
-    {
-      accessorKey: 'caseId',
-      header: '样本 ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink tabular-nums">
-          #{row.original.caseId}
-        </span>
-      ),
-    },
-    {
-      id: 'rowStatus',
-      header: '结果',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <StatusBadge
-          status={row.original.errorMsg ? 'FAILED' : 'SUCCESS'}
-          label={row.original.errorMsg ? '失败' : '通过'}
-        />
-      ),
-    },
-    {
-      accessorKey: 'score',
-      header: '得分',
-      cell: ({ row }) => {
-        const rawScore = row.original.score
-        const hasScore = typeof rawScore === 'number' && Number.isFinite(rawScore)
-        const clamped = hasScore ? Math.max(0, Math.min(1, rawScore)) : 0
-        return (
-          <div className="flex items-center gap-2.5">
-            <div
-              className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-subtle"
-              aria-hidden="true"
-            >
-              <div
-                className={cn('h-full rounded-full transition-all', getScoreToneClass(clamped))}
-                style={{ width: `${Math.round(clamped * 100)}%` }}
-              />
-            </div>
-            <span className="font-mono text-xs font-medium text-ink tabular-nums">
-              {hasScore ? rawScore.toFixed(3) : '—'}
-            </span>
-          </div>
-        )
-      },
-    },
-    {
-      accessorKey: 'latencyMs',
-      header: '延迟 (ms)',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-secondary tabular-nums">
-          {typeof row.original.latencyMs === 'number'
-            ? `${row.original.latencyMs.toLocaleString()} ms`
-            : '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'tokenUsage',
-      header: '用量（目标 / 评审）',
-      cell: ({ row }) => {
-        const { target, judge } = extractResultUsage(row.original)
-        return (
-          <span className="font-mono text-xs text-ink-muted tabular-nums">
-            {formatNullableUsage(target.totalTokens)} / {formatNullableUsage(judge.totalTokens)}
+  const columns = useMemo<ColumnDef<EvalResult>[]>(
+    () => [
+      {
+        accessorKey: 'caseId',
+        header: '样本 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink tabular-nums">
+            #{row.original.caseId}
           </span>
-        )
+        ),
       },
-    },
-    {
-      accessorKey: 'output',
-      header: '输出 / 错误',
-      cell: ({ row }) => {
-        if (row.original.errorMsg) {
-          return <span className="line-clamp-2 text-xs text-danger">{row.original.errorMsg}</span>
-        }
-        const preview = formatPrettyContent(row.original.output)
-        return (
-          <span className="line-clamp-2 max-w-md text-xs text-ink-muted">{preview || '—'}</span>
-        )
+      {
+        id: 'rowStatus',
+        header: '结果',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.errorMsg ? 'FAILED' : 'SUCCESS'}
+            label={row.original.errorMsg ? '失败' : '通过'}
+          />
+        ),
       },
-    },
-    {
-      id: 'inspect',
-      header: '详情',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Tooltip content="查看样本详情">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`查看样本 #${row.original.caseId} 详情`}
-            onClick={(e) => {
-              e.stopPropagation()
-              setSelectedResult(row.original)
-            }}
-          >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </Tooltip>
-      ),
-    },
-  ]
+      {
+        accessorKey: 'score',
+        header: '得分',
+        cell: ({ row }) => {
+          const rawScore = row.original.score
+          const hasScore = typeof rawScore === 'number' && Number.isFinite(rawScore)
+          const clamped = hasScore ? Math.max(0, Math.min(1, rawScore)) : 0
+          return (
+            <div className="flex items-center gap-2.5">
+              <div
+                className="h-1.5 w-16 overflow-hidden rounded-[var(--radius-xs)] bg-surface-subtle"
+                aria-hidden="true"
+              >
+                <div
+                  className={cn(
+                    'h-full rounded-[var(--radius-xs)] transition-[width] duration-[var(--duration-standard)]',
+                    getScoreToneClass(clamped),
+                  )}
+                  style={{ width: `${Math.round(clamped * 100)}%` }}
+                />
+              </div>
+              <span className="font-mono text-xs font-medium text-ink tabular-nums">
+                {hasScore ? rawScore.toFixed(3) : '—'}
+              </span>
+            </div>
+          )
+        },
+      },
+      {
+        accessorKey: 'latencyMs',
+        header: '延迟 (ms)',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-secondary tabular-nums">
+            {typeof row.original.latencyMs === 'number'
+              ? `${row.original.latencyMs.toLocaleString()} ms`
+              : '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'tokenUsage',
+        header: '用量（目标 / 评审）',
+        cell: ({ row }) => {
+          const { target, judge } = extractResultUsage(row.original)
+          return (
+            <span className="font-mono text-xs text-ink-muted tabular-nums">
+              {formatTokenCount(target.totalTokens)} / {formatTokenCount(judge.totalTokens)}
+            </span>
+          )
+        },
+      },
+      {
+        accessorKey: 'output',
+        header: '输出 / 错误',
+        cell: ({ row }) => {
+          if (row.original.errorMsg) {
+            return <span className="line-clamp-2 text-xs text-danger">{row.original.errorMsg}</span>
+          }
+          const preview = formatPrettyContent(row.original.output)
+          return (
+            <span className="line-clamp-2 max-w-md text-xs text-ink-muted">{preview || '—'}</span>
+          )
+        },
+      },
+      {
+        id: 'inspect',
+        header: '详情',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Tooltip content="查看样本详情">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`查看样本 #${row.original.caseId} 详情`}
+              className="text-ink-muted hover:bg-surface-hover hover:text-primary-text focus-visible:text-primary-text"
+              onClick={(e) => {
+                e.stopPropagation()
+                setSelectedResult(row.original)
+              }}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        ),
+      },
+    ],
+    [],
+  )
 
   const inspectedCase = selectedResult ? caseMap.get(selectedResult.caseId) : undefined
   const inspectedUsage = selectedResult ? extractResultUsage(selectedResult) : null
@@ -356,7 +396,7 @@ export function EvalExperimentReportPage() {
       ) : reportQuery.isError ? (
         <ErrorState
           title="评测报告加载失败"
-          message={reportQuery.error instanceof Error ? reportQuery.error.message : null}
+          message={getErrorMessage(reportQuery.error, '评测报告加载失败')}
           onRetry={() => void reportQuery.refetch()}
         />
       ) : (
@@ -370,15 +410,73 @@ export function EvalExperimentReportPage() {
             </InlineAlert>
           ) : null}
 
+          <PageToolbar
+            left={
+              <>
+                <SegmentedControl
+                  ariaLabel="按样本结果筛选"
+                  size="sm"
+                  options={statusFilterOptions}
+                  value={statusFilter}
+                  onValueChange={setStatusFilter}
+                />
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    size="sm"
+                    aria-label="筛选样本评测结果"
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                    placeholder="按样本 ID、输出或错误筛选…"
+                    className="pl-8"
+                  />
+                </div>
+              </>
+            }
+            right={
+              <span className="text-xs text-ink-muted tabular-nums">
+                {statusFilter !== 'all' || debouncedKeyword.trim()
+                  ? `显示 ${filteredResults.length.toLocaleString()} / 共 ${results.length.toLocaleString()} 条样本`
+                  : `共 ${results.length.toLocaleString()} 条样本`}
+              </span>
+            }
+          />
+
           <DataTable
             columns={columns}
-            data={results}
+            data={filteredResults}
             getRowId={(r) => String(r.id)}
             selectedRowId={selectedResult?.id ?? null}
+            className="[&_tr[data-selected=true]]:bg-accent [&_tr[data-selected=true]>td:first-child]:shadow-[inset_2px_0_0_var(--c-primary)]"
             onRowClick={(r) => setSelectedResult(r)}
             isLoading={reportQuery.isLoading}
-            emptyTitle="暂无样本评测结果"
-            emptyDescription="实验仍在执行或未产出样本记录，请稍后刷新查看"
+            emptyTitle={
+              statusFilter !== 'all' || debouncedKeyword.trim()
+                ? '未找到匹配的样本评测结果'
+                : '暂无样本评测结果'
+            }
+            emptyDescription={
+              statusFilter !== 'all' || debouncedKeyword.trim()
+                ? '请尝试切换结果筛选或清空搜索关键词'
+                : '实验仍在执行或未产出样本记录，请稍后刷新查看'
+            }
+            emptyAction={
+              statusFilter !== 'all' || debouncedKeyword.trim() ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter('all')
+                    setKeyword('')
+                  }}
+                >
+                  重置筛选
+                </Button>
+              ) : undefined
+            }
           />
         </>
       )}
@@ -427,54 +525,63 @@ export function EvalExperimentReportPage() {
 
                 {inspectedUsage ? (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="rounded-[var(--radius-control)] border border-line bg-surface-subtle/50 p-3">
+                    <div className="rounded-[var(--radius-control)] border border-line bg-surface-subtle p-3">
                       <div className="text-xs font-medium text-ink">目标模型用量</div>
                       <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
                         <div>
                           <dt className="text-[11px] text-ink-muted">输入</dt>
                           <dd className="mt-0.5 font-mono font-medium text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.target.promptTokens)}
+                            {formatTokenCount(inspectedUsage.target.promptTokens)}
                           </dd>
                         </div>
                         <div>
                           <dt className="text-[11px] text-ink-muted">输出</dt>
                           <dd className="mt-0.5 font-mono font-medium text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.target.completionTokens)}
+                            {formatTokenCount(inspectedUsage.target.completionTokens)}
                           </dd>
                         </div>
                         <div>
                           <dt className="text-[11px] text-ink-muted">合计</dt>
                           <dd className="mt-0.5 font-mono font-semibold text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.target.totalTokens)}
+                            {formatTokenCount(inspectedUsage.target.totalTokens)}
                           </dd>
                         </div>
                       </dl>
                     </div>
 
-                    <div className="rounded-[var(--radius-control)] border border-line bg-surface-subtle/50 p-3">
+                    <div className="rounded-[var(--radius-control)] border border-line bg-surface-subtle p-3">
                       <div className="text-xs font-medium text-ink">评审模型用量</div>
                       <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
                         <div>
                           <dt className="text-[11px] text-ink-muted">输入</dt>
                           <dd className="mt-0.5 font-mono font-medium text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.judge.promptTokens)}
+                            {formatTokenCount(inspectedUsage.judge.promptTokens)}
                           </dd>
                         </div>
                         <div>
                           <dt className="text-[11px] text-ink-muted">输出</dt>
                           <dd className="mt-0.5 font-mono font-medium text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.judge.completionTokens)}
+                            {formatTokenCount(inspectedUsage.judge.completionTokens)}
                           </dd>
                         </div>
                         <div>
                           <dt className="text-[11px] text-ink-muted">合计</dt>
                           <dd className="mt-0.5 font-mono font-semibold text-ink tabular-nums">
-                            {formatNullableUsage(inspectedUsage.judge.totalTokens)}
+                            {formatTokenCount(inspectedUsage.judge.totalTokens)}
                           </dd>
                         </div>
                       </dl>
                     </div>
                   </div>
+                ) : null}
+
+                {casesQuery.isError ? (
+                  <ErrorState
+                    compact
+                    title="原始样本内容加载失败"
+                    message={getErrorMessage(casesQuery.error, '无法加载样本输入与参考答案')}
+                    onRetry={() => void casesQuery.refetch()}
+                  />
                 ) : null}
 
                 <div className="space-y-1.5">

@@ -1,3 +1,7 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Download, FileUp, Loader2, Search, Trash2, Upload } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { deleteFile, getFileUrl, listFiles } from '@/api/file'
 import request from '@/api/request'
 import {
@@ -12,12 +16,10 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/cn'
 import type { FileInfo } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Download, FileUp, Loader2, Search, Trash2, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { formatFileSize, formatTime, getErrorMessage } from '@/utils/format'
 
 function getFileTypeLabel(file: FileInfo): string {
   const fromName = file.fileName?.includes('.') ? file.fileName.split('.').pop() : ''
@@ -27,25 +29,19 @@ function getFileTypeLabel(file: FileInfo): string {
   return cleaned.slice(0, 10).toUpperCase()
 }
 
-function formatFileSize(size: number): string {
-  if (!size || size < 0) return '0 B'
-  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(2)} MB`
-  if (size >= 1024) return `${Math.max(1, Math.round(size / 1024))} KB`
-  return `${size} B`
-}
-
 export function FilePage() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [uploading, setUploading] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [deletingFile, setDeletingFile] = useState<FileInfo | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const query = useQuery({
-    queryKey: ['files', page, keyword],
-    queryFn: () => listFiles({ page, size: 10, fileName: keyword || undefined }),
+    queryKey: ['files', page, debouncedKeyword],
+    queryFn: () => listFiles({ page, size: 10, fileName: debouncedKeyword || undefined }),
   })
 
   const deleteMutation = useMutation({
@@ -87,83 +83,87 @@ export function FilePage() {
     if (file) void uploadSingleFile(file)
   }
 
-  async function handleDownload(id: number) {
+  const handleDownload = useCallback(async (id: number) => {
     try {
       const url = await getFileUrl(id)
       window.open(url, '_blank', 'noopener,noreferrer')
     } catch {
       // request 拦截器已统一处理错误提示
     }
-  }
+  }, [])
 
-  const columns: ColumnDef<FileInfo>[] = [
-    {
-      accessorKey: 'fileName',
-      header: '文件名',
-      cell: ({ row }) => (
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-ink">{row.original.fileName}</span>
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'fileType',
-      header: '类型',
-      cell: ({ row }) => (
-        <Badge variant="secondary" className="font-mono">
-          {getFileTypeLabel(row.original)}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'fileSize',
-      header: '大小',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-secondary">
-          {formatFileSize(row.original.fileSize ?? 0)}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '上传时间',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-muted">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <Tooltip content="下载文件">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`下载文件 ${row.original.fileName}`}
-              onClick={() => void handleDownload(row.original.id)}
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </Tooltip>
-          <Tooltip content="删除文件">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`删除文件 ${row.original.fileName}`}
-              className="text-danger hover:bg-danger-bg hover:text-danger"
-              onClick={() => setDeletingFile(row.original)}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </Tooltip>
-        </div>
-      ),
-    },
-  ]
+  const columns = useMemo<ColumnDef<FileInfo>[]>(
+    () => [
+      {
+        accessorKey: 'fileName',
+        header: '文件名',
+        cell: ({ row }) => (
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-medium text-ink">{row.original.fileName}</span>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'fileType',
+        header: '类型',
+        cell: ({ row }) => (
+          <Badge variant="secondary" className="font-mono">
+            {getFileTypeLabel(row.original)}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'fileSize',
+        header: '大小',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-secondary">
+            {formatFileSize(row.original.fileSize)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '上传时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-muted">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1">
+            <Tooltip content="下载文件">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`下载文件 ${row.original.fileName}`}
+                className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                onClick={() => void handleDownload(row.original.id)}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <Tooltip content="删除文件">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`删除文件 ${row.original.fileName}`}
+                className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                onClick={() => setDeletingFile(row.original)}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          </div>
+        ),
+      },
+    ],
+    [handleDownload],
+  )
 
   return (
     <PageShell>
@@ -255,11 +255,11 @@ export function FilePage() {
         data={query.data?.records ?? []}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, '文件列表加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword ? '未找到匹配文件' : '暂无已上传文件'}
+        emptyTitle={debouncedKeyword ? '未找到匹配文件' : '暂无已上传文件'}
         emptyDescription={
-          keyword ? '请尝试调整搜索关键词' : '点击上方区域或「上传文件」按钮开始上传'
+          debouncedKeyword ? '请尝试调整搜索关键词' : '点击上方区域或「上传文件」按钮开始上传'
         }
         pagination={{ page, size: 10, total: query.data?.total ?? 0, onPageChange: setPage }}
       />

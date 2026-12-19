@@ -1,3 +1,7 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import { addUser, deleteUser, pageUsers, toggleUserStatus, updateUser } from '@/api/system'
 import {
   Button,
@@ -18,11 +22,9 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import type { SysUser } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { getErrorMessage } from '@/utils/format'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -30,6 +32,7 @@ export function SystemUserPage() {
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<SysUser | null>(null)
   const [deletingUser, setDeletingUser] = useState<SysUser | null>(null)
@@ -41,8 +44,8 @@ export function SystemUserPage() {
   const [form, setForm] = useState({ username: '', nickname: '', email: '', password: '' })
 
   const query = useQuery({
-    queryKey: ['system', 'users', page, keyword],
-    queryFn: () => pageUsers({ page, size: 10, username: keyword || undefined }),
+    queryKey: ['system', 'users', page, debouncedKeyword],
+    queryFn: () => pageUsers({ page, size: 10, username: debouncedKeyword || undefined }),
   })
 
   const saveMutation = useMutation({
@@ -95,7 +98,7 @@ export function SystemUserPage() {
     setDialogOpen(true)
   }
 
-  function openEdit(u: SysUser) {
+  const openEdit = useCallback((u: SysUser) => {
     setEditing(u)
     setFormErrors({})
     setForm({
@@ -105,7 +108,7 @@ export function SystemUserPage() {
       password: '',
     })
     setDialogOpen(true)
-  }
+  }, [])
 
   function handleSave() {
     const nextErrors: { username?: string; email?: string; password?: string } = {}
@@ -126,87 +129,96 @@ export function SystemUserPage() {
     saveMutation.mutate()
   }
 
-  const columns: ColumnDef<SysUser>[] = [
-    {
-      accessorKey: 'username',
-      header: '用户名',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs font-medium text-ink">{row.original.username}</span>
-      ),
-    },
-    {
-      accessorKey: 'nickname',
-      header: '昵称',
-      cell: ({ row }) => row.original.nickname || '—',
-    },
-    {
-      accessorKey: 'email',
-      header: '邮箱',
-      cell: ({ row }) => (
-        <span className="text-xs text-ink-secondary">{row.original.email || '—'}</span>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const u = row.original
-        const nextStatus = u.status === 1 ? 0 : 1
-        const toggleLabel = u.status === 1 ? '停用用户' : '启用用户'
-        return (
-          <div className="flex items-center gap-1">
-            <Tooltip content="编辑用户">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`编辑用户 ${u.username}`}
-                onClick={() => openEdit(u)}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            {u.id ? (
-              <>
-                <Tooltip content={toggleLabel}>
-                  <span className="inline-flex">
+  const toggleMutate = toggleMutation.mutate
+  const togglePending = toggleMutation.isPending
+
+  const columns = useMemo<ColumnDef<SysUser>[]>(
+    () => [
+      {
+        accessorKey: 'username',
+        header: '用户名',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-ink">{row.original.username}</span>
+        ),
+      },
+      {
+        accessorKey: 'nickname',
+        header: '昵称',
+        cell: ({ row }) => row.original.nickname || '—',
+      },
+      {
+        accessorKey: 'email',
+        header: '邮箱',
+        cell: ({ row }) => (
+          <span className="text-xs text-ink-secondary">{row.original.email || '—'}</span>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => {
+          const u = row.original
+          const nextStatus = u.status === 1 ? 0 : 1
+          const toggleLabel = u.status === 1 ? '停用用户' : '启用用户'
+          return (
+            <div className="flex items-center gap-1">
+              <Tooltip content="编辑用户">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`编辑用户 ${u.username}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => openEdit(u)}
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              {u.id ? (
+                <>
+                  <Tooltip content={toggleLabel}>
+                    <span className="inline-flex">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`${toggleLabel} ${u.username}`}
+                        className={
+                          u.status === 1
+                            ? 'text-ink-muted hover:bg-warning-bg hover:text-warning focus-visible:bg-warning-bg focus-visible:text-warning'
+                            : 'text-ink-muted hover:bg-success-bg hover:text-success focus-visible:bg-success-bg focus-visible:text-success'
+                        }
+                        disabled={togglePending}
+                        onClick={() => toggleMutate({ id: u.id!, status: nextStatus })}
+                      >
+                        <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </Tooltip>
+                  <Tooltip content="删除用户">
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`${toggleLabel} ${u.username}`}
-                      disabled={toggleMutation.isPending}
-                      onClick={() => toggleMutation.mutate({ id: u.id!, status: nextStatus })}
+                      aria-label={`删除用户 ${u.username}`}
+                      className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                      onClick={() => setDeletingUser(u)}
                     >
-                      <Power
-                        className={`h-3.5 w-3.5 ${u.status === 1 ? 'text-success' : 'text-ink-muted'}`}
-                        aria-hidden="true"
-                      />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip content="删除用户">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`删除用户 ${u.username}`}
-                    className="text-danger hover:bg-danger-bg hover:text-danger"
-                    onClick={() => setDeletingUser(u)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              </>
-            ) : null}
-          </div>
-        )
+                  </Tooltip>
+                </>
+              ) : null}
+            </div>
+          )
+        },
       },
-    },
-  ]
+    ],
+    [openEdit, toggleMutate, togglePending],
+  )
 
   return (
     <PageShell>
@@ -256,10 +268,12 @@ export function SystemUserPage() {
         data={query.data?.records ?? []}
         isLoading={query.isLoading}
         isError={query.isError}
-        error={query.error instanceof Error ? query.error.message : null}
+        error={query.error ? getErrorMessage(query.error, '用户列表加载失败') : null}
         onRetry={() => void query.refetch()}
-        emptyTitle={keyword ? '未找到匹配用户' : '暂无用户数据'}
-        emptyDescription={keyword ? '请尝试调整搜索关键词' : '点击右上角「新建用户」添加账号'}
+        emptyTitle={debouncedKeyword ? '未找到匹配用户' : '暂无用户数据'}
+        emptyDescription={
+          debouncedKeyword ? '请尝试调整搜索关键词' : '点击右上角「新建用户」添加账号'
+        }
         pagination={{
           page,
           size: 10,

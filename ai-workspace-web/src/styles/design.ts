@@ -1,5 +1,5 @@
 /**
- * Direction A "Precision Slate" 设计系统 TypeScript 契约。
+ * v3.0 "Architectural Cobalt Slate" 设计系统 TypeScript 契约。
  * AppLayout、PageShell 与分栏工作台统一消费这些尺寸常量，确保壳层与页面宽度零漂移。
  */
 export const designTokens = {
@@ -28,6 +28,7 @@ export const appShell = {
   topbar: 'h-12',
   subNavBar: 'h-10',
   sessionSidebar: 'w-[252px]',
+  workflowSidebar: 'w-[228px]',
   inspectorPanel: 'w-[320px]',
 } as const
 

@@ -1,10 +1,20 @@
+import * as Dialog from '@radix-ui/react-dialog'
+import { useNavigate } from '@tanstack/react-router'
+import {
+  CornerDownLeft,
+  LogOut,
+  type LucideIcon,
+  Monitor,
+  Moon,
+  Search,
+  Sun,
+  User,
+  X,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/cn'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
-import * as Dialog from '@radix-ui/react-dialog'
-import { useNavigate } from '@tanstack/react-router'
-import { LogOut, type LucideIcon, Monitor, Moon, Search, Sun, User } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getVisibleDomains } from './navigation'
 
 interface CommandPaletteProps {
@@ -141,12 +151,16 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
     return Array.from(map.entries())
   }, [filtered])
 
+  const safeActiveIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : 0
+
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-palette-index="${activeIndex}"]`)
+    const el = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${safeActiveIndex}"]`,
+    )
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest' })
     }
-  }, [activeIndex])
+  }, [safeActiveIndex])
 
   function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (filtered.length === 0) return
@@ -156,9 +170,15 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      setActiveIndex(0)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      setActiveIndex(filtered.length - 1)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      const current = filtered[activeIndex] ?? filtered[0]
+      const current = filtered[safeActiveIndex] ?? filtered[0]
       current?.onSelect()
     }
   }
@@ -175,20 +195,20 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)] transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-standard)] starting:opacity-0" />
         <Dialog.Content
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             inputRef.current?.focus()
           }}
-          className="fixed left-1/2 top-[16%] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-dialog)] border border-line bg-surface-raised shadow-[var(--shadow-dialog)] focus:outline-none"
+          className="fixed left-1/2 top-[15%] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-[var(--radius-dialog)] border border-line bg-surface-raised shadow-[var(--shadow-dialog)] transition-[opacity,translate,scale] duration-[var(--duration-standard)] ease-[var(--ease-standard)] starting:-translate-y-1.5 starting:scale-[0.985] starting:opacity-0 focus:outline-none"
         >
           <Dialog.Title className="sr-only">全局命令面板</Dialog.Title>
           <Dialog.Description className="sr-only">
             使用方向键选择目标页面或快捷操作，按回车键执行。
           </Dialog.Description>
 
-          <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-[var(--c-focus-ring)]/20">
+          <div className="flex items-center gap-2.5 border-b border-line bg-surface-raised px-3.5 py-2.5">
             <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
             <input
               ref={inputRef}
@@ -202,24 +222,41 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
               placeholder="搜索页面、功能或路由路径…"
               className="w-full bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none"
             />
-            <kbd className="rounded-[var(--radius-sm)] border border-line-strong bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+            {query ? (
+              <button
+                type="button"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setQuery('')
+                  setActiveIndex(0)
+                  inputRef.current?.focus()
+                }}
+                className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-ink-muted transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:bg-surface-hover hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+            <kbd className="shrink-0 rounded-[var(--radius-sm)] border border-line-strong bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-muted">
               Esc
             </kbd>
           </div>
 
-          <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
+          <div ref={listRef} className="max-h-80 overflow-y-auto bg-surface-raised p-1.5">
             {grouped.length === 0 ? (
               <div className="py-10 text-center text-xs text-ink-muted">未找到匹配的页面或操作</div>
             ) : (
-              grouped.map(([group, entries]) => (
-                <div key={group} className="mb-1.5 last:mb-0">
+              grouped.map(([group, entries], groupIdx) => (
+                <div
+                  key={group}
+                  className={cn(groupIdx > 0 ? 'mt-1.5 border-t border-line pt-1.5' : 'pt-0.5')}
+                >
                   <div className="px-2.5 py-1 text-[11px] font-semibold text-ink-muted">
                     {group}
                   </div>
                   <div className="space-y-0.5">
                     {entries.map((entry) => {
                       const Icon = entry.icon
-                      const isActive = entry.flatIndex === activeIndex
+                      const isActive = entry.flatIndex === safeActiveIndex
                       return (
                         <button
                           key={entry.id}
@@ -229,9 +266,11 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
                           onMouseEnter={() => setActiveIndex(entry.flatIndex)}
                           onClick={entry.onSelect}
                           className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer',
+                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-left text-[13px] transition-[background-color,color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
                             isActive
-                              ? 'bg-accent text-accent-fg'
+                              ? entry.danger
+                                ? 'bg-danger-bg text-danger'
+                                : 'bg-accent text-accent-fg'
                               : entry.danger
                                 ? 'text-danger hover:bg-danger-bg'
                                 : 'text-ink hover:bg-surface-hover',
@@ -242,7 +281,9 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
                               className={cn(
                                 'h-4 w-4 shrink-0',
                                 isActive
-                                  ? 'text-accent-fg'
+                                  ? entry.danger
+                                    ? 'text-danger'
+                                    : 'text-accent-fg'
                                   : entry.danger
                                     ? 'text-danger'
                                     : 'text-ink-muted',
@@ -251,13 +292,28 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
                             />
                             <span className="truncate font-medium">{entry.title}</span>
                           </span>
-                          <span
-                            className={cn(
-                              'shrink-0 font-mono text-[11px]',
-                              isActive ? 'text-accent-fg/80' : 'text-ink-muted',
-                            )}
-                          >
-                            {entry.hint}
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'font-mono text-[11px]',
+                                isActive
+                                  ? entry.danger
+                                    ? 'text-danger'
+                                    : 'text-accent-fg'
+                                  : 'text-ink-muted',
+                              )}
+                            >
+                              {entry.hint}
+                            </span>
+                            {isActive ? (
+                              <CornerDownLeft
+                                className={cn(
+                                  'h-3 w-3 shrink-0',
+                                  entry.danger ? 'text-danger' : 'text-accent-fg',
+                                )}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                           </span>
                         </button>
                       )
@@ -268,11 +324,26 @@ export function CommandPalette({ open, onOpenChange, onLogout }: CommandPaletteP
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-line bg-surface-subtle/60 px-3.5 py-2 text-[11px] text-ink-muted">
+          <div className="flex items-center justify-between border-t border-line bg-surface-subtle px-3.5 py-2 text-[11px] text-ink-muted">
             <span className="flex items-center gap-3">
-              <span>↑↓ 选择</span>
-              <span>Enter 打开</span>
-              <span>Esc 关闭</span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded-[var(--radius-sm)] border border-line-strong bg-surface px-1 py-0.5 font-mono text-[10px] leading-none text-ink-secondary">
+                  ↑↓
+                </kbd>
+                <span>选择</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded-[var(--radius-sm)] border border-line-strong bg-surface px-1 py-0.5 font-mono text-[10px] leading-none text-ink-secondary">
+                  Enter
+                </kbd>
+                <span>打开</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded-[var(--radius-sm)] border border-line-strong bg-surface px-1 py-0.5 font-mono text-[10px] leading-none text-ink-secondary">
+                  Esc
+                </kbd>
+                <span>关闭</span>
+              </span>
             </span>
             <span className="tabular-nums">共 {filtered.length} 项</span>
           </div>

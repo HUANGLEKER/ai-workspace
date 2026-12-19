@@ -21,3 +21,9 @@ export type {
   ConversationSessionItem,
   StarterPrompt,
 } from './types'
+export {
+  type ConversationStreamCallbacks,
+  type ConversationStreamParams,
+  type UseConversationWorkspaceOptions,
+  useConversationWorkspace,
+} from './useConversationWorkspace'

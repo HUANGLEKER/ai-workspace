@@ -1,7 +1,7 @@
-import { cn } from '@/lib/cn'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { type HTMLAttributes, type ReactNode, useRef } from 'react'
+import { cn } from '@/lib/cn'
 
 export const Dialog = DialogPrimitive.Root
 export const DialogTrigger = DialogPrimitive.Trigger
@@ -20,6 +20,7 @@ const dialogSizeClasses: Record<DialogSize, string> = {
 export interface DialogContentProps extends DialogPrimitive.DialogContentProps {
   size?: DialogSize
   showClose?: boolean
+  preventOutsideClose?: boolean
   children: ReactNode
 }
 
@@ -27,7 +28,11 @@ function DialogContentInner({
   className,
   size = 'md',
   showClose = true,
+  preventOutsideClose = false,
   onCloseAutoFocus,
+  onEscapeKeyDown,
+  onPointerDownOutside,
+  onInteractOutside,
   children,
   ...props
 }: DialogContentProps) {
@@ -40,13 +45,25 @@ function DialogContentInner({
 
   return (
     <>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--c-overlay)]" />
+      <DialogPrimitive.Overlay className="ui-overlay-enter fixed inset-0 z-50 bg-[var(--c-overlay)]" />
       <DialogPrimitive.Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-dialog)] border border-line bg-surface-raised p-5 text-ink shadow-[var(--shadow-dialog)] focus:outline-none',
+          'ui-dialog-enter fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--radius-dialog)] border border-line bg-surface-raised p-5 text-ink shadow-[var(--shadow-dialog)] focus:outline-none',
           dialogSizeClasses[size],
           className,
         )}
+        onEscapeKeyDown={(e) => {
+          onEscapeKeyDown?.(e)
+          if (preventOutsideClose) e.preventDefault()
+        }}
+        onPointerDownOutside={(e) => {
+          onPointerDownOutside?.(e)
+          if (preventOutsideClose) e.preventDefault()
+        }}
+        onInteractOutside={(e) => {
+          onInteractOutside?.(e)
+          if (preventOutsideClose) e.preventDefault()
+        }}
         onCloseAutoFocus={(e) => {
           onCloseAutoFocus?.(e)
           if (e.defaultPrevented) return

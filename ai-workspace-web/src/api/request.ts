@@ -1,8 +1,3 @@
-import { toast } from '@/components/ui/toast'
-import { localizeRequestError } from '@/locales/zh-CN'
-import router from '@/router'
-import { useAuthStore } from '@/stores/auth'
-import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 /**
  * Axios 实例封装
  *
@@ -17,6 +12,11 @@ import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/us
  * 因此 401 主要出现在成功回调的 res.code 上，而非 HTTP 状态码。
  */
 import axios, { type InternalAxiosRequestConfig } from 'axios'
+import { toast } from '@/components/ui/toast'
+import { localizeRequestError } from '@/locales/zh-CN'
+import router from '@/router'
+import { useAuthStore } from '@/stores/auth'
+import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
 import { refreshSession } from './authSession'
 
 const request = axios.create({

@@ -1,7 +1,9 @@
 # pnpm 配置（pnpm 10+ 起此类设置从 package.json 迁至本文件）。
-# 默认 pnpm 不执行依赖的安装脚本（安全默认）；此处显式放行确需构建脚本的包：
-#   - esbuild：postinstall 拉取对应平台的原生二进制，vite 构建依赖它
-#   - @biomejs/biome：postinstall 校验平台原生二进制
+# 默认 pnpm 不执行依赖的安装脚本（安全默认）；仅放行确实需要的构建脚本：
+#   - @biomejs/biome：历史版本安装校验；2.x 起通过平台 optionalDependencies 直接分发原生二进制
+#   - esbuild：仅作为 vite 8 可选 peer 保留白名单；默认构建已迁至 Rolldown/Oxc
 allowBuilds:
   '@biomejs/biome': true
   esbuild: true
+minimumReleaseAgeExclude:
+  - react-hook-form@7.94.0

@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { RefreshCw, Server } from 'lucide-react'
 import { getServerInfo, getServiceHealth } from '@/api/monitor'
 import {
   Button,
@@ -15,8 +17,7 @@ import {
   StatusBadge,
 } from '@/components/ui'
 import { cn } from '@/lib/cn'
-import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, Server } from 'lucide-react'
+import { formatFileSize, getErrorMessage } from '@/utils/format'
 
 function getUsageTone(percent: number): { bar: string; text: string } {
   if (percent > 85) return { bar: 'bg-danger', text: 'text-danger' }
@@ -24,16 +25,7 @@ function getUsageTone(percent: number): { bar: string; text: string } {
   return { bar: 'bg-primary', text: 'text-primary-text' }
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B'
-  const gb = bytes / 1024 / 1024 / 1024
-  if (gb >= 1) return `${gb.toFixed(2)} GB`
-  const mb = bytes / 1024 / 1024
-  if (mb >= 1) return `${mb.toFixed(1)} MB`
-  return `${Math.round(bytes / 1024)} KB`
-}
-
-function formatTimeStamp(ts: number): string {
+function formatClockTime(ts: number): string {
   if (!ts) return '—'
   const d = new Date(ts)
   const hh = String(d.getHours()).padStart(2, '0')
@@ -81,7 +73,7 @@ export function MonitorPage() {
       label: '内存使用率',
       value: server ? `${memPercent.toFixed(1)}%` : '—',
       hint: server
-        ? `${formatBytes(server.memory.used)} / ${formatBytes(server.memory.total)}`
+        ? `${formatFileSize(server.memory.used)} / ${formatFileSize(server.memory.total)}`
         : undefined,
       tone: server
         ? memPercent > 85
@@ -114,14 +106,14 @@ export function MonitorPage() {
             server.cpu.procUsedPercent > 0
               ? `${server.cpu.cores} 核心 · 进程占用 ${server.cpu.procUsedPercent.toFixed(1)}%`
               : server.runtime.heapAlloc > 0
-                ? `${server.cpu.cores} 核心 · 进程堆分配 ${formatBytes(server.runtime.heapAlloc)}`
+                ? `${server.cpu.cores} 核心 · 进程堆分配 ${formatFileSize(server.runtime.heapAlloc)}`
                 : `${server.cpu.cores} 核心`,
         },
         {
           key: 'memory',
           label: '系统内存占用',
           percent: Math.min(100, Math.max(0, server.memory.usedPercent)),
-          detail: `${formatBytes(server.memory.used)} / ${formatBytes(server.memory.total)}`,
+          detail: `${formatFileSize(server.memory.used)} / ${formatFileSize(server.memory.total)}`,
         },
         ...(server.runtime.heapSys > 0
           ? [
@@ -129,7 +121,7 @@ export function MonitorPage() {
                 key: 'heap',
                 label: '运行时堆内存',
                 percent: Math.min(100, Math.max(0, server.runtime.usedPercent)),
-                detail: `已分配 ${formatBytes(server.runtime.heapAlloc)} / 系统保留 ${formatBytes(server.runtime.heapSys)}`,
+                detail: `已分配 ${formatFileSize(server.runtime.heapAlloc)} / 系统保留 ${formatFileSize(server.runtime.heapSys)}`,
               },
             ]
           : []),
@@ -137,7 +129,7 @@ export function MonitorPage() {
           key: `disk-${disk.path}`,
           label: `磁盘空间 (${disk.path})`,
           percent: Math.min(100, Math.max(0, disk.usedPercent)),
-          detail: `${formatBytes(disk.used)} / ${formatBytes(disk.total)}`,
+          detail: `${formatFileSize(disk.used)} / ${formatFileSize(disk.total)}`,
         })),
       ]
     : []
@@ -151,7 +143,7 @@ export function MonitorPage() {
         actions={
           <div className="flex items-center gap-3">
             <span className="text-xs tabular-nums text-ink-muted">
-              最后更新：{formatTimeStamp(lastUpdatedAt)}
+              最后更新：{formatClockTime(lastUpdatedAt)}
             </span>
             <Button
               variant="outline"
@@ -175,7 +167,7 @@ export function MonitorPage() {
       {serverQuery.isError ? (
         <ErrorState
           title="服务器指标加载失败"
-          message={serverQuery.error instanceof Error ? serverQuery.error.message : null}
+          message={getErrorMessage(serverQuery.error, '服务器指标加载失败')}
           onRetry={() => void serverQuery.refetch()}
         />
       ) : (
@@ -196,7 +188,7 @@ export function MonitorPage() {
             ) : serverQuery.isError ? (
               <ErrorState
                 title="资源水位获取失败"
-                message={serverQuery.error instanceof Error ? serverQuery.error.message : null}
+                message={getErrorMessage(serverQuery.error, '资源水位获取失败')}
                 onRetry={() => void serverQuery.refetch()}
                 compact
               />
@@ -216,16 +208,15 @@ export function MonitorPage() {
                       </div>
                       <div
                         role="progressbar"
-                        tabIndex={0}
                         aria-label={g.label}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={Math.round(g.percent)}
-                        className="h-2 w-full overflow-hidden rounded-full border border-line bg-surface-subtle"
+                        className="h-2 w-full overflow-hidden rounded-[var(--radius-xs)] border border-line bg-surface-subtle"
                       >
                         <div
                           className={cn(
-                            'h-full rounded-full transition-[width] duration-[var(--duration-standard)]',
+                            'h-full rounded-[var(--radius-xs)] transition-[width] duration-[var(--duration-standard)]',
                             tone.bar,
                           )}
                           style={{ width: `${Math.max(g.percent, g.percent > 0 ? 2 : 0)}%` }}
@@ -253,7 +244,7 @@ export function MonitorPage() {
             ) : healthQuery.isError ? (
               <ErrorState
                 title="健康探测失败"
-                message={healthQuery.error instanceof Error ? healthQuery.error.message : null}
+                message={getErrorMessage(healthQuery.error, '健康探测失败')}
                 onRetry={() => void healthQuery.refetch()}
                 compact
               />
@@ -279,7 +270,7 @@ export function MonitorPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2.5">
                       {svc.status === 'UP' ? (
-                        <span className="text-xs tabular-nums text-ink-muted">
+                        <span className="whitespace-nowrap text-xs tabular-nums text-ink-muted">
                           {svc.latency.toLocaleString()} ms
                         </span>
                       ) : null}

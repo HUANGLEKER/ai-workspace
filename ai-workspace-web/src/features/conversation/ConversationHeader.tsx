@@ -1,8 +1,8 @@
+import { BookOpen, Eraser, PanelLeft, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Badge, Button, Select, Tooltip } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import type { ChatModel } from '@/types'
-import { BookOpen, Eraser, Menu, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react'
-import type { ReactNode } from 'react'
 
 export interface ConversationHeaderProps {
   title: string
@@ -13,6 +13,7 @@ export interface ConversationHeaderProps {
   models: ChatModel[]
   modelsLoading?: boolean
   desktopSidebarOpen: boolean
+  mobileSidebarOpen?: boolean
   onToggleDesktopSidebar: () => void
   onOpenMobileSidebar: () => void
   hasSystemPrompt?: boolean
@@ -36,6 +37,7 @@ export function ConversationHeader({
   models,
   modelsLoading = false,
   desktopSidebarOpen,
+  mobileSidebarOpen = false,
   onToggleDesktopSidebar,
   onOpenMobileSidebar,
   hasSystemPrompt = false,
@@ -49,18 +51,20 @@ export function ConversationHeader({
   onToggleInspector,
   extraActions,
 }: ConversationHeaderProps) {
+  const mobileToggleLabel = mobileSidebarOpen ? '收起会话列表' : '展开会话列表'
+
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
       <div className="flex min-w-0 items-center gap-2">
-        <Tooltip content="打开会话列表">
+        <Tooltip content={mobileToggleLabel}>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="打开会话列表"
+            aria-label={mobileToggleLabel}
             className="lg:hidden shrink-0"
             onClick={onOpenMobileSidebar}
           >
-            <Menu className="h-4 w-4" aria-hidden="true" />
+            <PanelLeft className="h-4 w-4" aria-hidden="true" />
           </Button>
         </Tooltip>
 

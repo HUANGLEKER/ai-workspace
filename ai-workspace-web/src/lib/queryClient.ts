@@ -1,5 +1,5 @@
-import { onUserReset } from '@/stores/userScope'
 import { QueryClient } from '@tanstack/react-query'
+import { onUserReset } from '@/stores/userScope'
 
 export const queryClient = new QueryClient({
   defaultOptions: {

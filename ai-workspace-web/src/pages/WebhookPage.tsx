@@ -1,10 +1,14 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import {
-  type WebhookEndpoint,
-  type WebhookEvent,
   addWebhookEndpoint,
   deleteWebhookEndpoint,
   getWebhookEvents,
   listWebhookEndpoints,
+  type WebhookEndpoint,
+  type WebhookEvent,
 } from '@/api/webhook'
 import { listWorkflows } from '@/api/workflow'
 import {
@@ -33,16 +37,15 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
-import { localizeRequestError } from '@/locales/zh-CN'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { formatTime, getErrorMessage } from '@/utils/format'
 
 export function WebhookPage() {
   const qc = useQueryClient()
+  const [activeTab, setActiveTab] = useState<'endpoints' | 'events'>('endpoints')
   const [eventPage, setEventPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deletingEndpoint, setDeletingEndpoint] = useState<WebhookEndpoint | null>(null)
   const [copiedId, setCopiedId] = useState<number | string | null>(null)
@@ -68,6 +71,7 @@ export function WebhookPage() {
   const eventsQuery = useQuery({
     queryKey: ['webhooks', 'events', eventPage],
     queryFn: () => getWebhookEvents({ page: eventPage, size: 10 }),
+    enabled: activeTab === 'events',
   })
   const workflowsQuery = useQuery({
     queryKey: ['workflows', 'list'],
@@ -84,7 +88,7 @@ export function WebhookPage() {
 
   const filteredEndpoints = useMemo(() => {
     const list = endpointsQuery.data ?? []
-    const kw = keyword.trim().toLowerCase()
+    const kw = debouncedKeyword.trim().toLowerCase()
     if (!kw) return list
     return list.filter(
       (ep) =>
@@ -92,7 +96,7 @@ export function WebhookPage() {
         ep.path.toLowerCase().includes(kw) ||
         ep.eventType.toLowerCase().includes(kw),
     )
-  }, [endpointsQuery.data, keyword])
+  }, [endpointsQuery.data, debouncedKeyword])
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -118,8 +122,7 @@ export function WebhookPage() {
       toast.success('Webhook 端点已创建（Secret 仅在创建时提交，列表不回显）')
       void qc.invalidateQueries({ queryKey: ['webhooks', 'endpoints'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '创建失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '创建失败')),
   })
 
   const deleteMutation = useMutation({
@@ -129,11 +132,10 @@ export function WebhookPage() {
       toast.success('端点已删除')
       void qc.invalidateQueries({ queryKey: ['webhooks', 'endpoints'] })
     },
-    onError: (err) =>
-      toast.error(localizeRequestError(err instanceof Error ? err.message : '删除失败')),
+    onError: (err) => toast.error(getErrorMessage(err, '删除失败')),
   })
 
-  async function handleCopyTriggerUrl(ep: WebhookEndpoint) {
+  const handleCopyTriggerUrl = useCallback(async (ep: WebhookEndpoint) => {
     const triggerPath = `/api/webhook/trigger/${ep.path}`
     const fullUrl =
       typeof window !== 'undefined' && window.location?.origin
@@ -150,7 +152,7 @@ export function WebhookPage() {
     } catch {
       toast.error('复制失败，请手动复制路径')
     }
-  }
+  }, [])
 
   function openCreateDialog() {
     const firstWorkflowId = workflowsQuery.data?.[0]?.id
@@ -179,147 +181,156 @@ export function WebhookPage() {
     createMutation.mutate()
   }
 
-  const endpointColumns: ColumnDef<WebhookEndpoint>[] = [
-    {
-      accessorKey: 'name',
-      header: '名称',
-      cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
-    },
-    {
-      accessorKey: 'path',
-      header: '触发路径',
-      cell: ({ row }) => {
-        const ep = row.original
-        const key = ep.id ?? ep.path
-        const isCopied = copiedId === key
-        return (
-          <div className="flex items-center gap-1.5">
-            <code className="max-w-xs truncate rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink-secondary">
-              /api/webhook/trigger/{ep.path}
-            </code>
-            <Tooltip content={isCopied ? '已复制' : '复制完整触发地址'}>
+  const endpointColumns = useMemo<ColumnDef<WebhookEndpoint>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: '名称',
+        cell: ({ row }) => <span className="font-medium text-ink">{row.original.name}</span>,
+      },
+      {
+        accessorKey: 'path',
+        header: '触发路径',
+        cell: ({ row }) => {
+          const ep = row.original
+          const key = ep.id ?? ep.path
+          const isCopied = copiedId === key
+          return (
+            <div className="flex items-center gap-1.5">
+              <code className="max-w-xs truncate rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink-secondary">
+                /api/webhook/trigger/{ep.path}
+              </code>
+              <Tooltip content={isCopied ? '已复制' : '复制完整触发地址'}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`复制触发地址 ${ep.name}`}
+                  className="text-ink-muted hover:text-primary-text focus-visible:text-primary-text"
+                  onClick={() => void handleCopyTriggerUrl(ep)}
+                >
+                  {isCopied ? (
+                    <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+              </Tooltip>
+            </div>
+          )
+        },
+      },
+      {
+        accessorKey: 'eventType',
+        header: '事件类型',
+        cell: ({ row }) => (
+          <Badge variant="outline" className="font-mono">
+            {row.original.eventType}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'targetId',
+        header: '目标工作流',
+        cell: ({ row }) => {
+          const wfName = workflowMap.get(row.original.targetId)
+          return (
+            <span className="text-xs text-ink-secondary">
+              {wfName ? (
+                <>
+                  <span className="font-medium text-ink">{wfName}</span>{' '}
+                  <span className="font-mono tabular-nums text-ink-muted">
+                    (#{row.original.targetId})
+                  </span>
+                </>
+              ) : (
+                <span className="font-mono tabular-nums">#{row.original.targetId}</span>
+              )}
+            </span>
+          )
+        },
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status ?? 1} />,
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) =>
+          row.original.id ? (
+            <Tooltip content="删除端点">
               <Button
-                type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`复制触发地址 ${ep.name}`}
-                onClick={() => void handleCopyTriggerUrl(ep)}
+                aria-label={`删除端点 ${row.original.name}`}
+                className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:bg-danger-bg focus-visible:text-danger"
+                onClick={() => setDeletingEndpoint(row.original)}
               >
-                {isCopied ? (
-                  <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-                )}
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </Tooltip>
-          </div>
-        )
+          ) : null,
       },
-    },
-    {
-      accessorKey: 'eventType',
-      header: '事件类型',
-      cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono">
-          {row.original.eventType}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'targetId',
-      header: '目标工作流',
-      cell: ({ row }) => {
-        const wfName = workflowMap.get(row.original.targetId)
-        return (
-          <span className="text-xs text-ink-secondary">
-            {wfName ? (
-              <>
-                <span className="font-medium text-ink">{wfName}</span>{' '}
-                <span className="font-mono tabular-nums text-ink-muted">
-                  (#{row.original.targetId})
-                </span>
-              </>
-            ) : (
-              <span className="font-mono tabular-nums">#{row.original.targetId}</span>
-            )}
-          </span>
-        )
-      },
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status ?? 1} />,
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) =>
-        row.original.id ? (
-          <Tooltip content="删除端点">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`删除端点 ${row.original.name}`}
-              className="text-danger hover:bg-danger-bg hover:text-danger"
-              onClick={() => setDeletingEndpoint(row.original)}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </Tooltip>
-        ) : null,
-    },
-  ]
+    ],
+    [copiedId, handleCopyTriggerUrl, workflowMap],
+  )
 
-  const eventColumns: ColumnDef<WebhookEvent>[] = [
-    {
-      accessorKey: 'id',
-      header: '事件 ID',
-      cell: ({ row }) => <span className="font-mono text-xs tabular-nums">{row.original.id}</span>,
-    },
-    {
-      accessorKey: 'eventType',
-      header: '事件类型',
-      cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono">
-          {row.original.eventType}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '状态',
-      cell: ({ row }) => {
-        const status = row.original.status
-        return (
-          <StatusBadge
-            status={status}
-            variant={status === 'RECEIVED' ? 'info' : undefined}
-            label={status === 'RECEIVED' ? '已接收' : undefined}
-          />
-        )
+  const eventColumns = useMemo<ColumnDef<WebhookEvent>[]>(
+    () => [
+      {
+        accessorKey: 'id',
+        header: '事件 ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs tabular-nums">{row.original.id}</span>
+        ),
       },
-    },
-    {
-      accessorKey: 'runId',
-      header: 'Run ID',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs tabular-nums text-ink-secondary">
-          {row.original.runId ?? '—'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '时间',
-      cell: ({ row }) => (
-        <span className="tabular-nums text-xs text-ink-muted">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-  ]
+      {
+        accessorKey: 'eventType',
+        header: '事件类型',
+        cell: ({ row }) => (
+          <Badge variant="outline" className="font-mono">
+            {row.original.eventType}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: '状态',
+        cell: ({ row }) => {
+          const status = row.original.status
+          return (
+            <StatusBadge
+              status={status}
+              variant={status === 'RECEIVED' ? 'info' : undefined}
+              label={status === 'RECEIVED' ? '已接收' : undefined}
+            />
+          )
+        },
+      },
+      {
+        accessorKey: 'runId',
+        header: 'Run ID',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs tabular-nums text-ink-secondary">
+            {row.original.runId ?? '—'}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '时间',
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums text-xs text-ink-muted">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  )
 
   const workflows = workflowsQuery.data ?? []
 
@@ -337,7 +348,7 @@ export function WebhookPage() {
         }
       />
 
-      <Tabs defaultValue="endpoints">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'endpoints' | 'events')}>
         <TabsList variant="underline">
           <TabsTrigger value="endpoints">端点列表</TabsTrigger>
           <TabsTrigger value="events">事件日志</TabsTrigger>
@@ -373,11 +384,17 @@ export function WebhookPage() {
             data={filteredEndpoints}
             isLoading={endpointsQuery.isLoading}
             isError={endpointsQuery.isError}
-            error={endpointsQuery.error instanceof Error ? endpointsQuery.error.message : null}
+            error={
+              endpointsQuery.error
+                ? getErrorMessage(endpointsQuery.error, '端点列表加载失败')
+                : null
+            }
             onRetry={() => void endpointsQuery.refetch()}
-            emptyTitle={keyword ? '未找到匹配端点' : '暂无 Webhook 端点'}
+            emptyTitle={debouncedKeyword ? '未找到匹配端点' : '暂无 Webhook 端点'}
             emptyDescription={
-              keyword ? '请尝试调整搜索关键词' : '点击右上角「新建端点」配置签名校验触发入口'
+              debouncedKeyword
+                ? '请尝试调整搜索关键词'
+                : '点击右上角「新建端点」配置签名校验触发入口'
             }
           />
         </TabsContent>
@@ -388,7 +405,9 @@ export function WebhookPage() {
             data={eventsQuery.data?.records ?? []}
             isLoading={eventsQuery.isLoading}
             isError={eventsQuery.isError}
-            error={eventsQuery.error instanceof Error ? eventsQuery.error.message : null}
+            error={
+              eventsQuery.error ? getErrorMessage(eventsQuery.error, '事件日志加载失败') : null
+            }
             onRetry={() => void eventsQuery.refetch()}
             emptyTitle="暂无投递日志"
             emptyDescription="外部系统触发端点后，事件投递记录与关联运行 ID 将显示在此处"

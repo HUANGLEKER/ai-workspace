@@ -1,3 +1,8 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import type { ColumnDef } from '@tanstack/react-table'
+import { Database, FileUp, Loader2, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { type DragEvent, useMemo, useRef, useState } from 'react'
 import { deleteDocument, listDocuments, listKnowledgeBases } from '@/api/kb'
 import request from '@/api/request'
 import {
@@ -16,13 +21,11 @@ import {
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/cn'
+import { sessionToken } from '@/stores/userScope'
 import type { KbDocument } from '@/types'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Database, FileUp, Loader2, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
-import { type DragEvent, useMemo, useRef, useState } from 'react'
+import { formatFileSize, formatTime, getErrorMessage } from '@/utils/format'
 
 const SUPPORTED_EXT_LIST = [
   'pdf',
@@ -43,13 +46,6 @@ const SUPPORTED_EXT_LIST = [
 
 const ACCEPTED_DOC_TYPES = SUPPORTED_EXT_LIST.map((ext) => `.${ext}`).join(',')
 
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-}
-
 function isSupportedFile(fileName: string): boolean {
   if (!fileName.includes('.')) return false
   const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
@@ -69,6 +65,7 @@ export function KnowledgeDocumentPage() {
   const [selectedKbId, setSelectedKbId] = useState<number | undefined>(getInitialKbIdFromUrl)
   const [page, setPage] = useState(1)
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword, 250)
   const [uploading, setUploading] = useState(false)
   const [uploadingFileName, setUploadingFileName] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -95,10 +92,10 @@ export function KnowledgeDocumentPage() {
   const hasActiveBuild = records.some((d) => d.status === 'PENDING' || d.status === 'PROCESSING')
 
   const filteredRecords = useMemo(() => {
-    const q = keyword.trim().toLowerCase()
+    const q = debouncedKeyword.trim().toLowerCase()
     if (!q) return records
     return records.filter((d) => d.fileName.toLowerCase().includes(q))
-  }, [records, keyword])
+  }, [records, debouncedKeyword])
 
   const deleteMutation = useMutation({
     mutationFn: deleteDocument,
@@ -111,6 +108,11 @@ export function KnowledgeDocumentPage() {
 
   async function uploadFile(file: File) {
     if (!effectiveKbId || uploading) return
+    const token = sessionToken()
+    if (!token) {
+      toast.error(token === null ? '登录上下文已变更，请刷新后重试' : '登录已失效，请重新登录')
+      return
+    }
     if (!isSupportedFile(file.name)) {
       toast.error(
         '不支持的文件格式，请上传 PDF / TXT / MD / DOC / DOCX / XLS / XLSX 或常见图片文件',
@@ -141,19 +143,19 @@ export function KnowledgeDocumentPage() {
     await uploadFile(file)
   }
 
-  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+  function handleDragOver(e: DragEvent<HTMLElement>) {
     e.preventDefault()
     if (!effectiveKbId || uploading) return
     if (!isDragging) setIsDragging(true)
   }
 
-  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+  function handleDragLeave(e: DragEvent<HTMLElement>) {
     e.preventDefault()
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
     setIsDragging(false)
   }
 
-  async function handleDrop(e: DragEvent<HTMLDivElement>) {
+  async function handleDrop(e: DragEvent<HTMLElement>) {
     e.preventDefault()
     setIsDragging(false)
     if (!effectiveKbId || uploading) return
@@ -162,66 +164,69 @@ export function KnowledgeDocumentPage() {
     await uploadFile(file)
   }
 
-  const columns: ColumnDef<KbDocument>[] = [
-    {
-      accessorKey: 'fileName',
-      header: '文档名称',
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-ink">{row.original.fileName}</div>
-          {row.original.fileSize > 0 ? (
-            <div className="font-mono text-[11px] text-ink-muted tabular-nums">
-              {formatFileSize(row.original.fileSize)}
-            </div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'status',
-      header: '构建状态',
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
-    },
-    {
-      accessorKey: 'fileType',
-      header: '类型',
-      cell: ({ row }) =>
-        row.original.fileType ? (
-          <Badge variant="outline" className="font-mono uppercase">
-            {row.original.fileType}
-          </Badge>
-        ) : (
-          <span className="text-ink-muted">—</span>
+  const columns = useMemo<ColumnDef<KbDocument>[]>(
+    () => [
+      {
+        accessorKey: 'fileName',
+        header: '文档名称',
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="truncate font-medium text-ink">{row.original.fileName}</div>
+            {row.original.fileSize > 0 ? (
+              <div className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {formatFileSize(row.original.fileSize)}
+              </div>
+            ) : null}
+          </div>
         ),
-    },
-    {
-      accessorKey: 'createTime',
-      header: '上传时间',
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-ink-muted tabular-nums">
-          {row.original.createTime || '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: '操作',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Tooltip content="删除文档">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`删除文档「${row.original.fileName}」`}
-            className="text-danger hover:bg-danger-bg hover:text-danger"
-            onClick={() => setDeleteTarget(row.original)}
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </Tooltip>
-      ),
-    },
-  ]
+      },
+      {
+        accessorKey: 'status',
+        header: '构建状态',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'fileType',
+        header: '类型',
+        cell: ({ row }) =>
+          row.original.fileType ? (
+            <Badge variant="outline" className="font-mono uppercase">
+              {row.original.fileType}
+            </Badge>
+          ) : (
+            <span className="text-ink-muted">—</span>
+          ),
+      },
+      {
+        accessorKey: 'createTime',
+        header: '上传时间',
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            {formatTime(row.original.createTime)}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Tooltip content="删除文档">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`删除文档「${row.original.fileName}」`}
+              className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:text-danger"
+              onClick={() => setDeleteTarget(row.original)}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        ),
+      },
+    ],
+    [],
+  )
 
   return (
     <PageShell>
@@ -253,7 +258,7 @@ export function KnowledgeDocumentPage() {
       {kbQuery.isError ? (
         <ErrorState
           title="知识库列表加载失败"
-          message={kbQuery.error instanceof Error ? kbQuery.error.message : null}
+          message={getErrorMessage(kbQuery.error, '知识库列表加载失败')}
           onRetry={() => void kbQuery.refetch()}
         />
       ) : !kbQuery.isLoading && (kbQuery.data?.length ?? 0) === 0 ? (
@@ -263,7 +268,7 @@ export function KnowledgeDocumentPage() {
             title="请先创建知识库"
             description="上传文档前需要先创建一个私有知识库作为索引容器"
             action={
-              <Button size="sm" asChild>
+              <Button variant="outline" size="sm" asChild>
                 <Link to="/knowledge/base">前往知识库管理</Link>
               </Button>
             }
@@ -311,7 +316,7 @@ export function KnowledgeDocumentPage() {
             }
             right={
               <>
-                {keyword.trim() ? (
+                {debouncedKeyword.trim() ? (
                   <Badge variant="secondary" className="tabular-nums">
                     当前页筛选：{filteredRecords.length} / {records.length} 条
                   </Badge>
@@ -327,6 +332,7 @@ export function KnowledgeDocumentPage() {
                       variant="outline"
                       size="icon-sm"
                       aria-label="刷新文档列表"
+                      className="text-ink-muted hover:text-ink"
                       disabled={!effectiveKbId || docsQuery.isFetching}
                       onClick={() => void docsQuery.refetch()}
                     >
@@ -341,14 +347,15 @@ export function KnowledgeDocumentPage() {
             }
           />
 
-          <div
+          <section
+            aria-label="文档拖拽上传区域"
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={(e) => void handleDrop(e)}
             className={cn(
-              'flex flex-col items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-dashed px-4 py-4 transition-colors sm:flex-row',
+              'flex flex-col items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-dashed px-4 py-4 transition-colors duration-[var(--duration-fast)] sm:flex-row',
               isDragging
-                ? 'border-primary bg-accent/60'
+                ? 'border-primary bg-accent'
                 : 'border-line-strong bg-surface hover:border-primary/50',
               (!effectiveKbId || uploading) && 'opacity-75',
             )}
@@ -383,28 +390,29 @@ export function KnowledgeDocumentPage() {
             >
               选择文件
             </Button>
-          </div>
+          </section>
 
           <DataTable
             columns={columns}
             data={filteredRecords}
             isLoading={kbQuery.isLoading || docsQuery.isLoading}
             isError={docsQuery.isError}
-            error={docsQuery.error instanceof Error ? docsQuery.error.message : null}
+            error={docsQuery.isError ? getErrorMessage(docsQuery.error, '文档列表加载失败') : null}
             onRetry={() => void docsQuery.refetch()}
-            emptyTitle={keyword.trim() ? '当前页无匹配文档' : '该知识库暂无文档'}
+            emptyTitle={debouncedKeyword.trim() ? '当前页无匹配文档' : '该知识库暂无文档'}
             emptyDescription={
-              keyword.trim()
+              debouncedKeyword.trim()
                 ? '请尝试清空筛选词或翻页查找'
                 : '拖拽文件至上方上传区域或点击「上传文档」开始构建知识索引'
             }
             emptyAction={
-              keyword.trim() ? (
+              debouncedKeyword.trim() ? (
                 <Button variant="outline" size="sm" onClick={() => setKeyword('')}>
                   清空筛选
                 </Button>
               ) : (
                 <Button
+                  variant="outline"
                   size="sm"
                   disabled={!effectiveKbId || uploading}
                   onClick={() => fileRef.current?.click()}
@@ -415,7 +423,7 @@ export function KnowledgeDocumentPage() {
               )
             }
             pagination={
-              keyword.trim()
+              debouncedKeyword.trim()
                 ? {
                     page: 1,
                     size: Math.max(filteredRecords.length, 10),

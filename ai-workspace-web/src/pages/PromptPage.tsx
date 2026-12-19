@@ -1,4 +1,7 @@
-import { type Prompt, addPrompt, deletePrompt, listPrompts, updatePrompt } from '@/api/prompt'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Copy, FileCode2, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { addPrompt, deletePrompt, listPrompts, type Prompt, updatePrompt } from '@/api/prompt'
 import {
   Badge,
   Button,
@@ -23,25 +26,21 @@ import {
   PageHeader,
   PageShell,
   PageToolbar,
+  SegmentedControl,
   SkeletonCards,
   Textarea,
   Tooltip,
   toast,
 } from '@/components/ui'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { cn } from '@/lib/cn'
-import { localizeRequestError } from '@/locales/zh-CN'
+import { getErrorMessage } from '@/utils/format'
 import { extractVars } from '@/utils/promptVars'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, FileCode2, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-
-function getErrorMessage(err: unknown, fallback = '操作失败'): string {
-  return err instanceof Error ? localizeRequestError(err.message) : fallback
-}
 
 export function PromptPage() {
   const qc = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword.trim(), 250)
   const [selectedCategory, setSelectedCategory] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Prompt | null>(null)
@@ -63,8 +62,8 @@ export function PromptPage() {
   })
 
   const query = useQuery({
-    queryKey: ['prompts', keyword.trim()],
-    queryFn: () => listPrompts({ keyword: keyword.trim() || undefined }),
+    queryKey: ['prompts', debouncedKeyword],
+    queryFn: () => listPrompts({ keyword: debouncedKeyword || undefined }),
   })
 
   const categories = useMemo(() => {
@@ -75,6 +74,11 @@ export function PromptPage() {
     }
     return Array.from(set)
   }, [promptsQuery.data, query.data])
+
+  const categoryOptions = useMemo(
+    () => [{ value: '', label: '全部' }, ...categories.map((cat) => ({ value: cat, label: cat }))],
+    [categories],
+  )
 
   const filteredPrompts = useMemo(() => {
     const items = query.data ?? []
@@ -191,43 +195,14 @@ export function PromptPage() {
               />
             </div>
             {categories.length > 0 ? (
-              <fieldset
-                aria-label="按分类筛选"
-                className="flex flex-wrap items-center gap-1 border-0 p-0 m-0"
-              >
-                <button
-                  type="button"
-                  aria-pressed={selectedCategory === ''}
-                  onClick={() => setSelectedCategory('')}
-                  className={cn(
-                    'h-7 rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium transition-colors cursor-pointer',
-                    selectedCategory === ''
-                      ? 'border-primary/30 bg-accent text-accent-fg'
-                      : 'border-line bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink',
-                  )}
-                >
-                  全部
-                </button>
-                {categories.map((cat) => {
-                  const active = selectedCategory === cat
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setSelectedCategory(active ? '' : cat)}
-                      className={cn(
-                        'h-7 rounded-[var(--radius-sm)] border px-2.5 text-xs font-medium transition-colors cursor-pointer',
-                        active
-                          ? 'border-primary/30 bg-accent text-accent-fg'
-                          : 'border-line bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink',
-                      )}
-                    >
-                      {cat}
-                    </button>
-                  )
-                })}
-              </fieldset>
+              <SegmentedControl
+                ariaLabel="按分类筛选"
+                size="sm"
+                options={categoryOptions}
+                value={selectedCategory}
+                onValueChange={setSelectedCategory}
+                className="max-w-full overflow-x-auto"
+              />
             ) : null}
           </div>
         }
@@ -243,17 +218,17 @@ export function PromptPage() {
       ) : query.isError ? (
         <ErrorState
           title="提示词列表加载失败"
-          message={query.error instanceof Error ? query.error.message : null}
+          message={getErrorMessage(query.error, '提示词列表加载失败')}
           onRetry={() => void query.refetch()}
         />
-      ) : totalCount === 0 && !keyword.trim() ? (
+      ) : totalCount === 0 && !debouncedKeyword ? (
         <div className="rounded-[var(--radius-panel)] border border-line bg-surface">
           <EmptyState
             icon={<FileCode2 className="h-4 w-4" aria-hidden="true" />}
             title="暂无提示词模板"
             description="创建可复用的系统提示词，支持声明动态变量并在对话或评测中直接引用"
             action={
-              <Button size="sm" onClick={openCreateDialog}>
+              <Button variant="outline" size="sm" onClick={openCreateDialog}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 新建提示词
               </Button>
@@ -312,13 +287,13 @@ export function PromptPage() {
                         {visibleVars.map((v) => (
                           <span
                             key={v}
-                            className="inline-flex items-center rounded-[var(--radius-sm)] bg-accent px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-fg"
+                            className="inline-flex items-center rounded-[var(--radius-xs)] border border-primary/20 bg-accent px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-fg"
                           >
                             {`{{${v}}}`}
                           </span>
                         ))}
                         {extraVarCount > 0 ? (
-                          <span className="inline-flex items-center rounded-[var(--radius-sm)] bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
+                          <span className="inline-flex items-center rounded-[var(--radius-xs)] border border-line bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
                             +{extraVarCount}
                           </span>
                         ) : null}
@@ -331,18 +306,27 @@ export function PromptPage() {
                     {vars.length > 0 ? `${vars.length} 个变量` : '静态模板'}
                   </span>
                   <div className="flex items-center gap-0.5">
-                    <Tooltip content={isCopied ? '已复制' : '复制正文'}>
+                    <Tooltip content={isCopied ? '已复制正文' : '复制正文'}>
                       <Button
                         variant="ghost"
-                        size="icon-sm"
-                        aria-label={`复制提示词「${p.title}」`}
+                        size="xs"
+                        aria-label={
+                          isCopied ? `已复制提示词「${p.title}」` : `复制提示词「${p.title}」`
+                        }
+                        className={cn(
+                          'h-7 px-2',
+                          isCopied
+                            ? 'text-success hover:bg-success-bg hover:text-success'
+                            : 'text-ink-muted hover:bg-surface-hover hover:text-primary-text focus-visible:text-primary-text',
+                        )}
                         onClick={() => void handleCopyPrompt(p)}
                       >
                         {isCopied ? (
-                          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
+                        <span>{isCopied ? '已复制' : '复制'}</span>
                       </Button>
                     </Tooltip>
                     <Tooltip content="编辑提示词">
@@ -350,6 +334,7 @@ export function PromptPage() {
                         variant="ghost"
                         size="icon-sm"
                         aria-label={`编辑提示词「${p.title}」`}
+                        className="text-ink-muted hover:bg-surface-hover hover:text-primary-text focus-visible:text-primary-text"
                         onClick={() => openEditDialog(p)}
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -361,7 +346,7 @@ export function PromptPage() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label={`删除提示词「${p.title}」`}
-                          className="text-danger hover:bg-danger-bg hover:text-danger"
+                          className="text-ink-muted hover:bg-danger-bg hover:text-danger focus-visible:text-danger"
                           onClick={() => setDeleteTarget(p)}
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -451,12 +436,12 @@ export function PromptPage() {
               />
             </FormField>
             {draftVars.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-[var(--radius-control)] bg-surface-subtle px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-surface-subtle px-3 py-2 text-xs">
                 <span className="text-ink-muted">已识别变量：</span>
                 {draftVars.map((v) => (
                   <span
                     key={v}
-                    className="rounded-[var(--radius-sm)] bg-accent px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-fg"
+                    className="rounded-[var(--radius-xs)] border border-primary/20 bg-accent px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-fg"
                   >
                     {`{{${v}}}`}
                   </span>
