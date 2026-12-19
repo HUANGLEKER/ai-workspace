@@ -48,6 +48,11 @@ const QUICK_LINKS = [
   { to: '/agent', label: 'Agent 调试' },
 ] as const
 
+function formatKpi(value: number, incomplete?: boolean) {
+  if (!incomplete) return value.toLocaleString()
+  return value ? value.toLocaleString().concat('（部分）') : '未完整采集'
+}
+
 export function DashboardPage() {
   const workspaceQuery = useQuery({
     queryKey: ['dashboard', 'workspace'],
@@ -64,7 +69,11 @@ export function DashboardPage() {
 
   const kpiItems =
     workspace?.kpis && workspace.kpis.length > 0
-      ? workspace.kpis.map((k) => ({ key: k.key, label: k.label, value: k.value.toLocaleString() }))
+      ? workspace.kpis.map((k) => ({
+          key: k.key,
+          label: k.label,
+          value: formatKpi(k.value, k.incomplete),
+        }))
       : [
           {
             key: 'todaySessions',
@@ -84,7 +93,7 @@ export function DashboardPage() {
           {
             key: 'todayTokens',
             label: '今日 Token',
-            value: stats ? stats.todayTokens.toLocaleString() : '—',
+            value: stats ? formatKpi(stats.todayTokens, stats.todayTokensIncomplete) : '—',
           },
         ]
 

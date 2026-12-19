@@ -1,5 +1,10 @@
 package model
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // EvalDataset 记录评测数据集元数据
 type EvalDataset struct {
 	BaseModel
@@ -39,16 +44,16 @@ func (EvalExperiment) TableName() string { return "eval_experiment" }
 
 // EvalResult 记录单条测试用例的评测结果
 type EvalResult struct {
-	ID           int64    `gorm:"primarykey" json:"id"`
-	ExperimentID int64    `gorm:"column:experiment_id;not null;index:idx_eval_result_experiment_id" json:"experimentId"`
-	CaseID       int64    `gorm:"column:case_id;not null;index:idx_eval_result_case_id" json:"caseId"`
-	Output       string   `gorm:"column:output;type:json" json:"output"`
-	Metrics      string   `gorm:"column:metrics;type:json" json:"metrics"`
-	Score        *float64 `gorm:"column:score;type:decimal(8,4)" json:"score"`
-	ErrorMsg     string   `gorm:"column:error_msg;type:text" json:"errorMsg"`
-	LatencyMs    *int64   `gorm:"column:latency_ms" json:"latencyMs"`
-	TokenUsage   string   `gorm:"column:token_usage;type:json" json:"tokenUsage"`
-	CreateTime   int64    `gorm:"autoCreateTime:milli" json:"createTime"`
+	ID           int64     `gorm:"primarykey" json:"id"`
+	ExperimentID int64     `gorm:"column:experiment_id;not null;index:idx_eval_result_experiment_id" json:"experimentId"`
+	CaseID       int64     `gorm:"column:case_id;not null;index:idx_eval_result_case_id" json:"caseId"`
+	Output       string    `gorm:"column:output;type:json" json:"output"`
+	Metrics      string    `gorm:"column:metrics;type:json" json:"metrics"`
+	Score        *float64  `gorm:"column:score;type:decimal(8,4)" json:"score"`
+	ErrorMsg     string    `gorm:"column:error_msg;type:text" json:"errorMsg"`
+	LatencyMs    *int64    `gorm:"column:latency_ms" json:"latencyMs"`
+	TokenUsage   string    `gorm:"column:token_usage;type:json" json:"tokenUsage"`
+	CreateTime   time.Time `gorm:"autoCreateTime" json:"-"`
 }
 
 func (EvalResult) TableName() string { return "eval_result" }
@@ -59,3 +64,11 @@ func (m EvalDataset) OwnerID() int64      { return m.CreateBy }
 
 func (m EvalExperiment) OwnerColumn() string { return "create_by" }
 func (m EvalExperiment) OwnerID() int64      { return m.CreateBy }
+
+func (r EvalResult) MarshalJSON() ([]byte, error) {
+	type fields EvalResult
+	return json.Marshal(struct {
+		fields
+		CreateTime int64 `json:"createTime"`
+	}{fields(r), r.CreateTime.UnixMilli()})
+}

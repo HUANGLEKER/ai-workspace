@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +16,7 @@ import (
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/migration"
 	"github.com/aiworkspace/backend/internal/model"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -33,22 +36,38 @@ func openTestPostgres(t *testing.T) *gorm.DB {
 	}
 	migrationsDir := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", "migrations_postgres"))
 
+	u, err := url.Parse(dsn)
+	if err != nil || u.Path != "/postgres" || u.Hostname() == "" || (u.Scheme != "postgres" && u.Scheme != "postgresql") || (u.RawQuery != "" && u.RawQuery != "sslmode=disable") {
+		t.Fatal("TEST_POSTGRES_DSN must target /postgres on a dedicated test server (optional sslmode=disable)")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close(ctx) })
+	var id [16]byte
+	rand.Read(id[:])
+	name := fmt.Sprintf("workspace_test_%x", id)
+	if _, err = admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE template0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+			t.Error(err)
+		}
+	})
+	u.Path = "/" + name
+	u.RawPath = ""
+	dsn = u.String()
 	runner, err := migration.OpenWithDriver("postgres", dsn, migrationsDir)
 	if err != nil {
 		t.Fatalf("open pg migration runner: %v", err)
 	}
-	if err := migration.Run(runner, "down", 0, 0); err != nil {
-		t.Fatalf("reset pg schema down: %v", err)
-	}
+	t.Cleanup(func() { _, _ = runner.Close() })
 	if err := migration.Run(runner, "up", 0, 0); err != nil {
 		t.Fatalf("apply pg baseline up: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := migration.Run(runner, "down", 0, 0); err != nil {
-			t.Errorf("cleanup pg schema down: %v", err)
-		}
-		_, _ = runner.Close()
-	})
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger:                 gormLogger.Default.LogMode(gormLogger.Silent),
@@ -120,7 +139,13 @@ func TestPostgresIntegrationSuite(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Real PG 23505 unique violation.
-		dup := &model.SysUser{Username: "recreate_me", Password: "pw2", Status: 1}
+		if n, err := userRepo.CountByUsername("RECREATE_ME"); err != nil || n != 1 {
+			t.Fatalf("case insensitive count=%d err=%v", n, err)
+		}
+		if row, err := userRepo.FindByUsername("Recreate_me"); err != nil || row.ID != u1.ID {
+			t.Fatalf("case insensitive login: %v", err)
+		}
+		dup := &model.SysUser{Username: "RECREATE_ME", Password: "pw2", Status: 1}
 		err := userRepo.Create(dup)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
@@ -135,7 +160,7 @@ func TestPostgresIntegrationSuite(t *testing.T) {
 		if err := userRepo.DeleteByID(u1.ID); err != nil {
 			t.Fatal(err)
 		}
-		u2 := &model.SysUser{Username: "recreate_me", Password: "pw3", Status: 1}
+		u2 := &model.SysUser{Username: "Recreate_me", Password: "pw3", Status: 1}
 		if err := userRepo.Create(u2); err != nil {
 			t.Fatalf("recreate after soft delete failed: %v", err)
 		}
@@ -299,6 +324,32 @@ func TestPostgresIntegrationSuite(t *testing.T) {
 		}
 	})
 
+	t.Run("EvaluationJSONAndTimestamp", func(t *testing.T) {
+		r := NewEvalRepository(db)
+		d := &model.EvalDataset{Name: "postgres", DatasetType: "prompt", CreateBy: 1}
+		if err := r.CreateDataset(d); err != nil {
+			t.Fatal(err)
+		}
+		c := &model.EvalCase{DatasetID: d.ID, Input: `"hello"`, ExpectedOutput: "null", Tags: "null"}
+		if err := r.CreateCase(c); err != nil {
+			t.Fatal(err)
+		}
+		cases, err := r.ListCasesByDataset(d.ID)
+		if err != nil || len(cases) != 1 || cases[0].Input != c.Input {
+			t.Fatal(cases, err)
+		}
+		exp := &model.EvalExperiment{DatasetID: d.ID, CreateBy: 1, TargetType: "prompt", TargetID: 1, Status: "RUNNING", Config: "{}", Summary: "{}"}
+		if err := r.CreateExperiment(exp); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CompleteExperiment(exp.ID, "{}", []model.EvalResult{{ExperimentID: exp.ID, CaseID: c.ID, Output: "{}", Metrics: "{}", TokenUsage: "null"}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := r.ListResultsByExperiment(exp.ID)
+		if err != nil || len(rows) != 1 || rows[0].CreateTime.IsZero() {
+			t.Fatal(rows, err)
+		}
+	})
 	t.Run("NullableUsageCostAndUTCBucketing", func(t *testing.T) {
 		obsRepo := NewObservabilityRepository(db)
 		at := time.Date(2026, 12, 18, 23, 30, 0, 0, time.UTC)
@@ -359,7 +410,7 @@ func TestPostgresIntegrationSuite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AggregateAssistantRows with NULL tokens failed: %v", err)
 		}
-		if len(rows) != 1 || rows[0].Tokens != 0 {
+		if len(rows) != 1 || rows[0].Tokens != 0 || rows[0].UnknownCount != 1 {
 			t.Fatalf("unexpected usage rows: %+v", rows)
 		}
 		if err := usageRepo.ReplaceDay("2026-12-19", rows); err != nil {

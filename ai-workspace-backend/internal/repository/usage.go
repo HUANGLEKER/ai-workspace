@@ -10,28 +10,33 @@ import (
 )
 
 type DailyUsageRow struct {
-	UserID    int64
-	ModelName string
-	Tokens    int64
-	MsgCount  int64
+	UserID       int64
+	ModelName    string
+	Tokens       int64
+	UnknownCount int64
+	MsgCount     int64
 }
 
+type TokenSummary struct {
+	Known      int64
+	Incomplete bool
+}
 type UsageRepository interface {
 	AggregateAssistantRows(start, end time.Time) ([]DailyUsageRow, error)
 	ReplaceDay(date string, rows []DailyUsageRow) error
-	HistoricalTokens(userID int64, today string) (int64, error)
-	TodayTokens(userID int64, start, end time.Time) (int64, error)
-	SystemTokens(start, end time.Time) (total int64, today int64, err error)
+	HistoricalTokens(userID int64, today string) (TokenSummary, error)
+	TodayTokens(userID int64, start, end time.Time) (TokenSummary, error)
+	SystemTokens(start, end time.Time) (total TokenSummary, today TokenSummary, err error)
 }
 
-func (r *gormUsageRepo) SystemTokens(start, end time.Time) (total int64, today int64, err error) {
+func (r *gormUsageRepo) SystemTokens(start, end time.Time) (total TokenSummary, today TokenSummary, err error) {
 	if err = r.db.Model(&model.LLMCallLog{}).
-		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0)").Scan(&total).Error; err != nil {
-		return 0, 0, err
+		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0) AS known, COUNT(*) > COUNT(prompt_tokens + completion_tokens) AS incomplete").Scan(&total).Error; err != nil {
+		return total, today, err
 	}
 	err = r.db.Model(&model.LLMCallLog{}).
 		Where("create_time >= ? AND create_time < ?", start, end).
-		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0)").Scan(&today).Error
+		Select("COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0) AS known, COUNT(*) > COUNT(prompt_tokens + completion_tokens) AS incomplete").Scan(&today).Error
 	return total, today, err
 }
 
@@ -52,7 +57,7 @@ func (r *gormUsageRepo) AggregateAssistantRows(start, end time.Time) ([]DailyUsa
 		SELECT cs.user_id AS user_id,
 		       COALESCE(NULLIF(cs.model_name, ''), '(default)') AS model_name,
 		       COALESCE(SUM(cm.token_count), 0) AS tokens,
-		       COUNT(*) AS msg_count
+		       COUNT(*) - COUNT(cm.token_count) AS unknown_count, COUNT(*) AS msg_count
 		FROM chat_message cm
 		JOIN chat_session cs ON cs.id = cm.session_id
 		WHERE cm.role = 'assistant'
@@ -78,11 +83,11 @@ func (r *gormUsageRepo) ReplaceDay(date string, rows []DailyUsageRow) error {
 		}
 		for _, row := range rows {
 			rec := &model.UsageDaily{
-				UserID:    row.UserID,
-				StatDate:  date,
-				ModelName: row.ModelName,
-				Tokens:    row.Tokens,
-				MsgCount:  row.MsgCount,
+				UserID:       row.UserID,
+				StatDate:     date,
+				ModelName:    row.ModelName,
+				Tokens:       row.Tokens,
+				UnknownCount: &row.UnknownCount, MsgCount: row.MsgCount,
 			}
 			if err := tx.Create(rec).Error; err != nil {
 				return err
@@ -92,18 +97,18 @@ func (r *gormUsageRepo) ReplaceDay(date string, rows []DailyUsageRow) error {
 	})
 }
 
-func (r *gormUsageRepo) HistoricalTokens(userID int64, today string) (int64, error) {
-	var total int64
+func (r *gormUsageRepo) HistoricalTokens(userID int64, today string) (TokenSummary, error) {
+	var total TokenSummary
 	err := r.db.Model(&model.UsageDaily{}).
 		Where("user_id = ? AND stat_date < ?", userID, today).
-		Select("COALESCE(SUM(tokens), 0)").Scan(&total).Error
+		Select("COALESCE(SUM(tokens), 0) AS known, COUNT(*) > COUNT(CASE WHEN unknown_count = 0 THEN 1 END) AS incomplete").Scan(&total).Error
 	return total, err
 }
 
-func (r *gormUsageRepo) TodayTokens(userID int64, start, end time.Time) (int64, error) {
-	var today int64
+func (r *gormUsageRepo) TodayTokens(userID int64, start, end time.Time) (TokenSummary, error) {
+	var today TokenSummary
 	err := r.db.Raw(`
-		SELECT COALESCE(SUM(cm.token_count), 0)
+		SELECT COALESCE(SUM(cm.token_count), 0) AS known, COUNT(*) > COUNT(cm.token_count) AS incomplete
 		FROM chat_message cm
 		JOIN chat_session cs ON cs.id = cm.session_id
 		WHERE cs.user_id = ? AND cm.role = 'assistant'

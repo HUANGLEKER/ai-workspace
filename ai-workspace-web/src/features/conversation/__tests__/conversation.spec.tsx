@@ -11,6 +11,7 @@ import {
 import { MessageSquareText } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetUserScope } from '@/stores/userScope'
 import {
   ConversationComposer,
   ConversationHeader,
@@ -540,6 +541,71 @@ describe('Shared Conversation Workspace Primitives', () => {
 })
 
 describe('useConversationWorkspace SSE & toast invariants', () => {
+  it.each(['select', 'reset', 'logout', 'unmount', 'options'])(
+    'guards delayed creation on %s',
+    async (action) => {
+      const sessions: ConversationSessionItem[] = [
+        { id: 100, title: '已有会话', modelName: 'gpt-4o', pinned: false, favorite: false },
+      ]
+      const deleteMessage = vi.fn().mockRejectedValueOnce(new Error('后端已报错'))
+      let resolve!: (session: ConversationSessionItem) => void
+      const createSession = () =>
+        new Promise<ConversationSessionItem>((done) => {
+          resolve = done
+        })
+      const streamTurn = vi.fn().mockResolvedValue(undefined)
+      const changed = vi.fn().mockResolvedValue(undefined)
+      let switched = false
+      const { result, rerender, unmount } = renderHook(
+        () =>
+          useConversationWorkspace({
+            sessions,
+            sessionsQueryKey: ['test', 'sessions'],
+            defaultSessionTitle: '新对话',
+            historyErrorFallback: '加载失败',
+            sessionDeletedMessage: '已删除',
+            promptSavedMessage: '已保存',
+            listMessages: vi.fn().mockResolvedValue([]),
+            createSession,
+            deleteSession: vi.fn().mockResolvedValue(undefined),
+            renameSession: vi.fn().mockResolvedValue(undefined),
+            updatePreferences: vi.fn().mockResolvedValue(undefined),
+            updatePrompt: vi.fn().mockResolvedValue(undefined),
+            deleteMessage,
+            streamTurn: switched ? changed : streamTurn,
+          }),
+        { wrapper: createQueryWrapper() },
+      )
+
+      act(() => result.current.setInput('test'))
+      let send!: Promise<void>
+      act(() => {
+        send = result.current.handleSend()
+      })
+      if (action === 'select')
+        await act(async () => {
+          await result.current.selectSession(sessions[0])
+        })
+      if (action === 'reset') act(() => result.current.resetWorkspace())
+      if (action === 'logout')
+        act(() => {
+          resetUserScope()
+        })
+      if (action === 'unmount') unmount()
+      if (action === 'options') {
+        switched = true
+        rerender()
+      }
+      await act(async () => {
+        resolve({ ...sessions[0], id: 101 })
+        await send
+      })
+      expect(changed).not.toHaveBeenCalled()
+      expect(streamTurn).toHaveBeenCalledTimes(action === 'options' ? 1 : 0)
+      if (action === 'select') expect(result.current.activeSessionId).toBe(100)
+    },
+  )
+
   it('binds message_ids, preserves partial responses on stream error, and avoids duplicate error toasts on Axios failures', async () => {
     const sessions: ConversationSessionItem[] = [
       { id: 100, title: '已有会话', modelName: 'gpt-4o', pinned: false, favorite: false },

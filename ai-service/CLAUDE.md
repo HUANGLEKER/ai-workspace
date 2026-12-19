@@ -120,4 +120,4 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 
 - Legacy 图含审批时执行前拒绝，可靠模式的 retry 子节点递归拒绝审批和等待。Agent SSE 缺失用量保留 null，异常不回传原始详情。
 - 零切片在清理前失败。Meilisearch 的 id 与 chunk_id 分开。pgvector 按 `active_versions` 过滤文档与版本；阻塞解析放在线程池。
-- P8 已彻底移除 ChromaDB（`chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ`）与未使用的 `REDIS_*` 配置，仅使用 `PgVectorRepository`；`/health/ready` 无条件校验 `pgvector_dsn` 并执行 `SELECT 1` 探活。`migrations_vector/000001_init_vector.sql` 为 `workspace_vector` 幂等 DDL。`kb_chunks` 保留 `fencing_token` 单调守卫；`DELETE /memory/delete` 支持可选 `user_id` 守卫。`with_keepalive` 必须在 `finally` 中取消并等待底层任务并关闭源生成器。
+- P8 已彻底移除 ChromaDB（`chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ`）与未使用的 `REDIS_*` 配置，仅使用 `PgVectorRepository`；`/health/ready` 无条件校验 `pgvector_dsn` 并检查向量表及读写权限。`PGVECTOR_PASSWORD` 独立传原始密码。集成测试仅接受隔离实例的 `postgres` 维护库并创建独立临时库。`migrations_vector/000001_init_vector.sql` 为 `workspace_vector` 幂等 DDL。`kb_chunks` 保留 `fencing_token` 单调守卫；`DELETE /memory/delete` 支持可选 `user_id` 守卫。`with_keepalive` 必须在 `finally` 中取消并等待底层任务并关闭源生成器。

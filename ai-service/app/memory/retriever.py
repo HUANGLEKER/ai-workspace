@@ -63,5 +63,6 @@ async def search_memory(req: MemorySearchRequest) -> MemorySearchResponse:
         memory_type=req.memory_type,
         include_global=req.include_global,
         space_id=space_id,
+        current_settings=settings,
     )
     return MemorySearchResponse(memories=memories)

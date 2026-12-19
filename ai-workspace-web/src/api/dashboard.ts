@@ -17,8 +17,10 @@ export interface DashboardStats {
   fileCount: number
   /** 累计 token 消耗（usage_daily 聚合 + 今日实时） */
   tokenTotal: number
+  tokenTotalIncomplete: boolean
   /** 今日 token 消耗（实时） */
   todayTokens: number
+  todayTokensIncomplete: boolean
 }
 
 export const getDashboardStats = () => request.get<unknown, DashboardStats>('/dashboard/stats')
@@ -30,6 +32,7 @@ export interface DashboardKPI {
   key: string
   label: string
   value: number
+  incomplete?: boolean
 }
 export interface DashboardRecentItem {
   id: number

@@ -235,7 +235,7 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
         fake_embeddings = Mock()
         fake_embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
         fake_pg_repo = Mock()
-        fake_pg_repo.upsert_chunks = AsyncMock()
+        fake_pg_repo.upsert_chunks = AsyncMock(side_effect=lambda **kw: len(kw["chunks"]))
         fake_pg_repo.delete_document_version = AsyncMock()
         fake_graph_store = Mock()
         fake_graph_store.close = Mock()

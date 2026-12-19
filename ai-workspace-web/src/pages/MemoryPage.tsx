@@ -6,8 +6,8 @@ import {
   addMemory,
   deleteMemory,
   disableMemory,
+  enableMemory,
   type MemoryItem,
-  type MemoryUpdatePayload,
   pageMemories,
   updateMemory,
 } from '@/api/memory'
@@ -136,20 +136,7 @@ export function MemoryPage() {
   })
 
   const enableMutation = useMutation({
-    mutationFn: async (item: MemoryItem) => {
-      if (!item.id) return
-      await updateMemory(item.id, {
-        title: item.title,
-        content: item.content,
-        memoryType: item.memoryType,
-        scopeType: item.scopeType,
-        scopeId: item.scopeId,
-        sourceType: item.sourceType,
-        sourceId: item.sourceId,
-        confidence: item.confidence,
-        status: 1,
-      } as MemoryUpdatePayload)
-    },
+    mutationFn: enableMemory,
     onSuccess: () => {
       toast.success('记忆已重新启用')
       void qc.invalidateQueries({ queryKey: ['memories'] })
@@ -179,7 +166,7 @@ export function MemoryPage() {
 
   const resetSaveMutation = saveMutation.reset
   const triggerEnableMemory = enableMutation.mutate
-  const enablingId = enableMutation.isPending ? enableMutation.variables?.id : undefined
+  const enablingId = enableMutation.isPending ? enableMutation.variables : undefined
 
   function openCreateDialog() {
     resetSaveMutation()
@@ -306,7 +293,7 @@ export function MemoryPage() {
                       aria-label={`重新启用记忆「${label}」`}
                       className="text-ink-muted hover:bg-success-bg hover:text-success focus-visible:text-success"
                       disabled={enablingId === m.id}
-                      onClick={() => triggerEnableMemory(m)}
+                      onClick={() => triggerEnableMemory(m.id!)}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>

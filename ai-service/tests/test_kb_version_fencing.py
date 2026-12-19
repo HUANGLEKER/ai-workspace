@@ -184,7 +184,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         embeddings = Mock()
         embeddings.aembed_documents = AsyncMock(return_value=[[0.1, 0.2]])
         pg_repo_build = Mock()
-        pg_repo_build.upsert_chunks = AsyncMock()
+        pg_repo_build.upsert_chunks = AsyncMock(return_value=0)
         pg_repo_build.delete_document_version = AsyncMock()
         graph_store = Mock()
         keyword_upsert = AsyncMock()
@@ -203,6 +203,11 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
             patch("app.embedding.service.upsert_chunks", new=keyword_upsert),
             patch("app.embedding.service.build_graph_store_from_settings", return_value=graph_store),
         ):
+            with self.assertRaisesRegex(RuntimeError, "rejected"):
+                await build_embedding(req)
+            keyword_upsert.assert_not_awaited()
+            self.assertFalse(graph_store.method_calls)
+            pg_repo_build.upsert_chunks.return_value = 1
             await build_embedding(req)
 
         upsert_kwargs = pg_repo_build.upsert_chunks.await_args.kwargs
@@ -238,7 +243,7 @@ class KBVersionFencingBuildTests(unittest.IsolatedAsyncioTestCase):
         pg_repo = Mock()
         graph_store = Mock()
         call_order = []
-        pg_repo.upsert_chunks = AsyncMock(side_effect=lambda **_kwargs: call_order.append("upsert"))
+        pg_repo.upsert_chunks = AsyncMock(side_effect=lambda **_kwargs: call_order.append("upsert") or len(_kwargs["chunks"]))
         pg_repo.delete_document_version = AsyncMock(
             side_effect=lambda *_args, **_kwargs: call_order.append("pgvector-delete-v2")
         )

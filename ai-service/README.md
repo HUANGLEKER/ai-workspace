@@ -6,7 +6,7 @@ Python/FastAPI 承担模型、解析、检索、Memory、Agent/Team、Workflow �
 
 ## 配置与启动
 
-Python 3.14（`requires-python = ">=3.13,<3.15"`），依赖由 [pyproject.toml](pyproject.toml) 与 `uv.lock`（120 个锁定包）冻结。仅在不存在时从 [.env.example](.env.example) 创建 `.env`，填写实际 LLM/Embedding 配置并核对 `PGVECTOR_DSN`、MinIO 与 MeiliSearch 地址和凭据。Compose 使用服务名覆盖部分地址，但不会自动同步所有存储密钥。
+Python 3.14（`requires-python = ">=3.13,<3.15"`），依赖由 [pyproject.toml](pyproject.toml) 与 `uv.lock`（120 个锁定包）冻结。仅在不存在时从 [.env.example](.env.example) 创建 `.env`，填写实际 LLM/Embedding 配置并核对 `PGVECTOR_DSN`（可用 `PGVECTOR_PASSWORD` 单独传入原始密码）、MinIO 与 MeiliSearch 地址和凭据。Compose 使用服务名覆盖部分地址，但不会自动同步所有存储密钥。
 
 Windows 本地直接连接 `pgvector` 时，`psycopg` 异步模式需要 `SelectorEventLoop`（不支持默认 `ProactorEventLoop`）；Linux 容器环境默认兼容。
 
@@ -34,7 +34,9 @@ uv run python main.py
 
 ## 健康检查与验证
 
-GET /health/live 仅表示应用存活；GET /health/ready 按 [app/health.py](app/health.py) 无条件检查 `pgvector_dsn` 等必需配置并执行连接池 `SELECT 1` 探活。ready 不通过时日志仅记录脱敏原因，不打印密钥或完整 DSN。
+Embedding Space 保留标准 HTTPS `/v1` 的旧标识。其他端点使用含协议、端口、路径、查询参数的部署摘要，升级后须重建相应 KB 和 Memory 索引。显式指定空间仍校验模型和配置。
+
+GET /health/live 仅表示应用存活；GET /health/ready 按 [app/health.py](app/health.py) 无条件检查 `pgvector_dsn` 等必需配置并检查三张向量表及必要读写权限。ready 不通过时日志仅记录脱敏原因，不打印密钥或完整 DSN。
 
 ```bash
 uv lock --check
@@ -45,7 +47,7 @@ uv run --no-sync python -c "import main; print('openapi_paths:', len(main.app.op
 
 注意：FastAPI 0.141+ 将 `include_router` 延迟封装在 `app.routes` 中，`len(main.app.routes)` 不再展开子路由，校验全部内部接口请使用 `main.app.openapi()['paths']`。
 
-[CI](../.github/workflows/ci.yml) 使用 Python 3.14 与 uv 0.14.0，依次执行锁校验、frozen 同步、完整 unittest 和应用导入检查。单元测试使用 mock 替代外部模型、工具和存储；真实 pgvector 集成测试通过环境变量 `TEST_PGVECTOR_DSN` 显式启用（`migrations_vector/000001_init_vector.sql`）。
+[CI](../.github/workflows/ci.yml) 使用 Python 3.14 与 uv 0.14.0，依次执行锁校验、frozen 同步、完整 unittest 和应用导入检查。单元测试使用 mock 替代外部模型、工具和存储；真实 pgvector 集成测试通过环境变量 `TEST_PGVECTOR_DSN` 显式启用，必须指向隔离实例的 `postgres` 维护库并允许建库和安装 vector 扩展。每例仅操作独立临时库（`migrations_vector/000001_init_vector.sql`）。
 
 索引失败先查 embedding 凭据与活动版本；TLS 失败查 [代理运维](../ai-runtime-proxy/README.md)；可选检索增强降级与主 LLM 失败分别处理，不吞掉主流程错误。
 

@@ -66,6 +66,9 @@ export const updateMemory = (id: number, data: MemoryUpdatePayload) =>
 export const deleteMemory = (id: number) =>
   request.delete(`/memory/${id}`, { silent: true } as never)
 
+export const enableMemory = (id: number) =>
+  request.post(`/memory/${id}/enable`, undefined, { silent: true } as never)
+
 export const disableMemory = (id: number) =>
   request.post(`/memory/${id}/disable`, undefined, { silent: true } as never)
 

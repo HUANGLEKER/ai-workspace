@@ -87,8 +87,8 @@ func TestUserTotals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("查询用量失败: %v", err)
 	}
-	if today != 40 || total != 140 {
-		t.Fatalf("期望 total=140 today=40，实际 total=%d today=%d", total, today)
+	if today.Known != 40 || total.Known != 140 || !total.Incomplete || today.Incomplete {
+		t.Fatalf("期望 total=140 today=40，实际 total=%+v today=%+v", total, today)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestSystemTotalsIncludesEveryLLMModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("查询系统用量失败: %v", err)
 	}
-	if total != 80 || today != 80 {
-		t.Fatalf("期望 total=today=80，实际 total=%d today=%d", total, today)
+	if total.Known != 80 || today.Known != 80 || total.Incomplete || today.Incomplete {
+		t.Fatalf("期望 total=today=80，实际 total=%+v today=%+v", total, today)
 	}
 }

@@ -23,19 +23,22 @@ func NewDashboardService(db *gorm.DB) *DashboardService {
 
 // DashboardStats 仪表盘统计视图，所有数字均按用户隔离
 type DashboardStats struct {
-	TodaySessions int64 `json:"todaySessions"` // 今日新建会话数
-	KbCount       int64 `json:"kbCount"`       // 知识库总数
-	DocCount      int64 `json:"docCount"`      // 文档总数
-	FileCount     int64 `json:"fileCount"`     // 文件总数
-	TokenTotal    int64 `json:"tokenTotal"`    // 累计 token 消耗（聚合表 + 今日实时）
-	TodayTokens   int64 `json:"todayTokens"`   // 今日 token 消耗（实时）
+	TodaySessions         int64 `json:"todaySessions"` // 今日新建会话数
+	KbCount               int64 `json:"kbCount"`       // 知识库总数
+	DocCount              int64 `json:"docCount"`      // 文档总数
+	FileCount             int64 `json:"fileCount"`     // 文件总数
+	TokenTotal            int64 `json:"tokenTotal"`    // 累计 token 消耗（聚合表 + 今日实时）
+	TodayTokensIncomplete bool  `json:"todayTokensIncomplete"`
+	TokenTotalIncomplete  bool  `json:"tokenTotalIncomplete"`
+	TodayTokens           int64 `json:"todayTokens"` // 今日 token 消耗（实时）
 }
 
 // DashboardKPI 是工作台首屏唯一保留的四项关注指标。
 type DashboardKPI struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	Value int64  `json:"value"`
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Value      int64  `json:"value"`
 }
 
 // DashboardWorkspace 是面向“继续工作”的聚合响应；最近工作和状态由后续查询填充。
@@ -79,7 +82,7 @@ func newDashboardWorkspace(stats DashboardStats, agentCount int64) DashboardWork
 	return DashboardWorkspace{KPIs: []DashboardKPI{
 		{Key: "sessions", Label: "今日会话", Value: stats.TodaySessions},
 		{Key: "knowledgeBases", Label: "知识库", Value: stats.KbCount},
-		{Key: "tokens", Label: "Token 使用", Value: stats.TodayTokens},
+		{Key: "tokens", Label: "Token 使用", Value: stats.TodayTokens, Incomplete: stats.TodayTokensIncomplete},
 		{Key: "agents", Label: "Agent", Value: agentCount},
 	}, Recent: map[string][]DashboardRecentItem{}}
 }
@@ -126,8 +129,8 @@ func (s *DashboardService) GetStats(userID int64) (DashboardStats, error) {
 		KbCount:       kbCount,
 		DocCount:      docCount,
 		FileCount:     fileCount,
-		TokenTotal:    tokenTotal,
-		TodayTokens:   todayTokens,
+		TokenTotal:    tokenTotal.Known, TokenTotalIncomplete: tokenTotal.Incomplete,
+		TodayTokens: todayTokens.Known, TodayTokensIncomplete: todayTokens.Incomplete,
 	}, nil
 }
 
@@ -154,7 +157,7 @@ func (s *DashboardService) GetSystemStats() (DashboardStats, error) {
 	if err != nil {
 		return DashboardStats{}, err
 	}
-	return DashboardStats{TodaySessions: todaySessions, KbCount: kbCount, DocCount: docCount, FileCount: fileCount, TokenTotal: tokenTotal, TodayTokens: todayTokens}, nil
+	return DashboardStats{TodaySessions: todaySessions, KbCount: kbCount, DocCount: docCount, FileCount: fileCount, TokenTotal: tokenTotal.Known, TokenTotalIncomplete: tokenTotal.Incomplete, TodayTokens: todayTokens.Known, TodayTokensIncomplete: todayTokens.Incomplete}, nil
 }
 
 func (s *DashboardService) GetWorkspace(userID int64) (DashboardWorkspace, error) {

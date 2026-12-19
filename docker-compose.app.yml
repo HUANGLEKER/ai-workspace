@@ -15,7 +15,8 @@ services:
       APP_SECURITY_SECRET_KEY: ${APP_SECURITY_SECRET_KEY:?APP_SECURITY_SECRET_KEY is required}
       # PostgreSQL 18 workspace_core：仅使用最小权限的 core_app 账号；迁移使用独立 core_migrator。
       APP_DATABASE_DRIVER: postgres
-      APP_DATABASE_DSN: "postgres://core_app:${PG_CORE_APP_PASSWORD:?PG_CORE_APP_PASSWORD is required}@postgres:5432/workspace_core?sslmode=disable&search_path=core&TimeZone=UTC"
+      APP_DATABASE_DSN: "postgres://core_app@postgres:5432/workspace_core?sslmode=disable&search_path=core&TimeZone=UTC"
+      PGPASSWORD: ${PG_CORE_APP_PASSWORD:?PG_CORE_APP_PASSWORD is required}
       APP_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
       APP_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
     restart: unless-stopped
@@ -46,7 +47,8 @@ services:
       APP_HOST: 127.0.0.1
       APP_PORT: "8001"
       # pgvector 主向量库：workspace_vector 库 + vector_app 最小权限账号。
-      PGVECTOR_DSN: "postgresql://vector_app:${PG_VECTOR_APP_PASSWORD:?PG_VECTOR_APP_PASSWORD is required}@postgres:5432/workspace_vector?options=-c%20search_path%3Dvector_store,public"
+      PGVECTOR_DSN: "postgresql://vector_app@postgres:5432/workspace_vector?options=-c%20search_path%3Dvector_store,public"
+      PGVECTOR_PASSWORD: ${PG_VECTOR_APP_PASSWORD:?PG_VECTOR_APP_PASSWORD is required}
       PGVECTOR_POOL_MIN_SIZE: "2"
       PGVECTOR_POOL_MAX_SIZE: "8"
       MINIO_ENDPOINT: minio:9000

@@ -35,7 +35,9 @@ docker compose -p $deployProject -f docker-compose.infra.yml up -d
 
 新 PostgreSQL 18 卷（`postgres-data:/var/lib/postgresql`）由 [01-init-databases-and-roles.sh](../../database/sql/postgres-init/01-init-databases-and-roles.sh) 首次初始化 `workspace_core`/`workspace_vector` 双库、最小权限角色与 `vector 1.0.0` 扩展（仅 `workspace_vector`）。随后使用独立迁移角色执行基线迁移（应用运行角色无 DDL 权限）：
 
-- 核心业务库：`core_migrator` 执行 `go run ./cmd/migrate -config config.docker.yaml -action up`（使用 `pgx5://` 与 `migrations_postgres`，建立 48 张表与种子数据；新空库也可直接导入 [init_postgres.sql](../../database/sql/init_postgres.sql)）。
+- 在 ai-workspace-backend 目录设置 MIGRATION_DATABASE_DSN 为 `postgres://core_migrator@127.0.0.1:5432/workspace_core?sslmode=disable&search_path=core`（本机 Compose），PGPASSWORD 通过安全渠道注入原始迁移密码。执行 `go run ./cmd/migrate -action up`，随后用 `-action version` 确认 v2、dirty=false。完成后清除这两个环境变量。该入口无需加载应用配置。
+- v1 升级前检查 `SELECT lower(username), deleted FROM core.sys_user GROUP BY 1,2 HAVING count(*) > 1`，有冲突时先人工核对账号。新快照仅供已建立 core schema 的空库，用 psql -1 -v ON_ERROR_STOP=1 -f 执行，已登记 v2。历史未登记快照须先备份、比对 v1 的表、约束、索引与种子，再由迁移管理员执行 `-action force -version 1` 登记并 up。不得对结构不明或 dirty 的库直接 force。
+- Compose 分别用 PGPASSWORD 和 PGVECTOR_PASSWORD 传递原始应用密码。升级前检查 [Runtime 空间配置](../../ai-service/README.md)，部署端点标识发生变化时需重建 KB 和 Memory 索引。
 - 向量库：`vector_migrator` 幂等执行 [000001_init_vector.sql](../../ai-service/migrations_vector/000001_init_vector.sql)（建立 `embedding_spaces`、`kb_chunks`、`memory_vectors`）。
 
 已有 PG18 卷不重新导入初始化 SQL，更新 schema 前核对 migration version/dirty 和实际结构。P8 已移除 `mysql`/`chroma` 服务与 `mysql-data`/`chroma-data` 卷，不再提供双后端回滚路径。
@@ -71,7 +73,7 @@ docker exec ai-workspace-ai /app/.venv/bin/python -c "import urllib.request; pri
 docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_runtime_ca --certificate=/run/secrets/gateway_client_cert --private-key=/run/secrets/gateway_client_key https://ai-runtime-proxy:8443/health/ready
 ```
 
-期望 Web HTTP 200、Gateway UP、Runtime live 200、mTLS ready code=200。`ai-runtime-proxy` 自带 `nc -z 127.0.0.1 8443` HEALTHCHECK 仅确认监听存活，不代表上游就绪。ready 无条件校验 `PGVECTOR_DSN` 并执行连接池 `SELECT 1` 探活，但不保证外部 LLM/对象存储连通，还需 [业务验收](../verification/README.md)。
+期望 Web HTTP 200、Gateway UP、Runtime live 200、mTLS ready code=200。`ai-runtime-proxy` 自带 `nc -z 127.0.0.1 8443` HEALTHCHECK 仅确认监听存活，不代表上游就绪。ready 无条件校验 `PGVECTOR_DSN` 并检查三张向量表与访问权限，但不保证外部 LLM/对象存储连通，还需 [业务验收](../verification/README.md)。
 
 核对容器实际 Image ID 与刚构建镜像一致，浏览器刷新使用新资源。查看日志时限定服务、时间和条数，禁止把密钥或用户内容复制到公开报告。
 
@@ -108,5 +110,5 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 - 数据库与向量层：`ai-workspace-postgres`（`pgvector/pgvector:1.0.0-pg18-trixie` digest 固定，`127.0.0.1:5432`）为唯一数据库，`core_migrator` 基线迁移 `version=1, dirty=false`（48 表 + 种子数据），`vector_migrator` 幂等应用 `000001_init_vector.sql`（`embedding_spaces`、`kb_chunks`、`memory_vectors`，`vector 1.0.0` 仅在 `workspace_vector`）。6 个角色权限隔离验证通过。
 - P8 旧后端退役：已移除 `ai-workspace-mysql`、`ai-workspace-chroma` 容器、`mysql-data`/`chroma-data` 卷、`database/sql/init.sql`、`ai-workspace-backend/migrations/`（000001–000016）、Go MySQL 驱动与 `NormalizeMySQLDSN`、Python `chromadb` 与 32 个传递依赖（`uv.lock` 120 个锁定包）、`chroma_client.py`、`VECTOR_STORE_BACKEND`/`VECTOR_STORE_SHADOW_READ` 及 `ai-service` 未使用的 `REDIS_*` 配置；`docker-compose.infra.yml` 保留 PG18/Redis（仅 Go Gateway 限流与额度）/MinIO/MeiliSearch 与可选 `graph` profile Neo4j，构成 8 容器运行栈。
 - 应用层：`backend`、`ai-service`、`ai-runtime-proxy`、`web` 均非 root 加固（`backend`/`ai-service` uid 10001，`ai-runtime-proxy` uid 101）。`backend` 使用 `--build-arg GOPROXY=https://goproxy.cn,direct` 构建（宿主机 `proxy.golang.org` 易超时，Dockerfile 默认值未改）。Go Gateway 的 GORM logger 已开启 `IgnoreRecordNotFoundError: true`（`SlowThreshold: 200ms`），消除空队列轮询 `async_operation` 时的 `record not found` 噪声日志。
-- 验收基准：`GET http://localhost:8080/health` 返回 `{"status":"UP"}`，Web `http://localhost:3000/` 返回 200，mTLS `/health/ready` 200（无条件探测 `pgvector` `SELECT 1`）、`/health/live` 404、无客户端证书 400；`scripts/docker-security-acceptance.py` 已收敛为 PG18-only。
+- 验收基准：`GET http://localhost:8080/health` 返回 `{"status":"UP"}`，Web `http://localhost:3000/` 返回 200，mTLS `/health/ready` 200（检查 pgvector 表和权限）、`/health/live` 404、无客户端证书 400；`scripts/docker-security-acceptance.py` 已收敛为 PG18-only。
 - 提示：Windows 本机测试 `psycopg` 异步连接池需使用 `SelectorEventLoop`；Linux Docker 容器原生支持。

@@ -11,6 +11,7 @@ const psScript = readFileSync(psScriptPath, 'utf-8')
 const shScript = readFileSync(shScriptPath, 'utf-8')
 
 const requiredPaths = [
+  '/api/memory/{id}/enable',
   '/api/memory/extract', '/api/observability/calls/page', '/api/observability/cost/summary', '/api/observability/models/ranking', '/api/observability/audit/page',
   '/api/eval/experiment/{id}/compare',
   '/api/chat/send',
@@ -81,6 +82,9 @@ for (const schema of requiredSchemas) {
   assertContains(spec, `    ${schema}:`, 'OpenAPI schemas')
 }
 
+assertContains(spec, 'todayTokensIncomplete: { type: boolean', 'DashboardStats schema')
+assertContains(spec, 'tokenTotalIncomplete: { type: boolean', 'DashboardStats schema')
+assertContains(spec, 'incomplete: { type: boolean, default: false }', 'DashboardKPI schema')
 assertContains(spec, 'required: [resourceId, type, title, occurredAt, path]', 'DashboardActivity schema')
 assertContains(spec, 'resourceId: { type: integer, format: int64 }', 'DashboardActivity schema')
 

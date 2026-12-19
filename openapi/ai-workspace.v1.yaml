@@ -6,6 +6,18 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
+  /api/memory/{id}/enable:
+    post:
+      summary: Enable an owned memory and index its current content and scope
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Standard result. Indexing failure is reported after the status change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationResult' }
   /api/memory/extract:
     post:
       summary: Extract owned memories using a registered model and server-side provider configuration
@@ -956,13 +968,15 @@ components:
           $ref: '#/components/schemas/DashboardWorkspace'
     DashboardStats:
       type: object
-      required: [todaySessions, kbCount, docCount, fileCount, tokenTotal, todayTokens]
+      required: [todaySessions, kbCount, docCount, fileCount, tokenTotal, todayTokens, tokenTotalIncomplete, todayTokensIncomplete]
       properties:
         todaySessions: { type: integer, format: int64 }
         kbCount: { type: integer, format: int64 }
         docCount: { type: integer, format: int64 }
         fileCount: { type: integer, format: int64 }
         tokenTotal: { type: integer, format: int64 }
+        tokenTotalIncomplete: { type: boolean, description: Missing token values or legacy aggregates with unknown completeness }
+        todayTokensIncomplete: { type: boolean, description: Today includes missing token values }
         todayTokens: { type: integer, format: int64 }
     DashboardWorkspace:
       type: object
@@ -993,6 +1007,7 @@ components:
         key: { type: string }
         label: { type: string }
         value: { type: integer, format: int64 }
+        incomplete: { type: boolean, default: false }
     DashboardRecentItem:
       type: object
       required: [id, title, updatedAt, path]

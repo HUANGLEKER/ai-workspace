@@ -44,6 +44,7 @@ test.describe('AI Workspace React 19 E2E', () => {
         return route.fulfill(
           jsonOk({
             kpis: [
+              { key: 'todayTokens', label: '今日 Token', value: 3200, incomplete: true },
               { key: 'sessions', label: '今日会话', value: 12 },
               { key: 'kb', label: '知识库', value: 4 },
             ],
@@ -73,6 +74,7 @@ test.describe('AI Workspace React 19 E2E', () => {
             fileCount: 7,
             tokenTotal: 54000,
             todayTokens: 3200,
+            todayTokensIncomplete: true,
           }),
         )
       }
@@ -99,6 +101,8 @@ test.describe('AI Workspace React 19 E2E', () => {
     await expect(page.getByText('工作台概览')).toBeVisible()
     await expect(page.getByText('React 19 架构评审')).toBeVisible()
     await expect(page.getByText('Go Gateway')).toBeVisible()
+
+    await expect(page.getByText(/（部分）/)).toBeVisible()
 
     // 4. Theme toggle toggles .dark class
     const darkBefore = await page.evaluate(() =>
@@ -154,6 +158,7 @@ test.describe('AI Workspace React 19 E2E', () => {
             fileCount: 0,
             tokenTotal: 0,
             todayTokens: 0,
+            todayTokensIncomplete: true,
           }),
         )
       }
@@ -162,6 +167,79 @@ test.describe('AI Workspace React 19 E2E', () => {
 
     await page.goto('/system/user')
     await expect(page).toHaveURL(/\/dashboard/)
+    await expect(page.getByText('未完整采集')).toBeVisible()
     await expect(page.getByRole('link', { name: '系统' })).toHaveCount(0)
   })
+})
+
+test('enabling stale memory sends only its id and reloads the latest record', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'e2e-token-user'))
+  let enabled = false
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/info')
+      return route.fulfill(jsonOk({ userId: 2, username: 'alice', roles: ['USER'] }))
+    if (path === '/api/memory/page')
+      return route.fulfill(
+        jsonOk({
+          records: [
+            {
+              id: 7,
+              memoryType: 'fact',
+              scopeType: 'global',
+              title: enabled ? 'latest' : 'old',
+              content: 'text',
+              status: enabled ? 1 : 0,
+            },
+          ],
+          total: 1,
+        }),
+      )
+    if (path === '/api/memory/7/enable') enabled = true
+    return route.fulfill(jsonOk([]))
+  })
+  await page.goto('/memory')
+  const request = page.waitForRequest('**/api/memory/7/enable')
+  await page.getByRole('button', { name: /重新启用记忆.*old/ }).click()
+  expect((await request).method()).toBe('POST')
+  expect((await request).postData()).toBeFalsy()
+  await expect(page.getByRole('button', { name: /停用记忆.*latest/ })).toBeVisible()
+})
+
+test('late creation cannot replace a selected chat', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'e2e-token-user'))
+  let release!: () => void
+  const pending = new Promise<void>((done) => {
+    release = done
+  })
+  let sends = 0
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/info')
+      return route.fulfill(jsonOk({ userId: 2, username: 'alice', roles: ['USER'] }))
+    if (path === '/api/chat/session/list')
+      return route.fulfill(jsonOk([{ id: 2, title: 'existing' }]))
+    if (path === '/api/chat/session/2/messages')
+      return route.fulfill(jsonOk([{ id: 10, role: 'user', content: 'existing history' }]))
+    if (path === '/api/chat/session/add') {
+      await pending
+      return route.fulfill(jsonOk({ id: 1, title: 'late' }))
+    }
+    if (path === '/api/chat/send') sends++
+    return route.fulfill(jsonOk([]))
+  })
+  await page.goto('/chat')
+  const input = page.getByPlaceholder(/输入消息/)
+  await input.fill('first turn')
+  const creation = page.waitForRequest('**/api/chat/session/add')
+  await input.press('Enter')
+  await creation
+  await page.getByText('existing', { exact: true }).first().click()
+  await expect(page.getByText('existing history')).toBeVisible()
+  const response = page.waitForResponse('**/api/chat/session/add')
+  release()
+  await (await response).finished()
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByText('existing history')).toBeVisible()
+  expect(sends).toBe(0)
 })

@@ -28,6 +28,7 @@ class HybridSearchTests(unittest.IsolatedAsyncioTestCase):
             {"42": 1},
             1,
             space_id="space:d2:v1",
+            current_settings=graph.settings,
         )
 
     async def test_rrf_fuses_vector_and_keyword_rankings(self):
@@ -104,6 +105,7 @@ class HybridSearchTests(unittest.IsolatedAsyncioTestCase):
             active_versions,
             4,
             space_id="space:d2:v1",
+            current_settings=graph.settings,
         )
 
     async def test_recall_node_falls_back_to_vector_when_keyword_search_fails(self):

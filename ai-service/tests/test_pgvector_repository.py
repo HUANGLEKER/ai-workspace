@@ -149,7 +149,7 @@ class PgVectorUnitTests(unittest.IsolatedAsyncioTestCase):
         )
         sql, params = cur.execute.await_args.args
         self.assertIn("unnest(%s::text[], %s::int[])", sql)
-        self.assertIn("c.embedding <=>", sql)
+        self.assertIn("ORDER BY c.embedding::vector(2) <=>", sql)
         self.assertIn("vector_dims(c.embedding) = %s", sql)
         self.assertIn("c.space_id = %s", sql)
         self.assertEqual(params[1], ["doc-1", "doc-2"])
@@ -167,8 +167,22 @@ class PgVectorUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.entities, ["Alice"])
         self.assertEqual(s.relations, [{"source": "Alice", "target": "Bob", "relation_type": "knows"}])
 
+    async def test_boundaries(self):
+        from app.utils.sse import with_keepalive
+        async def source():
+            raise TimeoutError("upstream")
+            yield ""
+        with self.assertRaisesRegex(TimeoutError, "upstream"):
+            await anext(with_keepalive(source()))
+        with self.assertRaises(ValueError):
+            _normalize_vector([0., 0.])
+        a,b = [resolve_embedding_space_id(4, current_settings=Settings(
+            pgvector_space_id="", embedding_api_base="https://example.org"+suffix))
+            for suffix in ("/a", ":8443/b")]
+        self.assertNotEqual(a,b)
+
     async def test_upsert_chunks_guards_fencing_token(self):
-        repo, cur = self._make_mock_repo(fetchone_row=(2,), rowcount=1)
+        repo, cur = self._make_mock_repo(fetchone_row=(2,"p","m","","cosine","none","v1"), rowcount=1)
         await repo.upsert_chunks(
             space_id="s1",
             provider="p",
@@ -280,37 +294,43 @@ class PgVectorIntegrationTests(unittest.IsolatedAsyncioTestCase):
         loop_factory = staticmethod(lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()))
 
     async def asyncSetUp(self):
-        self.dsn = os.environ["TEST_PGVECTOR_DSN"]
-        self.repo = PgVectorRepository(self.dsn, min_size=1, max_size=4)
-        await self.repo.open()
+        import uuid
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        maintenance = os.environ["TEST_PGVECTOR_DSN"]
+        if conninfo_to_dict(maintenance).get("dbname") != "postgres":
+            raise ValueError("TEST_PGVECTOR_DSN must target postgres maintenance database")
+        admin = await psycopg.AsyncConnection.connect(maintenance, autocommit=True)
+        self.addAsyncCleanup(admin.close)
+        name = "test_vector_" + uuid.uuid4().hex
+        db = sql.Identifier(name)
+        await admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(db))
+        self.addAsyncCleanup(admin.execute, sql.SQL("DROP DATABASE {}").format(db))
+        self.dsn = make_conninfo(maintenance, dbname=name)
         ddl_path = Path(__file__).resolve().parents[1] / "migrations_vector" / "000001_init_vector.sql"
-        ddl = ddl_path.read_text(encoding="utf-8")
-        # Optionally apply DDL if test user is migrator/owner; ignore permission error for vector_app runs.
-        try:
-            async with self.repo._require_pool().connection() as conn:
-                async with conn.transaction():
-                    async with conn.cursor() as cur:
-                        await cur.execute(ddl)
-        except Exception:
-            pass
+        async with await psycopg.AsyncConnection.connect(self.dsn) as conn:
+            await conn.execute("CREATE EXTENSION vector")
+            await conn.execute("CREATE SCHEMA vector_store")
+            await conn.execute(ddl_path.read_text(encoding="utf-8"))
+        self.repo = PgVectorRepository(self.dsn, min_size=1, max_size=4)
+        self.addAsyncCleanup(self.repo.close)
+        await self.repo.open()
         self.kb_a = f"test-kb-a-{os.getpid()}"
         self.kb_b = f"test-kb-b-{os.getpid()}"
         self.space_id = f"test-space-{os.getpid()}:d4:v1"
         self.space_high = f"test-space-{os.getpid()}:d1536:v1"
 
-    async def asyncTearDown(self):
-        try:
-            await self.repo.delete_knowledge_base(self.kb_a)
-            await self.repo.delete_knowledge_base(self.kb_b)
-            for mid in (990001, 990002, 990003, 990004):
-                await self.repo.delete_memory(mid)
-        finally:
-            await self.repo.close()
-
     async def test_ping_and_kb_version_fencing_and_cosine_parity(self):
         from app.rag.graph import _rrf_fuse
 
         self.assertTrue(await self.repo.ping())
+        async with self.repo._require_pool().connection() as conn:
+            await conn.execute("ALTER TABLE vector_store.memory_vectors RENAME TO unavailable")
+        from psycopg.errors import UndefinedTable
+        with self.assertRaises(UndefinedTable):
+            await self.repo.ping()
         # Insert v1 and v2 into kb_a
         await self.repo.upsert_chunks(
             space_id=self.space_id,
@@ -380,6 +400,17 @@ class PgVectorIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 )
             ],
         )
+        rejected = await self.repo.upsert_chunks(
+            space_id=self.space_id, provider="test", model="test-embed",
+            kb_id=self.kb_a, document_id="d1", content_version=2,
+            operation_id="old", fencing_token=5,
+            chunks=[ChunkRecord(chunk_index=1, chunk_id="tail", content="old",
+                                embedding=[1.,0.,0.,0.], metadata={})])
+        self.assertEqual(rejected, 0)
+        with self.assertRaisesRegex(ValueError, "incompatible"):
+            await self.repo.search_memory(
+                user_id=1, query_embedding=[1.,0.,0.,0.], top_k=1,
+                space_id=self.space_id, current_settings=Settings(embedding_model="other"))
         # Other KB doc must never leak
         await self.repo.upsert_chunks(
             space_id=self.space_id,

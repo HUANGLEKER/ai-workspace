@@ -93,6 +93,18 @@ func DeleteMemory(c *gin.Context) {
 	common.OKMsg(c, "删除成功")
 }
 
+func EnableMemory(c *gin.Context) {
+	id, err := parseID(c)
+	if err != nil {
+		return
+	}
+	if err = service.MemorySvc.Enable(c.Request.Context(), id, middleware.CurrentUserID(c)); err != nil {
+		handleBizError(c, err)
+		return
+	}
+	common.OKMsg(c, "已启用")
+}
+
 func DisableMemory(c *gin.Context) {
 	id, err := parseID(c)
 	if err != nil {

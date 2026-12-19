@@ -58,24 +58,26 @@ func (s *UsageService) AggregateRecent(daysBack int) error {
 
 // UserTotals 当前用户的 token 用量：历史部分查聚合表（常数时间），
 // 今天的部分从 chat_message 实时补足（聚合表的今日行可能滞后）。
-func (s *UsageService) UserTotals(userID int64) (total int64, today int64, err error) {
+func (s *UsageService) UserTotals(userID int64) (total repository.TokenSummary, today repository.TokenSummary, err error) {
 	// 历史累计（不含今天，避免与实时部分重复计入）
-	todayStr := time.Now().Format("2006-01-02")
+	start, end := dayBounds(time.Now())
+	todayStr := start.Format("2006-01-02")
 	total, err = s.repo.HistoricalTokens(userID, todayStr)
 	if err != nil {
-		return 0, 0, fmt.Errorf("查询历史用量失败: %w", err)
+		return total, today, fmt.Errorf("查询历史用量失败: %w", err)
 	}
 
-	start, end := dayBounds(time.Now())
 	today, err = s.repo.TodayTokens(userID, start, end)
 	if err != nil {
-		return 0, 0, fmt.Errorf("查询今日用量失败: %w", err)
+		return total, today, fmt.Errorf("查询今日用量失败: %w", err)
 	}
 
-	return total + today, today, nil
+	total.Known += today.Known
+	total.Incomplete = total.Incomplete || today.Incomplete
+	return total, today, nil
 }
 
-func (s *UsageService) SystemTotals() (total int64, today int64, err error) {
+func (s *UsageService) SystemTotals() (total repository.TokenSummary, today repository.TokenSummary, err error) {
 	start, end := dayBounds(time.Now())
 	return s.repo.SystemTokens(start, end)
 }

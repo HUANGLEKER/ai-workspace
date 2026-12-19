@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -48,15 +50,7 @@ func Init(cfg config.DatabaseConfig) error {
 	if driver != "postgres" {
 		return fmt.Errorf("unsupported database driver %q", driver)
 	}
-	gormLogger := logger.New(
-		log.New(os.Stdout, "\r\n", log.LstdFlags),
-		logger.Config{
-			SlowThreshold:             200 * time.Millisecond,
-			LogLevel:                  logger.Info,
-			IgnoreRecordNotFoundError: true,
-			Colorful:                  false,
-		},
-	)
+	gormLogger := newQueryLogger(log.New(os.Stdout, "", log.LstdFlags))
 	gormCfg := &gorm.Config{
 		Logger: gormLogger,
 		// 禁用默认事务（提升单条写入性能约 30%）
@@ -96,4 +90,25 @@ func normalizePostgresDSN(dsn string) string {
 		return "postgres://" + dsn[len("pgx://"):]
 	}
 	return dsn
+}
+
+// Driver errors may contain rejected values even with parameterized SQL.
+type queryLogger struct{ logger.Interface }
+
+func newQueryLogger(w logger.Writer) logger.Interface {
+	return queryLogger{logger.New(w, logger.Config{SlowThreshold: 200 * time.Millisecond, LogLevel: logger.Warn, ParameterizedQueries: true, IgnoreRecordNotFoundError: true})}
+}
+func (l queryLogger) LogMode(level logger.LogLevel) logger.Interface {
+	return queryLogger{l.Interface.LogMode(level)}
+}
+func (l queryLogger) ParamsFilter(_ context.Context, sql string, args ...any) (string, []any) {
+	return sql, nil
+}
+func (l queryLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = gorm.ErrRecordNotFound
+	} else if err != nil {
+		err = errors.New("database query failed")
+	}
+	l.Interface.Trace(ctx, begin, fc, err)
 }

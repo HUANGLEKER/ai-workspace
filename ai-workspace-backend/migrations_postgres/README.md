@@ -5,7 +5,7 @@
 ## 目录结构
 
 - `000001_init_core.up.sql` / `000001_init_core.down.sql`：48 张核心业务表基线，包含 11 个复合唯一约束、带表名前缀的索引、可空 LLM usage/cost、`reply_to_message_id`、UTF-8 种子数据及 Identity Sequence 校正。
-- 独立新库初始化快照见 [init_postgres.sql](../../database/sql/init_postgres.sql)；请勿对已有库重复执行初始化 SQL。
+- 000002_core_review 新增大小写不敏感唯一索引、每日用量缺失数，并保护迁移元数据。回退保留权限保护。请按[部署指南](../../docs/operations/deployment.md)设置 MIGRATION_DATABASE_DSN 和 PGPASSWORD。独立新库 v2 快照见 [init_postgres.sql](../../database/sql/init_postgres.sql)；请勿对已有库重复执行初始化 SQL。
 
 ## 执行方式
 
@@ -15,14 +15,14 @@
 cd ai-workspace-backend
 
 # 查看当前版本与 dirty 状态
-go run ./cmd/migrate -config config.yaml -action version
+go run ./cmd/migrate -action version
 
 # 执行全部未应用的迁移（默认使用 migrations_postgres）
-go run ./cmd/migrate -config config.yaml -action up
+go run ./cmd/migrate -action up
 
 # 前进或回退指定步数
-go run ./cmd/migrate -config config.yaml -action steps -steps 1
-go run ./cmd/migrate -config config.yaml -action steps -steps -1
+go run ./cmd/migrate -action steps -steps 1
+go run ./cmd/migrate -action steps -steps -1
 ```
 
 ## 变更约束

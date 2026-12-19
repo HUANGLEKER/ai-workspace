@@ -79,6 +79,23 @@ func (s *evalService) CreateCase(c *model.EvalCase, userID int64) error {
 	if err != nil {
 		return err
 	}
+	for _, field := range []*string{&c.Input, &c.ExpectedOutput, &c.Tags} {
+		v := strings.TrimSpace(*field)
+		if field == &c.Input && (v == "" || v == "null" || v == `""`) {
+			return common.NewBizError(common.CodeBadRequest, "评测输入不能为空")
+		}
+		switch {
+		case v == "":
+			*field = "null"
+		case json.Valid([]byte(v)):
+			*field = v
+		case strings.HasPrefix(v, "{") || strings.HasPrefix(v, "["):
+			return common.NewBizError(common.CodeBadRequest, "评测结构化字段必须为有效 JSON")
+		default:
+			encoded, _ := json.Marshal(v)
+			*field = string(encoded)
+		}
+	}
 	return s.repo.CreateCase(c)
 }
 
@@ -180,6 +197,7 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 	}
 	publicBytes, _ := json.Marshal(publicConfig)
 	exp.Config = string(publicBytes)
+	exp.Summary = "{}"
 	exp.ID = 0
 	exp.CreateBy = userID
 	exp.Status = "RUNNING"

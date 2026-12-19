@@ -252,6 +252,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
     embedding_provider = resolve_embedding_provider(settings)
 
     total = 0
+    keyword_batches: list[tuple[int, list[MeiliChunk]]] = []
     all_entities: dict[str, GraphEntity] = {}
     all_relations: dict[str, GraphRelation] = {}
     for start in range(0, len(chunk_metas), EMBED_BATCH_SIZE):
@@ -325,7 +326,7 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
                 current_settings=settings,
                 provider=embedding_provider,
             )
-        await pg_repo.upsert_chunks(
+        accepted = await pg_repo.upsert_chunks(
             space_id=resolved_space_id or "",
             provider=embedding_provider,
             model=settings.embedding_model,
@@ -337,6 +338,9 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
             chunks=pg_records,
             preprocessing_version=settings.pgvector_preprocessing_version,
         )
+
+        if accepted != len(batch):
+            raise RuntimeError(f"pgvector rejected document batch ({accepted}/{len(batch)} accepted)")
 
         # 同步写入关键词索引；失败时降级为纯向量检索。
         keyword_chunks = [
@@ -363,11 +367,15 @@ async def build_embedding(req: EmbeddingBuildRequest) -> EmbeddingBuildResponse:
             )
             for index in range(len(batch))
         ]
+        total += accepted
+        keyword_batches.append((start, keyword_chunks))
+
+    # Publish secondary indices only after every vector batch has been accepted.
+    for start, keyword_chunks in keyword_batches:
         try:
             await upsert_chunks(keyword_chunks)
         except Exception as exc:  # noqa: BLE001 - MeiliSearch 不可用时保持嵌入任务可完成。
             logger.warning("meili upsert failed for document %s batch %s: %r", req.document_id, start, str(exc)[:200])
-        total += len(batch)
 
     public_chunks = [
         chunk.model_copy(update={"metadata": {key: value for key, value in chunk.metadata.items() if key not in {"chunk_content", "entities", "relations"}}})

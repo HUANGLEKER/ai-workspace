@@ -43,13 +43,13 @@ func (r *gormUserRepo) PageUsers(pageNum, pageSize int, username string) (common
 
 func (r *gormUserRepo) CountByUsername(username string) (int64, error) {
 	var count int64
-	err := r.db.Model(&model.SysUser{}).Where("username = ?", username).Count(&count).Error
+	err := r.db.Model(&model.SysUser{}).Where("lower(username) = lower(?)", username).Count(&count).Error
 	return count, err
 }
 
 func (r *gormUserRepo) FindByUsername(username string) (*model.SysUser, error) {
 	var user model.SysUser
-	err := r.db.Where("username = ?", username).First(&user).Error
+	err := r.db.Where("lower(username) = lower(?)", username).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, common.ErrNotFound("user")
 	}

@@ -25,7 +25,7 @@
 | `ai-service/` | Python Runtime：LLM、Embedding、RAG（pgvector 1.0.0）、Memory、Agent、Workflow、Evaluation；入口 `main.py` |
 | `ai-runtime-proxy/` | Runtime 的 nginx mTLS 入口（`nginx:1.30.9-alpine3.24`，非 root uid 101）；配置 `nginx.conf` |
 | `openapi/`、`sdk/`、`scripts/` | 外部契约、客户端生成说明和契约检查 |
-| `database/sql/init_postgres.sql` | PG18 新库快照（48 表）；与 `ai-workspace-backend/migrations_postgres/000001_init_core.{up,down}.sql` 保持一致 |
+| `database/sql/init_postgres.sql` | PG18 新库快照（48 表）；与 migrations_postgres 全部 up 迁移保持一致 |
 
 Go 不直接调用 LLM；FastAPI 不直接读取业务库 `workspace_core`。Gateway 的 Runtime 调用统一经过 `ai-workspace-backend/pkg/fastapi/`。业务请求从浏览器进入 `/api/*`，不可绕过 Gateway。
 
@@ -144,4 +144,8 @@ uv run --no-sync python -c "import main; print('routes:', len(main.app.routes), 
 - 运行时基线：Go 1.27.5（GORM 1.31.2、`pgx/v5` 5.13.0、`migrate/v4` 4.20.1 `pgx5://`，无 `lib/pq`、`gorm.io/driver/mysql`、`go-sql-driver/mysql`；`DetectDatabaseDriver` 默认 `"postgres"` 并拒绝非支持驱动；GORM logger 开启 `IgnoreRecordNotFoundError: true`、`SlowThreshold: 200ms`）、Python 3.14.11（`uv.lock` 120 个锁定包；`fastapi==0.141.1` 保留冻结 OTel `1.42.1`/`0.63b1`、`langgraph==1.3.4`、`mcp==1.30.0` 非 2.x、`psycopg[binary]==3.3.10`、`psycopg-pool==3.3.4`、`pgvector==0.5.1`；已移除 `unstructured`、`redis` 与 `chromadb` 及其 32 个传递依赖）、Node 26.15.1 LTS / pnpm 12.30.1 / Vite 8.4.4 / TypeScript 6.0.3（非 7.x）/ Biome 2.6.11 / Zod 4.6.7 / Vitest 4.1.12（移除 `happy-dom`/`@tanstack/react-virtual`；`.gitignore` 忽略 `*.tsbuildinfo`）。
 - PostgreSQL 18.7 双库隔离（`ai-workspace-postgres`）：`workspace_core`（schema `core`，`core_owner`/`core_migrator`/`core_app`，`migrations_postgres/000001_init_core.{up,down}.sql` + `database/sql/init_postgres.sql`，48 表）与 `workspace_vector`（schema `vector_store`，仅此库启用 `vector 1.0.0`，`vector_owner`/`vector_migrator`/`vector_app`，`migrations_vector/000001_init_vector.sql`，`PgVectorRepository`）。运行角色无 DDL 与跨库权限；迁移须由对应 migrator 角色显式执行。
 - P8 已彻底退役 MySQL 8.0 与 ChromaDB（容器、`mysql-data`/`chroma-data` 卷、`database/sql/init.sql`、`ai-workspace-backend/migrations/` 000001–000016、`NormalizeMySQLDSN`、`chroma_client.py`、`VECTOR_STORE_BACKEND`/`VECTOR_STORE_SHADOW_READ` 与 `ai-service` 未使用的 `REDIS_*` 配置全部移除）；整栈为 8 容器 PG18 架构（Redis 仅用于 Go Gateway 限流/额度，Neo4j 仍按 `--profile graph` 可选启用）。
-- 容器加固：固定基础镜像 digest，`backend`/`ai-service` 以非 root `app` (uid 10001) 运行，`ai-runtime-proxy` 以 `nginx` (uid 101) 运行且 `server_tokens off`，基础设施端口绑定 `127.0.0.1`。对外 OpenAPI 契约保持不变。
+- 容器加固：固定基础镜像 digest，`backend`/`ai-service` 以非 root `app` (uid 10001) 运行，`ai-runtime-proxy` 以 `nginx` (uid 101) 运行且 `server_tokens off`，基础设施端口绑定 `127.0.0.1`。当前 OpenAPI 含 Memory enable 和 Dashboard 用量完整性标记。
+
+## 升级后修复
+
+业务库 v2 增加 lower(username) 与 deleted 的唯一索引、usage_daily.unknown_count（NULL 为历史完整性未知），撤销 core_app 对 schema_migrations 的写权限。GORM 生产采用 Warn 和参数化日志。集成测试仅使用专用测试实例的 postgres 维护库创建独立临时库。迁移使用 MIGRATION_DATABASE_DSN，详见部署指南。

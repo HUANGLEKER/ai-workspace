@@ -1,6 +1,6 @@
 -- ============================================================================
 -- AI Workspace PostgreSQL 18 core initialization snapshot
--- Mirrors ai-workspace-backend/migrations_postgres/000001_init_core.up.sql (post-000016).
+-- Mirrors migrations_postgres through v2. Execute atomically with psql -1 -v ON_ERROR_STOP=1.
 -- Run against database workspace_core as core_migrator (do NOT run against MySQL).
 -- ============================================================================
 
@@ -852,3 +852,15 @@ SELECT setval(pg_get_serial_sequence('sys_user', 'id'), COALESCE((SELECT MAX(id)
 SELECT setval(pg_get_serial_sequence('sys_role', 'id'), COALESCE((SELECT MAX(id) FROM sys_role), 1), true);
 SELECT setval(pg_get_serial_sequence('chat_model', 'id'), COALESCE((SELECT MAX(id) FROM chat_model), 1), true);
 SELECT setval(pg_get_serial_sequence('agent_template', 'id'), COALESCE((SELECT MAX(id) FROM agent_template), 1), true);
+
+-- v2 snapshot for empty databases only. Run the entire file in one transaction.
+CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, dirty BOOLEAN NOT NULL);
+ALTER TABLE usage_daily ADD COLUMN unknown_count BIGINT;
+CREATE UNIQUE INDEX uk_sys_user_lower_deleted ON sys_user (lower(username), deleted);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'core_app') THEN
+        REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM core_app;
+    END IF;
+END $$;
+INSERT INTO schema_migrations (version, dirty) VALUES (2, false);

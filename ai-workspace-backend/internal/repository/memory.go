@@ -4,6 +4,7 @@ import (
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type MemoryQuery struct {
@@ -20,6 +21,7 @@ type MemoryRepository interface {
 	Page(userID int64, query MemoryQuery) (*common.PageResult[model.MemoryItem], error)
 	FindOwned(id, userID int64) (*model.MemoryItem, error)
 	Create(item *model.MemoryItem) error
+	SetStatusOwned(id, userID int64, status int8) (*model.MemoryItem, error)
 	Save(item *model.MemoryItem) error
 	DeleteByID(id int64) error
 	CreateEmbeddingTask(task *model.MemoryEmbeddingTask) error
@@ -107,4 +109,19 @@ func (r *memoryRepo) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbedding
 		return nil, err
 	}
 	return &task, nil
+}
+
+func (r *memoryRepo) SetStatusOwned(id, userID int64, status int8) (*model.MemoryItem, error) {
+	var item model.MemoryItem
+	result := r.db.Model(&item).Clauses(clause.Returning{}).Where("id = ? AND user_id = ?", id, userID).Update("status", status)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		if _, err := r.FindOwned(id, userID); err != nil {
+			return nil, err
+		}
+		return nil, common.ErrNotFound("memory")
+	}
+	return &item, nil
 }

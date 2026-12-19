@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/aiworkspace/backend/internal/config"
@@ -26,15 +27,23 @@ func main() {
 	if *action == "force" && *version <= 0 {
 		exitErr(fmt.Errorf("action=force requires -version to be positive"))
 	}
-	if err := config.Load(*cfgFile); err != nil {
+	driver, dsn := "postgres", os.Getenv("MIGRATION_DATABASE_DSN")
+	if dsn != "" {
+		u, err := url.Parse(dsn)
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql" && u.Scheme != "pgx5") || u.Hostname() == "" || u.User.Username() != "core_migrator" || u.Path != "/workspace_core" || u.Query().Get("search_path") != "core" {
+			exitErr(fmt.Errorf("MIGRATION_DATABASE_DSN requires core_migrator, workspace_core and search_path=core"))
+		}
+	} else if err := config.Load(*cfgFile); err != nil {
 		exitErr(fmt.Errorf("load config: %w", err))
+	} else {
+		driver, dsn = config.Global.Database.Driver, config.Global.Database.DSN
 	}
 
 	migrationsPath := *path
 	if migrationsPath == "" {
-		migrationsPath = migrationpkg.DefaultMigrationsPath(config.Global.Database.Driver)
+		migrationsPath = migrationpkg.DefaultMigrationsPath(driver)
 	}
-	runner, err := migrationpkg.OpenWithDriver(config.Global.Database.Driver, config.Global.Database.DSN, migrationsPath)
+	runner, err := migrationpkg.OpenWithDriver(driver, dsn, migrationsPath)
 	if err != nil {
 		exitErr(fmt.Errorf("open migration runner: %w", err))
 	}

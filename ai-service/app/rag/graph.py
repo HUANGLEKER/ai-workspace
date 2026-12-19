@@ -95,6 +95,7 @@ async def _vector_recall(
         active_versions,
         recall_k,
         space_id=space_id,
+        current_settings=settings,
     )
 
 

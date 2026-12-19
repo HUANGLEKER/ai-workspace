@@ -58,6 +58,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL 18 + pgvector 1.0.0 连接池与向量空间配置。
     pgvector_dsn: str = ""
+    pgvector_password: str = ""
     pgvector_pool_min_size: int = 2
     pgvector_pool_max_size: int = 8
     pgvector_space_id: str = ""

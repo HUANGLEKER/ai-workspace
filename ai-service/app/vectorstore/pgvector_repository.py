@@ -7,6 +7,7 @@ registers the pgvector type adapter via ``register_vector_async``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 import math
@@ -29,6 +30,8 @@ def _normalize_vector(values: list[float] | tuple[float, ...] | np.ndarray) -> n
         raise ValueError("embedding vector must be a non-empty 1-D sequence")
     if not np.all(np.isfinite(arr)):
         raise ValueError("embedding vector contains non-finite values (NaN/Inf)")
+    if not np.any(arr):
+        raise ValueError("cosine embedding must have nonzero norm")
     return arr
 
 
@@ -37,8 +40,16 @@ def resolve_embedding_provider(current_settings: Settings = settings) -> str:
     base = current_settings.resolved_embedding_api_base.strip()
     if not base:
         return "default"
-    host = urlsplit(base).hostname
-    return (host or base).lower()
+    endpoint = urlsplit(base)
+    host = endpoint.hostname
+    if not host:
+        raise ValueError("embedding API base must have a hostname")
+    path = endpoint.path.rstrip("/")
+    # Preserve existing IDs for the canonical HTTPS /v1 deployment.
+    if endpoint.scheme == "https" and endpoint.port in (None, 443) and path == "/v1" and not endpoint.query:
+        return host
+    deployment = json.dumps([endpoint.scheme, host, endpoint.port, path, endpoint.query])
+    return f"{host}-{hashlib.sha256(deployment.encode()).hexdigest()}"
 
 
 def resolve_embedding_space_id(
@@ -157,11 +168,22 @@ class PgVectorRepository:
         return self._pool
 
     async def ping(self) -> bool:
-        """Verify live PostgreSQL connectivity via SELECT 1."""
+        """Verify vector tables and runtime grants."""
         pool = self._require_pool()
         async with pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute("SELECT 1")
+                await cur.execute("""
+                    SELECT bool_and(
+                        has_table_privilege(tbl, 'SELECT')
+                        AND has_table_privilege(tbl, 'INSERT')
+                        AND (tbl = 'vector_store.embedding_spaces'
+                             OR (has_table_privilege(tbl, 'UPDATE')
+                                 AND has_table_privilege(tbl, 'DELETE')))
+                    )
+                    FROM unnest(ARRAY['vector_store.embedding_spaces',
+                                      'vector_store.kb_chunks',
+                                      'vector_store.memory_vectors']) AS t(tbl)
+                """)
                 row = await cur.fetchone()
                 return row is not None and row[0] == 1
 
@@ -198,15 +220,22 @@ class PgVectorRepository:
                 preprocessing_version,
             ),
         )
+        await self._check_space(cur, space_id, dimensions, provider, model, model_revision,
+                                distance_metric, normalization, preprocessing_version)
+
+    async def _check_space(self, cur, space_id, dimensions, provider, model,
+                           revision, metric, normalization, preprocessing):
         await cur.execute(
-            "SELECT dimensions FROM vector_store.embedding_spaces WHERE space_id = %s",
-            (space_id,),
-        )
+            """SELECT dimensions, provider, model, model_revision, distance_metric,
+                      normalization, preprocessing_version
+               FROM vector_store.embedding_spaces WHERE space_id = %s""", (space_id,))
         row = await cur.fetchone()
-        if row is not None and int(row[0]) != int(dimensions):
-            raise ValueError(
-                f"embedding space {space_id!r} expects {row[0]} dimensions, got {dimensions}"
-            )
+        if row is None:
+            logger.warning("Embedding space %s has not been indexed", space_id)
+            return False
+        if row != (dimensions, provider, model, revision, metric, normalization, preprocessing):
+            raise ValueError(f"incompatible embedding space {space_id!r}")
+        return True
 
     async def upsert_chunks(
         self,
@@ -248,6 +277,23 @@ class PgVectorRepository:
                         normalization=normalization,
                         preprocessing_version=preprocessing_version,
                     )
+                    # Serialize all batches for a document version, including unseen tail indices.
+                    key = (space_id, kb_id, document_id, content_version)
+                    await cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                      (json.dumps(key),))
+                    await cur.execute("""
+                        SELECT max(fencing_token) FROM vector_store.kb_chunks
+                        WHERE space_id=%s AND kb_id=%s AND document_id=%s AND content_version=%s
+                    """, key)
+                    highest = (await cur.fetchone())[0]
+                    if highest is not None and highest > fencing_token:
+                        return 0
+                    if highest is not None and highest < fencing_token:
+                        await cur.execute("""
+                            DELETE FROM vector_store.kb_chunks
+                            WHERE space_id=%s AND kb_id=%s AND document_id=%s AND content_version=%s
+                              AND fencing_token < %s
+                        """, (*key, fencing_token))
                     for chunk, vec in zip(chunks, normalized, strict=True):
                         await cur.execute(
                             """
@@ -297,6 +343,7 @@ class PgVectorRepository:
         top_k: int,
         *,
         space_id: str | None = None,
+        current_settings: Settings | None = None,
     ) -> list[SourceDocument]:
         """Query only Gateway-authorized (document_id, content_version) chunks by cosine similarity."""
         if not active_versions or top_k <= 0:
@@ -328,14 +375,21 @@ class PgVectorRepository:
               ON c.document_id = active.document_id
              AND c.content_version = active.content_version
             WHERE {" AND ".join(conditions)}
-            ORDER BY c.embedding <=> %s ASC, c.id ASC
+            ORDER BY c.embedding::vector({dimensions}) <=> %s ASC
             LIMIT %s
         """
 
         pool = self._require_pool()
         async with pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute(sql, tuple(params))
+                if current_settings and space_id and not await self._check_space(
+                    cur, space_id, dimensions, resolve_embedding_provider(current_settings),
+                    current_settings.embedding_model, "", "cosine", "none",
+                    current_settings.pgvector_preprocessing_version,
+                ):
+                    return []
+                # A generic prepared plan cannot prove a space-specific partial predicate.
+                await cur.execute(sql, tuple(params), prepare=False)
                 rows = await cur.fetchall()
 
         sources: list[SourceDocument] = []
@@ -489,6 +543,7 @@ class PgVectorRepository:
         memory_type: str | None = None,
         include_global: bool = False,
         space_id: str | None = None,
+        current_settings: Settings | None = None,
     ) -> list[MemoryReference]:
         """Search memories strictly scoped to user_id, status, scope, and optional type."""
         if top_k <= 0:
@@ -535,14 +590,21 @@ class PgVectorRepository:
                 (embedding <=> %s) AS cosine_distance
             FROM vector_store.memory_vectors
             WHERE {" AND ".join(clauses)}
-            ORDER BY embedding <=> %s ASC, memory_id ASC
+            ORDER BY embedding::vector({dimensions}) <=> %s ASC
             LIMIT %s
         """
 
         pool = self._require_pool()
         async with pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute(sql, tuple(params))
+                if current_settings and space_id and not await self._check_space(
+                    cur, space_id, dimensions, resolve_embedding_provider(current_settings),
+                    current_settings.embedding_model, "", "cosine", "none",
+                    current_settings.pgvector_preprocessing_version,
+                ):
+                    return []
+                # A generic prepared plan cannot prove a space-specific partial predicate.
+                await cur.execute(sql, tuple(params), prepare=False)
                 rows = await cur.fetchall()
 
         memories: list[MemoryReference] = []
@@ -595,9 +657,13 @@ _global_repo: PgVectorRepository | None = None
 def get_pgvector_repository(current_settings: Settings = settings) -> PgVectorRepository:
     """Return the process-wide PgVectorRepository instance."""
     global _global_repo
-    if _global_repo is None or _global_repo._dsn != current_settings.pgvector_dsn:
+    dsn = current_settings.pgvector_dsn
+    if current_settings.pgvector_password:
+        from psycopg.conninfo import make_conninfo
+        dsn = make_conninfo(dsn, password=current_settings.pgvector_password)
+    if _global_repo is None or _global_repo._dsn != dsn:
         _global_repo = PgVectorRepository(
-            current_settings.pgvector_dsn,
+            dsn,
             min_size=current_settings.pgvector_pool_min_size,
             max_size=current_settings.pgvector_pool_max_size,
         )

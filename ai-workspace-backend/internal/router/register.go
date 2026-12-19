@@ -142,6 +142,7 @@ func registerMemoryRoutes(rg *gin.RouterGroup) {
 	g.DELETE("/:id", handler.DeleteMemory)
 	g.POST("/extract", middleware.LLMRateLimit(), middleware.LLMDailyQuota(), handler.ExtractMemory)
 	g.POST("/search", handler.SearchMemory)
+	g.POST("/:id/enable", handler.EnableMemory)
 	g.POST("/:id/disable", handler.DisableMemory)
 }
 

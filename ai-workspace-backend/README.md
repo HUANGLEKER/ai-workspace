@@ -77,3 +77,10 @@ Chat/RAG 回复持久化 `reply_to_message_id`，禁止猜测历史归属。Agen
 - GORM logger 启用 `IgnoreRecordNotFoundError: true`（`SlowThreshold: 200ms`），消除空队列轮询 `async_operation` 时的 `record not found` 日志。
 - 镜像构建在 `proxy.golang.org` 不可达时可传 `--build-arg GOPROXY=https://goproxy.cn,direct`（见 [构建代理配置](../docs/operations/go-build-proxy.md)）。
 - 内部 `/memory/delete` 调用会携带可选 `user_id`；`TEST_POSTGRES_DSN` 环境变量用于运行 `internal/repository/postgres_integration_test.go`。`TestPostgresBaselineParity` 校验 `migrations_postgres` up/down 与 `database/sql/init_postgres.sql` 的 48 表一致性。
+
+## 升级后数据契约
+
+- Evaluation 用例 input 必填，普通文本编码成 JSON 字符串，有效 JSON 保持结构。以 { 或 [ 起始的无效 JSON 拒绝写入。expectedOutput、tags 留空写 JSON null，实验 Summary 初始为 {}。结果时间持久化为 TIMESTAMPTZ，API createTime 为 Unix 毫秒。
+- POST /api/memory/{id}/enable 与 disable 只更新当前用户记录的状态。启用按 UPDATE RETURNING 返回的最新内容建索引。索引失败会报告错误，状态已提交。
+- usage_daily.unknown_count 记录缺失 token 的助手消息数。旧聚合 NULL 表示完整性未知。Dashboard 只汇总已知量，并通过 todayTokensIncomplete、tokenTotalIncomplete 和 tokens KPI 的 incomplete 标记缺失。
+- Workflow 快照在计算 Hash 前精确展开数字指数，不改写历史 Hash。GORM 仅记录 Warn 及以上诊断，参数和驱动错误正文不写入查询日志。

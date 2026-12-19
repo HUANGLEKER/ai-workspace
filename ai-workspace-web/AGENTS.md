@@ -66,6 +66,9 @@ pnpm run build
 - 新会话模型独立选择；已有会话展示并锁定绑定模型。
 - 知识库切换立即清除旧列表，选择和发送均核对 `kbId`；RAG 引用保留 `file_name`、`page_no`、`sheet_name`、`section_title`、`start_offset`/`end_offset`、`quote`、`source_kind`、`entities` 与 `cited`。
 
+- 首次发送时冻结发送参数，异步创建返回后须检查用户版本、工作区代次与知识库，再更新缓存并启动 SSE。
+- 重新启用记忆仅 POST 到 /memory/{id}/enable，不提交列表快照。Dashboard 的 todayTokensIncomplete 为真时标注部分采集或未完整采集。
+
 ## 运行结果与内容安全
 
 - Agent Team 的 `data.status`/`errorMsg` 决定执行结果，不能把业务 `code=200` 一律展示成运行成功。

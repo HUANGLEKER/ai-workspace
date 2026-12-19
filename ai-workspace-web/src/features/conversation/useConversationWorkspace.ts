@@ -1,5 +1,5 @@
 import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@/components/ui'
 import {
   bindTurnIds,
@@ -7,6 +7,7 @@ import {
   mergeUsage,
   regenerationTarget,
 } from '@/composables/conversationRun'
+import { sessionCurrent, userEpoch } from '@/stores/userScope'
 import type { RagSource, TokenUsage } from '@/types'
 import { getErrorMessage } from '@/utils/format'
 import type { ConversationMessage, ConversationSessionItem } from './types'
@@ -92,7 +93,26 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
   const activeSessionRef = useRef<number | undefined>(activeSessionId)
   activeSessionRef.current = activeSessionId
   const historyReqRef = useRef(0)
-  const creatingOnSendRef = useRef(false)
+  const creation = useRef(0)
+  const creatingOnSendRef = useRef<number | null>(null)
+  const invalidateCreation = useCallback(() => {
+    creation.current++
+    creatingOnSendRef.current = null
+  }, [])
+
+  function beginCreation() {
+    invalidateCreation()
+    const id = creation.current
+    const epoch = userEpoch()
+    const context = options.getContextKey?.()
+    return {
+      id,
+      current: () =>
+        creation.current === id &&
+        sessionCurrent(epoch) &&
+        optionsRef.current.getContextKey?.() === context,
+    }
+  }
   const runRef = useRef<ReturnType<typeof createConversationRun> | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
@@ -100,11 +120,12 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
     runRef.current = createConversationRun(() => activeSessionRef.current)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
+      invalidateCreation()
       runRef.current?.dispose()
     }
-  }, [])
+  }, [invalidateCreation])
 
   const sortedSessions = useMemo(() => {
     const list = [...(options.sessions ?? [])]
@@ -117,6 +138,7 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
   )
 
   function resetWorkspace(next?: { sessionId?: number }) {
+    invalidateCreation()
     runRef.current?.invalidate()
     historyReqRef.current += 1
     setLoadingHistory(false)
@@ -160,6 +182,7 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
       return
     }
     if (session.id === activeSessionId) return
+    invalidateCreation()
     runRef.current?.invalidate()
     setStreaming(false)
     setStatusText('')
@@ -181,20 +204,12 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
     void qc.invalidateQueries({ queryKey: cacheKey })
   }
 
-  const createSessionMutation = useMutation({
-    mutationFn: () =>
-      optionsRef.current.createSession({
-        title: optionsRef.current.defaultSessionTitle,
-        modelName: newSessionModel || undefined,
-      }),
-    onSuccess: (created) => {
-      upsertSessionCache(created)
-      if (
-        optionsRef.current.isCreatedSessionCurrent &&
-        !optionsRef.current.isCreatedSessionCurrent(created)
-      ) {
+  const manualCreation = useMutation({
+    mutationFn: ({ create }: { create: () => Promise<T>; current: () => boolean }) => create(),
+    onSuccess: (created, request) => {
+      if (!request.current() || optionsRef.current.isCreatedSessionCurrent?.(created) === false)
         return
-      }
+      upsertSessionCache(created)
       resetWorkspace({ sessionId: created.id })
     },
   })
@@ -279,7 +294,7 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
 
     let accUsage: TokenUsage | null = null
 
-    await optionsRef.current.streamTurn({
+    await options.streamTurn({
       sessionId,
       content,
       signal: turn.signal,
@@ -372,29 +387,27 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
     let sid = activeSessionId
     let boundModel: string | undefined = activeSession?.modelName
     if (!sid) {
-      creatingOnSendRef.current = true
+      const request = beginCreation()
+      creatingOnSendRef.current = request.id
       try {
         const created = await optionsRef.current.createSession({
           title: text.slice(0, 24),
           modelName: newSessionModel || undefined,
         })
-        upsertSessionCache(created)
-        if (
-          optionsRef.current.isCreatedSessionCurrent &&
-          !optionsRef.current.isCreatedSessionCurrent(created)
-        ) {
+        if (!request.current() || optionsRef.current.isCreatedSessionCurrent?.(created) === false)
           return
-        }
+        upsertSessionCache(created)
         sid = created.id
         boundModel = created.modelName || newSessionModel || undefined
         activeSessionRef.current = sid
         setActiveSessionId(sid)
       } catch {
         // Axios interceptor already displays a single localized error toast.
+        if (!request.current()) return
         setInput((cur) => (cur ? cur : text))
         return
       } finally {
-        creatingOnSendRef.current = false
+        if (creatingOnSendRef.current === request.id) creatingOnSendRef.current = null
       }
     }
     await runTurn(sid, text, { boundModel })
@@ -469,7 +482,18 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
     deleteMessageId,
     setDeleteMessageId,
     composerRef,
-    createSessionMutation,
+    createSessionMutation: {
+      isPending: manualCreation.isPending,
+      mutate: () =>
+        manualCreation.mutate({
+          current: beginCreation().current,
+          create: () =>
+            options.createSession({
+              title: options.defaultSessionTitle,
+              modelName: newSessionModel || undefined,
+            }),
+        }),
+    },
     deleteSessionMutation,
     renameMutation,
     prefMutation,

@@ -146,13 +146,15 @@ func (s *MemoryService) Delete(ctx context.Context, id, userID int64) error {
 	return s.repo.DeleteByID(id)
 }
 
-func (s *MemoryService) Disable(ctx context.Context, id, userID int64) error {
-	item, err := s.GetOwned(id, userID)
+func (s *MemoryService) Enable(ctx context.Context, id, userID int64) error {
+	item, err := s.repo.SetStatusOwned(id, userID, model.MemoryStatusEnabled)
 	if err != nil {
 		return err
 	}
-	item.Status = model.MemoryStatusDisabled
-	if err = s.repo.Save(item); err != nil {
+	return s.buildEmbedding(ctx, item)
+}
+func (s *MemoryService) Disable(ctx context.Context, id, userID int64) error {
+	if _, err := s.repo.SetStatusOwned(id, userID, model.MemoryStatusDisabled); err != nil {
 		return err
 	}
 	return s.deleteEmbedding(ctx, id, userID)

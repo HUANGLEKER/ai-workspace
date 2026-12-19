@@ -920,8 +920,8 @@ func TestUsageRepositoryReplacesOneDayAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("historical tokens: %v", err)
 	}
-	if total != 25 {
-		t.Fatalf("total = %d, want 25", total)
+	if total.Known != 25 {
+		t.Fatalf("total = %+v, want 25", total)
 	}
 }
 

@@ -373,6 +373,10 @@ func canonicalWorkflowDefinition(snapshot string) (string, map[string]any, error
 	if !ok {
 		return "", nil, fmt.Errorf("工作流 definition 必须是 JSON 对象")
 	}
+	budget := 4 << 20
+	if _, err := normalizeWorkflowNumbers(definition, &budget); err != nil {
+		return "", nil, err
+	}
 	canonical, err := canonicalWorkflowJSON(definition)
 	return canonical, definition, err
 }
@@ -526,4 +530,69 @@ func workflowInt64FromAny(value any) int64 {
 	default:
 		return 0
 	}
+}
+
+// JSONB expands exponents to decimal without rounding large integers.
+// Bound the cumulative expansion of small inputs such as 1e99999.
+func normalizeWorkflowNumbers(value any, budget *int) (any, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, item := range v {
+			n, err := normalizeWorkflowNumbers(item, budget)
+			if err != nil {
+				return nil, err
+			}
+			v[k] = n
+		}
+	case []any:
+		for i, item := range v {
+			n, err := normalizeWorkflowNumbers(item, budget)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = n
+		}
+	case json.Number:
+		raw := v.String()
+		sign := ""
+		if strings.HasPrefix(raw, "-") {
+			sign = "-"
+			raw = raw[1:]
+		}
+		mantissa, exponent, hasExp := strings.Cut(strings.ToLower(raw), "e")
+		shift := 0
+		if hasExp {
+			n, err := strconv.Atoi(exponent)
+			if err != nil || n > 131072 || n < -16383 {
+				return nil, fmt.Errorf("工作流数字超出范围")
+			}
+			shift = n
+		}
+		whole, fraction, _ := strings.Cut(mantissa, ".")
+		digits := whole + fraction
+		point := len(whole) + shift
+		padding := max(0, 1-point, point-len(digits))
+		*budget -= padding
+		if *budget < 0 {
+			return nil, fmt.Errorf("工作流数字展开过长")
+		}
+		if point < 1 {
+			digits = strings.Repeat("0", padding) + digits
+			point = 1
+		} else if point > len(digits) {
+			digits += strings.Repeat("0", padding)
+		}
+		if strings.Trim(digits, "0") == "" {
+			sign = ""
+		}
+		integer := strings.TrimLeft(digits[:point], "0")
+		if integer == "" {
+			integer = "0"
+		}
+		if point < len(digits) {
+			integer += "." + digits[point:]
+		}
+		return json.Number(sign + integer), nil
+	}
+	return value, nil
 }
