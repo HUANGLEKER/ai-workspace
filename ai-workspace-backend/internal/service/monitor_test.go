@@ -61,45 +61,48 @@ type deadlineDatabasePinger struct{ sawDeadline bool }
 
 func (f *deadlineDatabasePinger) PingContext(ctx context.Context) error {
 	_, f.sawDeadline = ctx.Deadline()
-	return errors.New("user:secret@private-db:3306 unavailable")
+	return errors.New("user:secret@private-db:5432 unavailable")
 }
 
-func TestMonitorHealthIncludesMySQL(t *testing.T) {
+func TestMonitorHealthIncludesDynamicDatabaseName(t *testing.T) {
 	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
-	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{})
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{}).WithDatabaseName("PostgreSQL")
 	services := svc.GetServiceHealth()
+	found := false
 	for _, item := range services {
-		if item.Name == "MySQL" {
+		if item.Name == "PostgreSQL" {
+			found = true
 			if item.Status != "UP" {
-				t.Fatalf("MySQL status=%q, want UP", item.Status)
+				t.Fatalf("PostgreSQL status=%q, want UP", item.Status)
 			}
-			return
 		}
 	}
-	t.Fatal("健康状态缺少 MySQL")
+	if !found {
+		t.Fatal("健康状态缺少 PostgreSQL")
+	}
 }
 
-func TestMonitorHealthReportsMySQLDown(t *testing.T) {
+func TestMonitorHealthReportsDatabaseDown(t *testing.T) {
 	config.Global = &config.Config{Redis: config.RedisConfig{Addr: "127.0.0.1:1"}, MinIO: config.MinIOConfig{Endpoint: "127.0.0.1:1"}}
-	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{err: errors.New("database unavailable")})
+	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), fakeDatabasePinger{err: errors.New("database unavailable")}).WithDatabaseName("PostgreSQL")
 	services := svc.GetServiceHealth()
 	for _, item := range services {
-		if item.Name == "MySQL" {
+		if item.Name == "PostgreSQL" {
 			if item.Status != "DOWN" || item.Message != "数据库连接不可用" {
-				t.Fatalf("MySQL DOWN 映射错误: %+v", item)
+				t.Fatalf("PostgreSQL DOWN 映射错误: %+v", item)
 			}
 			return
 		}
 	}
-	t.Fatal("健康状态缺少 MySQL")
+	t.Fatal("健康状态缺少 PostgreSQL")
 }
 
-func TestMonitorMySQLProbeUsesDeadlineAndHidesConnectionDetails(t *testing.T) {
+func TestMonitorDatabaseProbeUsesDeadlineAndHidesConnectionDetails(t *testing.T) {
 	pinger := &deadlineDatabasePinger{}
 	svc := NewMonitorService(fakeRuntimeHealthChecker{up: true, baseURL: "https://ai-runtime-proxy:8443"}, goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"}), pinger)
 	result := svc.checkDatabase()
 	if !pinger.sawDeadline {
-		t.Fatal("MySQL PingContext 必须携带 deadline")
+		t.Fatal("database PingContext 必须携带 deadline")
 	}
 	if strings.Contains(result.Message, "secret") || strings.Contains(result.Message, "private-db") {
 		t.Fatalf("响应泄露连接信息: %q", result.Message)

@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -294,13 +295,46 @@ func isRetryableDeleteError(err error) bool {
 	return errors.As(err, &retryable)
 }
 
-func isRetryableDatabaseError(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	if !errors.As(err, &mysqlErr) {
-		return false
+// DatabaseErrorClass categorizes PostgreSQL errors
+// without triggering automatic replay of external side effects.
+type DatabaseErrorClass string
+
+const (
+	DBErrorUnknown         DatabaseErrorClass = "unknown"
+	DBErrorUniqueViolation DatabaseErrorClass = "unique_violation"
+	DBErrorConstraint      DatabaseErrorClass = "constraint_violation"
+	DBErrorRetryableTx     DatabaseErrorClass = "retryable_tx"
+	DBErrorLockUnavailable DatabaseErrorClass = "lock_unavailable"
+	DBErrorCancelled       DatabaseErrorClass = "cancelled"
+	DBErrorConnection      DatabaseErrorClass = "connection"
+)
+
+func ClassifyDatabaseError(err error) DatabaseErrorClass {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch {
+		case pgErr.Code == "23505":
+			return DBErrorUniqueViolation
+		case pgErr.Code == "23503" || pgErr.Code == "23514":
+			return DBErrorConstraint
+		case pgErr.Code == "40001" || pgErr.Code == "40P01":
+			return DBErrorRetryableTx
+		case pgErr.Code == "55P03":
+			return DBErrorLockUnavailable
+		case pgErr.Code == "57014":
+			return DBErrorCancelled
+		case strings.HasPrefix(pgErr.Code, "08"):
+			return DBErrorConnection
+		default:
+			return DBErrorUnknown
+		}
 	}
-	switch mysqlErr.Number {
-	case 1205, 1213, 2006, 2013:
+	return DBErrorUnknown
+}
+
+func isRetryableDatabaseError(err error) bool {
+	switch ClassifyDatabaseError(err) {
+	case DBErrorRetryableTx, DBErrorLockUnavailable, DBErrorConnection:
 		return true
 	default:
 		return false

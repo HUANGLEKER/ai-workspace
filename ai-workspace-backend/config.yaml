@@ -4,8 +4,9 @@ server:
   trusted_proxies: []  # 仅填写实际反向代理 CIDR；空列表禁用转发头信任
 
 database:
-  dsn: "root:123456@tcp(localhost:3306)/ai_workspace?charset=utf8mb4&parseTime=True&loc=Local"
-  max_open_conns: 100
+  driver: "postgres"
+  dsn: "postgres://core_app:password@localhost:5432/workspace_core?sslmode=disable&search_path=core&TimeZone=UTC"
+  max_open_conns: 25
   max_idle_conns: 10
   conn_max_lifetime: 3600  # seconds
 

@@ -45,7 +45,7 @@ func NewChatRepository(db *gorm.DB) ChatRepository {
 
 func (r *gormChatRepo) ListSessions(userID int64) ([]model.ChatSession, error) {
 	var sessions []model.ChatSession
-	err := r.db.Scopes(OwnedScope[model.ChatSession](userID)).Order("create_time DESC").Find(&sessions).Error
+	err := r.db.Scopes(OwnedScope[model.ChatSession](userID)).Order("create_time DESC, id DESC").Find(&sessions).Error
 	return sessions, err
 }
 
@@ -158,7 +158,7 @@ func (r *gormChatRepo) PageModels(pageNum, pageSize int, modelName string) (comm
 	var models []model.ChatModel
 	q := r.db.Model(&model.ChatModel{})
 	if modelName != "" {
-		q = q.Where("model_name LIKE ?", "%"+modelName+"%")
+		q = q.Where("model_name "+likeOp(r.db)+" ?", "%"+modelName+"%")
 	}
 	return paginate(q, pageNum, pageSize, "id DESC", &models)
 }

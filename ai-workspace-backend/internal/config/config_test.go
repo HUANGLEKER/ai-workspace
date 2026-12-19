@@ -14,17 +14,98 @@ import (
 	"time"
 )
 
-func TestNormalizeMySQLDSNAddsUTF8MB4Charset(t *testing.T) {
-	got := NormalizeMySQLDSN("root:123456@tcp(localhost:3306)/ai_workspace?parseTime=True&loc=Local")
-	if got != "root:123456@tcp(localhost:3306)/ai_workspace?charset=utf8mb4&loc=Local&parseTime=True" {
-		t.Fatalf("dsn = %q", got)
+func TestDetectDatabaseDriver(t *testing.T) {
+	validCases := []struct {
+		name   string
+		driver string
+		dsn    string
+		want   string
+	}{
+		{name: "default empty", driver: "", dsn: "", want: "postgres"},
+		{name: "explicit postgres", driver: "postgres", dsn: "", want: "postgres"},
+		{name: "explicit postgresql", driver: "postgresql", dsn: "", want: "postgres"},
+		{name: "explicit pgx5", driver: "pgx5", dsn: "", want: "postgres"},
+		{name: "explicit pgx", driver: "pgx", dsn: "", want: "postgres"},
+		{name: "auto postgres scheme", driver: "", dsn: "postgres://core_app:pw@postgres:5432/workspace_core?sslmode=disable&search_path=core&TimeZone=UTC", want: "postgres"},
+		{name: "auto postgresql scheme", driver: "", dsn: "postgresql://core_app:pw@postgres:5432/workspace_core", want: "postgres"},
+		{name: "auto pgx5 scheme", driver: "", dsn: "pgx5://core_app:pw@postgres:5432/workspace_core", want: "postgres"},
+		{name: "key-value postgres dsn", driver: "", dsn: "host=localhost user=core_app dbname=workspace_core sslmode=disable", want: "postgres"},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := DetectDatabaseDriver(tc.driver, tc.dsn)
+			if err != nil {
+				t.Fatalf("DetectDatabaseDriver(%q, %q) unexpected error: %v", tc.driver, tc.dsn, err)
+			}
+			if got != tc.want {
+				t.Fatalf("DetectDatabaseDriver(%q, %q) = %q, want %q", tc.driver, tc.dsn, got, tc.want)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name   string
+		driver string
+		dsn    string
+	}{
+		{name: "explicit mysql rejected", driver: "mysql", dsn: "postgres://ignored"},
+		{name: "unknown driver rejected", driver: "sqlite", dsn: ""},
+		{name: "mysql tcp dsn rejected", driver: "", dsn: "root:pw@tcp(localhost:3306)/ai_workspace?parseTime=True"},
+		{name: "mysql scheme dsn rejected", driver: "", dsn: "mysql://root:pw@localhost:3306/ai_workspace"},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := DetectDatabaseDriver(tc.driver, tc.dsn); err == nil {
+				t.Fatalf("DetectDatabaseDriver(%q, %q) = %q, want error", tc.driver, tc.dsn, got)
+			}
+		})
 	}
 }
 
-func TestNormalizeMySQLDSNKeepsExplicitCharset(t *testing.T) {
-	dsn := "root:123456@tcp(localhost:3306)/ai_workspace?charset=latin1&parseTime=True"
-	if got := NormalizeMySQLDSN(dsn); got != dsn {
-		t.Fatalf("dsn = %q, want %q", got, dsn)
+func TestLoadRejectsUnsupportedDatabaseDriver(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	content := "server:\n  mode: debug\ndatabase:\n  driver: \"mysql\"\n  dsn: \"root:pw@tcp(localhost:3306)/ai_workspace\"\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Load(cfgPath); err == nil {
+		t.Fatal("Load accepted unsupported mysql driver")
+	}
+}
+
+func TestApplyPostgresPoolDefaults(t *testing.T) {
+	cfg := DatabaseConfig{Driver: "postgres"}
+	ApplyPostgresPoolDefaults(&cfg)
+	if cfg.MaxOpenConns != 25 || cfg.MaxIdleConns != 10 || cfg.ConnMaxLifetime != 3600 {
+		t.Fatalf("defaults = %+v, want max_open=25 max_idle=10 conn_max_lifetime=3600", cfg)
+	}
+	custom := DatabaseConfig{Driver: "postgres", MaxOpenConns: 40, MaxIdleConns: 5, ConnMaxLifetime: 1800}
+	ApplyPostgresPoolDefaults(&custom)
+	if custom.MaxOpenConns != 40 || custom.MaxIdleConns != 5 || custom.ConnMaxLifetime != 1800 {
+		t.Fatalf("custom pool overridden: %+v", custom)
+	}
+}
+
+func TestLoadDoesNotMutatePostgresDSN(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	const pgDSN = "postgres://core_app:testpw@localhost:5432/workspace_core?sslmode=disable&search_path=core&TimeZone=UTC"
+	content := "server:\n  mode: debug\ndatabase:\n  dsn: \"" + pgDSN + "\"\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Load(cfgPath); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if Global.Database.Driver != "postgres" {
+		t.Fatalf("driver = %q, want postgres", Global.Database.Driver)
+	}
+	if Global.Database.DSN != pgDSN {
+		t.Fatalf("postgres DSN mutated: got %q, want %q", Global.Database.DSN, pgDSN)
+	}
+	if Global.Database.MaxOpenConns != 25 || Global.Database.MaxIdleConns != 10 || Global.Database.ConnMaxLifetime != 3600 {
+		t.Fatalf("postgres pool defaults not applied: %+v", Global.Database)
 	}
 }
 

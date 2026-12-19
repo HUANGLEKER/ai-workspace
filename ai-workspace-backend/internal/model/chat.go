@@ -7,7 +7,7 @@ type ChatSession struct {
 	// 归属用户 ID；list/get/delete 均按此列过滤，不同于 KB 的 createBy 列名
 	UserID int64  `gorm:"column:user_id;index"      json:"userId"`
 	Title  string `gorm:"column:title;size:200"     json:"title"`
-	// 会话绑定的模型名称，由前端从 chat_model 列表选定后传入，FastAPI 不读 MySQL
+	// 会话绑定的模型名称，由前端从 chat_model 列表选定后传入，FastAPI 不读业务库
 	ModelName string `gorm:"column:model_name;size:100" json:"modelName"`
 	// 会话级系统提示词（来自提示词中心），非空时由 Go 侧拼到上下文首条 system 消息
 	SystemPrompt string `gorm:"column:system_prompt;type:text" json:"systemPrompt"`

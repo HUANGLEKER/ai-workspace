@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/glebarez/go-sqlite"
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -70,6 +70,25 @@ func CreateOrGetAsyncOperation(ctx context.Context, db *gorm.DB, operation *mode
 		return nil, err
 	}
 
+	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		result := db.WithContext(ctx).
+			Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "idempotency_key"}, {Name: "deleted"}},
+				DoNothing: true,
+			}).
+			Create(operation)
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected == 0 {
+			if err := db.WithContext(ctx).Where("idempotency_key = ?", operation.IdempotencyKey).First(&existing).Error; err != nil {
+				return nil, err
+			}
+			return sameOperation(&existing, operation)
+		}
+		return operation, nil
+	}
+
 	if err := db.WithContext(ctx).Create(operation).Error; err != nil {
 		if !isUniqueConstraintError(err) {
 			return nil, err
@@ -116,8 +135,8 @@ func isUniqueConstraintError(err error) bool {
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return true
 	}
-	var mysqlErr *mysql.MySQLError
-	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return true
 	}
 	var sqliteErr *sqlite.Error

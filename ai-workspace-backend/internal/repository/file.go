@@ -37,7 +37,7 @@ func (r *gormFileRepo) PageList(userID int64, pageNum, pageSize int, fileName st
 	var files []model.FileInfo
 	q := r.db.Model(&model.FileInfo{}).Scopes(OwnedScope[model.FileInfo](userID))
 	if fileName != "" {
-		q = q.Where("file_name LIKE ?", "%"+fileName+"%")
+		q = q.Where("file_name "+likeOp(r.db)+" ?", "%"+fileName+"%")
 	}
-	return paginate(q, pageNum, pageSize, "create_time DESC", &files)
+	return paginate(q, pageNum, pageSize, "create_time DESC, id DESC", &files)
 }

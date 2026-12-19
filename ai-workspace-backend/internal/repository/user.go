@@ -36,9 +36,9 @@ func (r *gormUserRepo) PageUsers(pageNum, pageSize int, username string) (common
 	var users []model.SysUser
 	q := r.db.Model(&model.SysUser{})
 	if username != "" {
-		q = q.Where("username LIKE ?", "%"+username+"%")
+		q = q.Where("username "+likeOp(r.db)+" ?", "%"+username+"%")
 	}
-	return paginate(q, pageNum, pageSize, "", &users)
+	return paginate(q, pageNum, pageSize, "id DESC", &users)
 }
 
 func (r *gormUserRepo) CountByUsername(username string) (int64, error) {

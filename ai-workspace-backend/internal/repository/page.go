@@ -20,3 +20,11 @@ func paginate[T any](q *gorm.DB, pageNum, pageSize int, order string, out *[]T) 
 	}
 	return common.PageResult[T]{Total: total, PageNum: pg.PageNum, PageSize: pg.PageSize, List: *out}, nil
 }
+
+// likeOp returns ILIKE on PostgreSQL (case-insensitive) and LIKE on SQLite unit tests.
+func likeOp(db *gorm.DB) string {
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		return "ILIKE"
+	}
+	return "LIKE"
+}

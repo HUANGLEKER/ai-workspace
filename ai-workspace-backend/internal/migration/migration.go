@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
+	"github.com/aiworkspace/backend/internal/config"
 	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/mysql"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 )
 
@@ -26,6 +28,41 @@ func FileSourceURL(path string) string {
 	return "file://" + filepath.ToSlash(path)
 }
 
+// DefaultMigrationsPath returns the PostgreSQL migration directory.
+func DefaultMigrationsPath(_ string) string {
+	return "migrations_postgres"
+}
+
+// DatabaseURL converts a driver and DSN into the pgx5:// URL scheme expected by
+// golang-migrate (never lib/pq).
+func DatabaseURL(driver, dsn string) (string, error) {
+	resolved, err := config.DetectDatabaseDriver(driver, dsn)
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty database DSN")
+	}
+
+	if resolved != "postgres" {
+		return "", fmt.Errorf("unsupported database driver %q", resolved)
+	}
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.HasPrefix(lower, "pgx5://"):
+		return trimmed, nil
+	case strings.HasPrefix(lower, "pgx://"):
+		return "pgx5://" + trimmed[len("pgx://"):], nil
+	case strings.HasPrefix(lower, "postgresql://"):
+		return "pgx5://" + trimmed[len("postgresql://"):], nil
+	case strings.HasPrefix(lower, "postgres://"):
+		return "pgx5://" + trimmed[len("postgres://"):], nil
+	default:
+		return "pgx5://" + trimmed, nil
+	}
+}
+
 // ValidateAction rejects unknown CLI actions before a database connection is
 // opened.
 func ValidateAction(action string) error {
@@ -35,9 +72,22 @@ func ValidateAction(action string) error {
 	return nil
 }
 
-// Open creates a migration runner backed by MySQL and local SQL files.
-func Open(mysqlDSN, migrationsPath string) (*migrate.Migrate, error) {
-	return migrate.New(FileSourceURL(migrationsPath), "mysql://"+mysqlDSN)
+// Open creates a PostgreSQL migration runner (pgx5://).
+func Open(dsn, migrationsPath string) (*migrate.Migrate, error) {
+	driver, err := config.DetectDatabaseDriver("", dsn)
+	if err != nil {
+		return nil, err
+	}
+	return OpenWithDriver(driver, dsn, migrationsPath)
+}
+
+// OpenWithDriver creates a migration runner backed by the explicit driver and local SQL files.
+func OpenWithDriver(driver, dsn, migrationsPath string) (*migrate.Migrate, error) {
+	dbURL, err := DatabaseURL(driver, dsn)
+	if err != nil {
+		return nil, err
+	}
+	return migrate.New(FileSourceURL(migrationsPath), dbURL)
 }
 
 // Run executes a supported migration action. ErrNoChange is treated as a

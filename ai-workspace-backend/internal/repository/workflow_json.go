@@ -11,7 +11,7 @@ import (
 
 var internalWorkflowRunSeq atomic.Uint64
 
-// JSON null preserves an unknown result; an empty SQL string is invalid MySQL JSON.
+// JSON null preserves an unknown result; an empty SQL string is invalid JSON.
 func workflowJSONDefault(value, fallback string) string {
 	if strings.TrimSpace(value) == "" {
 		return fallback

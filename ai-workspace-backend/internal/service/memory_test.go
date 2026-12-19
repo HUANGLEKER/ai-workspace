@@ -94,6 +94,10 @@ func TestMemoryServiceDisablesOwnedItemAndDeletesEmbedding(t *testing.T) {
 	if len(ai.calls) != 1 || ai.calls[0] != "/memory/delete" {
 		t.Fatalf("delete call mismatch: %#v", ai.calls)
 	}
+	body, ok := ai.lastRequest(t).Body.(map[string]any)
+	if !ok || body["memory_id"] != float64(item.ID) || body["user_id"] != float64(3) {
+		t.Fatalf("delete payload mismatch: %#v", ai.lastRequest(t).Body)
+	}
 }
 
 func TestMemoryServiceRejectsCrossUserAccess(t *testing.T) {

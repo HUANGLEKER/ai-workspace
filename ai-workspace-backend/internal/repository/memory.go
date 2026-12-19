@@ -55,7 +55,8 @@ func (r *memoryRepo) Page(userID int64, query MemoryQuery) (*common.PageResult[m
 	q := r.db.Model(&model.MemoryItem{}).Where("user_id = ?", userID)
 	if query.Keyword != "" {
 		like := "%" + query.Keyword + "%"
-		q = q.Where("title LIKE ? OR content LIKE ?", like, like)
+		op := likeOp(r.db)
+		q = q.Where("title "+op+" ? OR content "+op+" ?", like, like)
 	}
 	if query.MemoryType != "" {
 		q = q.Where("memory_type = ?", query.MemoryType)
@@ -71,7 +72,7 @@ func (r *memoryRepo) Page(userID int64, query MemoryQuery) (*common.PageResult[m
 		return nil, err
 	}
 	var list []model.MemoryItem
-	err := q.Order("create_time DESC").
+	err := q.Order("create_time DESC, id DESC").
 		Offset((query.PageNum - 1) * query.PageSize).
 		Limit(query.PageSize).
 		Find(&list).Error

@@ -149,7 +149,7 @@ func NewWorkflowRepository(db *gorm.DB) WorkflowRepository {
 }
 
 func (r *agentRepo) ListByUser(userID int64) ([]model.Agent, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *agentRepo) FindOwned(id, userID int64) (*model.Agent, error) {
 	return r.repo.FindOwned(id, userID, "Agent")
@@ -166,12 +166,12 @@ func (r *agentRepo) FinishStreamRun(id int64, output, status, errorMsg string) e
 func (r *promptRepo) ListByUser(userID int64, keyword, category string) ([]model.Prompt, error) {
 	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB {
 		if keyword != "" {
-			q = q.Where("title LIKE ?", "%"+keyword+"%")
+			q = q.Where("title "+likeOp(q)+" ?", "%"+keyword+"%")
 		}
 		if category != "" {
 			q = q.Where("category = ?", category)
 		}
-		return q.Order("create_time DESC")
+		return q.Order("create_time DESC, id DESC")
 	})
 }
 func (r *promptRepo) FindOwned(id, userID int64) (*model.Prompt, error) {
@@ -182,7 +182,7 @@ func (r *promptRepo) Save(p *model.Prompt) error   { return r.repo.Save(p) }
 func (r *promptRepo) DeleteByID(id int64) error    { return r.repo.DeleteByID(id) }
 
 func (r *toolRepo) ListByUser(userID int64) ([]model.Tool, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *toolRepo) DB() *gorm.DB { return r.repo.DB() }
 func (r *toolRepo) FindOwned(id, userID int64) (*model.Tool, error) {
@@ -204,7 +204,7 @@ func (r *toolRepo) ListEnabledByNames(userID int64, names []string) ([]model.Too
 }
 
 func (r *pluginRepo) ListByUser(userID int64) ([]model.Plugin, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *pluginRepo) CountToolsByPlugin(userID int64, pluginName string) (int64, error) {
 	var count int64
@@ -235,7 +235,7 @@ func (r *pluginRepo) CreateWithTools(plugin *model.Plugin, tools []model.Tool) e
 
 func (r *webhookRepo) DB() *gorm.DB { return r.db }
 func (r *webhookRepo) ListEndpoints(userID int64) ([]model.WebhookEndpoint, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *webhookRepo) FindEndpointOwned(id, userID int64) (*model.WebhookEndpoint, error) {
 	return r.repo.FindOwned(id, userID, "webhook endpoint")
@@ -271,7 +271,7 @@ func (r *webhookRepo) PageEvents(userID int64, page common.PageQuery) (*common.P
 		return nil, err
 	}
 	var list []model.WebhookEvent
-	err := q.Order("webhook_event.create_time DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
+	err := q.Order("webhook_event.create_time DESC, webhook_event.id DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +279,7 @@ func (r *webhookRepo) PageEvents(userID int64, page common.PageQuery) (*common.P
 }
 
 func (r *mcpRepo) ListByUser(userID int64) ([]model.McpServer, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *mcpRepo) FindOwned(id, userID int64) (*model.McpServer, error) {
 	return r.repo.FindOwned(id, userID, "mcp server")
@@ -294,7 +294,7 @@ func (r *mcpRepo) ListEnabledByNames(userID int64, names []string) ([]model.McpS
 }
 
 func (r *workflowRepo) ListByUser(userID int64) ([]model.Workflow, error) {
-	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC") })
+	return r.repo.List(userID, func(q *gorm.DB) *gorm.DB { return q.Order("create_time DESC, id DESC") })
 }
 func (r *workflowRepo) FindOwned(id, userID int64) (*model.Workflow, error) {
 	return r.repo.FindOwned(id, userID, "workflow")
@@ -340,7 +340,7 @@ func (r *workflowRepo) PageRuns(userID int64, page common.PageQuery) (*common.Pa
 		return nil, err
 	}
 	var list []model.WorkflowRun
-	err := q.Order("create_time DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
+	err := q.Order("create_time DESC, id DESC").Offset(page.Offset()).Limit(page.PageSize).Find(&list).Error
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +397,7 @@ func (r *workflowRepo) ListApprovals(userID int64, status string) ([]model.Workf
 		q = q.Where("workflow_approval.status = ?", status)
 	}
 	var list []model.WorkflowApproval
-	err := q.Order("workflow_approval.create_time DESC").Find(&list).Error
+	err := q.Order("workflow_approval.create_time DESC, workflow_approval.id DESC").Find(&list).Error
 	return list, err
 }
 

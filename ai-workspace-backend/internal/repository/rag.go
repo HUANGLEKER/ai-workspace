@@ -34,7 +34,7 @@ func (r *gormRagRepo) ListSessions(userID, kbID int64) ([]model.RagSession, erro
 	if kbID > 0 {
 		q = q.Where("kb_id = ?", kbID)
 	}
-	err := q.Order("create_time DESC").Find(&sessions).Error
+	err := q.Order("create_time DESC, id DESC").Find(&sessions).Error
 	return sessions, err
 }
 

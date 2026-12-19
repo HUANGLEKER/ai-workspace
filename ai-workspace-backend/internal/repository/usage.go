@@ -44,11 +44,14 @@ func NewUsageRepository(db *gorm.DB) UsageRepository {
 }
 
 func (r *gormUsageRepo) AggregateAssistantRows(start, end time.Time) ([]DailyUsageRow, error) {
+	if r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" {
+		start, end = start.UTC(), end.UTC()
+	}
 	var rows []DailyUsageRow
 	err := r.db.Raw(`
 		SELECT cs.user_id AS user_id,
 		       COALESCE(NULLIF(cs.model_name, ''), '(default)') AS model_name,
-		       SUM(cm.token_count) AS tokens,
+		       COALESCE(SUM(cm.token_count), 0) AS tokens,
 		       COUNT(*) AS msg_count
 		FROM chat_message cm
 		JOIN chat_session cs ON cs.id = cm.session_id
@@ -64,6 +67,12 @@ func (r *gormUsageRepo) AggregateAssistantRows(start, end time.Time) ([]DailyUsa
 
 func (r *gormUsageRepo) ReplaceDay(date string, rows []DailyUsageRow) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
+			// Serialize delete+insert per stat_date under READ COMMITTED.
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))", "usage_daily:"+date).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Where("stat_date = ?", date).Delete(&model.UsageDaily{}).Error; err != nil {
 			return err
 		}

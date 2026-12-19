@@ -1,1 +1,0 @@
--- No-op: 000002_observability.up.sql does not own schema objects.

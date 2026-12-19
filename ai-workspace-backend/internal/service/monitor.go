@@ -30,6 +30,7 @@ type MonitorService struct {
 	runtime  RuntimeHealthChecker
 	redis    *goredis.Client
 	database DatabasePinger
+	dbName   string
 }
 
 type DatabasePinger interface {
@@ -38,7 +39,15 @@ type DatabasePinger interface {
 
 // NewMonitorService 构造服务
 func NewMonitorService(runtime RuntimeHealthChecker, redisClient *goredis.Client, database DatabasePinger) *MonitorService {
-	return &MonitorService{runtime: runtime, redis: redisClient, database: database}
+	return &MonitorService{runtime: runtime, redis: redisClient, database: database, dbName: "Database"}
+}
+
+// WithDatabaseName sets the displayed database health check label (e.g., PostgreSQL).
+func (s *MonitorService) WithDatabaseName(name string) *MonitorService {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		s.dbName = trimmed
+	}
+	return s
 }
 
 // ServerInfo 服务器运行时指标快照
@@ -154,16 +163,20 @@ func (s *MonitorService) GetServiceHealth() []ServiceHealth {
 }
 
 func (s *MonitorService) checkDatabase() ServiceHealth {
+	name := s.dbName
+	if name == "" {
+		name = "Database"
+	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := s.database.PingContext(ctx)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
-		zap.L().Warn("MySQL 健康探测失败", zap.Error(err))
-		return ServiceHealth{Name: "MySQL", Status: "DOWN", Latency: latency, Message: "数据库连接不可用"}
+		zap.L().Warn("数据库健康探测失败", zap.String("driver", name), zap.Error(err))
+		return ServiceHealth{Name: name, Status: "DOWN", Latency: latency, Message: "数据库连接不可用"}
 	}
-	return ServiceHealth{Name: "MySQL", Status: "UP", Latency: latency}
+	return ServiceHealth{Name: name, Status: "UP", Latency: latency}
 }
 
 func (s *MonitorService) checkRuntime() ServiceHealth {

@@ -43,7 +43,7 @@ func NewAgentTeamRepository(db *gorm.DB) AgentTeamRepository {
 func (r *agentTeamRepo) ListTemplates(userID int64) ([]model.AgentTemplate, error) {
 	var list []model.AgentTemplate
 	err := r.db.Where("visibility IN ? OR create_by = ?", []string{model.AgentTemplateVisibilitySystem, model.AgentTemplateVisibilityPublic}, userID).
-		Order("visibility ASC, create_time DESC").
+		Order("visibility ASC, create_time DESC, id DESC").
 		Find(&list).Error
 	return list, err
 }
@@ -74,14 +74,14 @@ func (r *agentTeamRepo) PageTeams(userID int64, query AgentTeamQuery) (*common.P
 	}
 	q := r.db.Model(&model.AgentTeam{}).Scopes(OwnedScope[model.AgentTeam](userID))
 	if query.Keyword != "" {
-		q = q.Where("name LIKE ?", "%"+query.Keyword+"%")
+		q = q.Where("name "+likeOp(r.db)+" ?", "%"+query.Keyword+"%")
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, err
 	}
 	var list []model.AgentTeam
-	err := q.Order("create_time DESC").Offset((query.PageNum - 1) * query.PageSize).Limit(query.PageSize).Find(&list).Error
+	err := q.Order("create_time DESC, id DESC").Offset((query.PageNum - 1) * query.PageSize).Limit(query.PageSize).Find(&list).Error
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ func (r *gormJobRepo) PageJobs(pageNum, pageSize int, jobName string) (common.Pa
 	var jobs []model.SysJob
 	q := r.db.Model(&model.SysJob{})
 	if jobName != "" {
-		q = q.Where("job_name LIKE ?", "%"+jobName+"%")
+		q = q.Where("job_name "+likeOp(r.db)+" ?", "%"+jobName+"%")
 	}
 	return paginate(q, pageNum, pageSize, "id DESC", &jobs)
 }

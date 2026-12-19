@@ -1,5 +1,5 @@
 // Package captcha 封装登录滑块拼图验证：用 go-captcha 生成拼图，答案与一次性通行令牌存 Redis。
-// 不读 MySQL，仅依赖 pkg/redis。生成的图片以 base64 data URI 直接回前端。
+// 不读业务库，仅依赖 pkg/redis。生成的图片以 base64 data URI 直接回前端。
 package captcha
 
 import (

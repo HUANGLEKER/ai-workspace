@@ -1,2 +1,0 @@
--- Observability tables are part of the unpublished 000001 baseline.
--- Keep this migration as a no-op so existing version numbering remains stable.

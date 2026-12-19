@@ -762,9 +762,18 @@ func appendWorkflowRunEvent(tx *gorm.DB, runID int64, eventType string, payload 
 	if err != nil {
 		return nil, err
 	}
+	// PostgreSQL forbids FOR UPDATE with aggregate functions (SQLSTATE 0A000).
+	// Lock the parent workflow_run row first to serialize event sequencing.
+	var runRow struct{ ID int64 }
+	if err := tx.Model(&model.WorkflowRun{}).
+		Select("id").
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", runID).
+		Take(&runRow).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	var sequence int64
 	if err := tx.Unscoped().Model(&model.WorkflowRunEvent{}).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("run_id = ?", runID).
 		Select("COALESCE(MAX(sequence), 0)").Scan(&sequence).Error; err != nil {
 		return nil, err

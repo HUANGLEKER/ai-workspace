@@ -2,7 +2,7 @@
 //
 // P1-1 去全局化：service 不再在方法内直接引用 database.DB / fastapi.Client /
 // minio 包级函数，而是持有构造时注入的依赖。生产环境由 Init() 在 main 中统一
-// 组装（在 MySQL/FastAPI/MinIO 初始化完成之后调用）；测试中以 sqlite 内存库与
+// 组装（在 PostgreSQL/FastAPI/MinIO 初始化完成之后调用）；测试中以 sqlite 内存库与
 // 假实现构造，无需任何外部基础设施。
 //
 // 全部 12 个 service 均已注入化，由 Init() 统一组装。
@@ -101,6 +101,6 @@ func Init() {
 	UsageSvc = NewUsageService(db)
 	ObservabilitySvc = NewObservabilityService(db)
 	FileSvc = NewFileService(db, minioStore{})
-	MonitorSvc = NewMonitorService(fastapi.Client, redisPkg.Client, sqlDB)
+	MonitorSvc = NewMonitorService(fastapi.Client, redisPkg.Client, sqlDB).WithDatabaseName(database.DriverLabel())
 	EvalSvc = NewEvalService(db, fastapi.Client)
 }

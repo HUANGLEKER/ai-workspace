@@ -89,7 +89,8 @@ func (r *evalRepo) PageDataset(userID int64, query EvalDatasetQuery) (*common.Pa
 	q := r.db.Model(&model.EvalDataset{}).Where("create_by = ?", userID)
 	if query.Keyword != "" {
 		like := "%" + query.Keyword + "%"
-		q = q.Where("name LIKE ? OR description LIKE ?", like, like)
+		op := likeOp(r.db)
+		q = q.Where("name "+op+" ? OR description "+op+" ?", like, like)
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {

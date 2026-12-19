@@ -69,7 +69,7 @@ func (r *gormKBRepo) DB() *gorm.DB { return r.db }
 
 func (r *gormKBRepo) ListByUser(userID int64) ([]model.KbKnowledgeBase, error) {
 	var kbs []model.KbKnowledgeBase
-	err := r.db.Scopes(OwnedScope[model.KbKnowledgeBase](userID)).Order("create_time DESC").Find(&kbs).Error
+	err := r.db.Scopes(OwnedScope[model.KbKnowledgeBase](userID)).Order("create_time DESC, id DESC").Find(&kbs).Error
 	return kbs, err
 }
 
@@ -124,7 +124,7 @@ func (r *gormKBRepo) FindKBOwned(id, userID int64) (*model.KbKnowledgeBase, erro
 func (r *gormKBRepo) PageDocuments(kbID int64, pageNum, pageSize int) (common.PageResult[model.KbDocument], error) {
 	var docs []model.KbDocument
 	q := r.db.Model(&model.KbDocument{}).Where("kb_id = ?", kbID)
-	return paginate(q, pageNum, pageSize, "create_time DESC", &docs)
+	return paginate(q, pageNum, pageSize, "create_time DESC, id DESC", &docs)
 }
 
 func (r *gormKBRepo) CreateDocument(doc *model.KbDocument) error {

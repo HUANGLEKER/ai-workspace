@@ -141,20 +141,24 @@ func (r *gormObservabilityRepo) SummaryBuckets(userID int64, q ObservabilitySumm
 	base := r.applySummaryDateFilters(r.db.Model(&model.LLMCallLog{}).Where("user_id = ?", userID), q)
 	var rows []CostSummaryBucket
 	groupColumn := "date"
+	effectiveGroup := groupExpr
+	if kind == "date" && r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" {
+		effectiveGroup = "TO_CHAR(create_time AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+	}
 	if kind == "model" {
 		groupColumn = "model_name"
 	}
 	if kind == "module" {
 		groupColumn = "module"
 	}
-	selects := groupExpr + ` AS ` + groupColumn + `,
+	selects := effectiveGroup + ` AS ` + groupColumn + `,
 		COUNT(*) AS total_calls,
  SUM(CASE WHEN total_tokens IS NULL OR cost IS NULL THEN 1 ELSE 0 END) AS unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(COALESCE(total_tokens, COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0))), 0) AS total_tokens,
 		COALESCE(SUM(cost), 0) AS total_cost,
 		COALESCE(AVG(latency_ms), 0) AS avg_latency`
-	err := base.Select(selects).Group(groupExpr).Order(groupExpr).Scan(&rows).Error
+	err := base.Select(selects).Group(effectiveGroup).Order(effectiveGroup).Scan(&rows).Error
 	return rows, err
 }
 
@@ -214,19 +218,36 @@ func (r *gormObservabilityRepo) applyCallFilters(db *gorm.DB, q ObservabilityCal
 }
 
 func (r *gormObservabilityRepo) applySummaryDateFilters(db *gorm.DB, q ObservabilitySummaryQuery) *gorm.DB {
+	isPG := db.Dialector != nil && db.Dialector.Name() == "postgres"
 	if q.From != "" {
 		if bound, err := time.Parse(time.RFC3339Nano, q.From); err == nil {
-			db = db.Where("create_time >= ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+			if isPG {
+				db = db.Where("create_time >= ?", bound.UTC())
+			} else {
+				db = db.Where("create_time >= ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+			}
 		} else {
-			db = db.Where("date(create_time) >= ?", q.From)
+			if isPG {
+				db = db.Where("date(create_time AT TIME ZONE 'UTC') >= ?", q.From)
+			} else {
+				db = db.Where("date(create_time) >= ?", q.From)
+			}
 		}
 	}
 	if q.To != "" {
 		if bound, err := time.Parse(time.RFC3339Nano, q.To); err == nil {
 			// Timestamp upper bounds are exclusive; legacy calendar dates are inclusive.
-			db = db.Where("create_time < ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+			if isPG {
+				db = db.Where("create_time < ?", bound.UTC())
+			} else {
+				db = db.Where("create_time < ?", bound.In(time.Local).Format("2006-01-02 15:04:05.999999"))
+			}
 		} else {
-			db = db.Where("date(create_time) <= ?", q.To)
+			if isPG {
+				db = db.Where("date(create_time AT TIME ZONE 'UTC') <= ?", q.To)
+			} else {
+				db = db.Where("date(create_time) <= ?", q.To)
+			}
 		}
 	}
 	return db

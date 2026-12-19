@@ -6,8 +6,9 @@ server:
   trusted_proxies: []
 
 database:
+  driver: "postgres"  # PostgreSQL 18 (core_app)
   dsn: ""
-  max_open_conns: 100
+  max_open_conns: 25
   max_idle_conns: 10
   conn_max_lifetime: 3600
 

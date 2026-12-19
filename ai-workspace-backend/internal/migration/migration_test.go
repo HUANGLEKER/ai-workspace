@@ -11,13 +11,13 @@ import (
 )
 
 var (
-	createTablePattern = regexp.MustCompile(`(?i)CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+` + "`?" + `([a-zA-Z0-9_]+)` + "`?" + `\s*\(`)
-	dropTablePattern   = regexp.MustCompile(`(?i)DROP\s+TABLE(?:\s+IF\s+EXISTS)?\s+` + "`?" + `([a-zA-Z0-9_]+)` + "`?" + `\s*;`)
+	createTablePattern = regexp.MustCompile(`(?i)CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([a-zA-Z0-9_]+)\s*\(`)
+	dropTablePattern   = regexp.MustCompile(`(?i)DROP\s+TABLE(?:\s+IF\s+EXISTS)?\s+([a-zA-Z0-9_]+)\s*;`)
 )
 
 func TestFileSourceURLUsesSlashPath(t *testing.T) {
-	got := FileSourceURL(filepath.Join("db", "migrations"))
-	want := "file://db/migrations"
+	got := FileSourceURL(filepath.Join("db", "migrations_postgres"))
+	want := "file://db/migrations_postgres"
 	if got != want {
 		t.Fatalf("FileSourceURL() = %q, want %q", got, want)
 	}
@@ -37,225 +37,131 @@ func TestValidateActionAcceptsSupportedActions(t *testing.T) {
 	}
 }
 
-func TestSeedSQLResetsClientEncodingToUTF8MB4(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller() failed")
+func TestDatabaseURLAndDefaultPath(t *testing.T) {
+	cases := []struct {
+		driver  string
+		dsn     string
+		wantURL string
+	}{
+		{"postgres", "postgres://core_migrator:pw@postgres:5432/workspace_core?sslmode=disable&search_path=core", "pgx5://core_migrator:pw@postgres:5432/workspace_core?sslmode=disable&search_path=core"},
+		{"postgres", "postgresql://core_migrator:pw@postgres:5432/workspace_core", "pgx5://core_migrator:pw@postgres:5432/workspace_core"},
+		{"", "pgx5://core_migrator:pw@postgres:5432/workspace_core", "pgx5://core_migrator:pw@postgres:5432/workspace_core"},
+		{"", "pgx://core_migrator:pw@postgres:5432/workspace_core", "pgx5://core_migrator:pw@postgres:5432/workspace_core"},
 	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
-	paths := []string{
-		filepath.Join(repoRoot, "database", "sql", "init.sql"),
-		filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql"),
+	for _, tc := range cases {
+		got, err := DatabaseURL(tc.driver, tc.dsn)
+		if err != nil {
+			t.Fatalf("DatabaseURL(%q, %q) error: %v", tc.driver, tc.dsn, err)
+		}
+		if got != tc.wantURL {
+			t.Fatalf("DatabaseURL(%q, %q) = %q, want %q", tc.driver, tc.dsn, got, tc.wantURL)
+		}
 	}
-
-	for _, path := range paths {
-		t.Run(filepath.Base(filepath.Dir(path))+"/"+filepath.Base(path), func(t *testing.T) {
-			content, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read %s: %v", path, err)
-			}
-			sql := string(content)
-			seedIndex := strings.LastIndex(sql, "种子数据 ─")
-			if seedIndex < 0 {
-				t.Fatalf("%s does not contain the seed data marker", path)
-			}
-			prefix := sql[:seedIndex]
-			setNamesIndex := strings.LastIndex(prefix, "SET NAMES utf8mb4")
-			restoreIndex := strings.LastIndex(prefix, "SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT")
-			if setNamesIndex < 0 || setNamesIndex < restoreIndex {
-				t.Fatalf("%s must execute SET NAMES utf8mb4 after restoring the dump client charset and before inserting UTF-8 seed data", path)
+	if _, err := DatabaseURL("postgres", ""); err == nil {
+		t.Fatal("DatabaseURL must reject empty DSN")
+	}
+	for _, tc := range []struct {
+		name   string
+		driver string
+		dsn    string
+	}{
+		{"mysql driver", "mysql", "root:pw@tcp(localhost:3306)/ai_workspace?parseTime=True"},
+		{"mysql scheme", "", "mysql://root:pw@localhost:3306/ai_workspace"},
+		{"mysql tcp dsn", "", "root:pw@tcp(localhost:3306)/ai_workspace?parseTime=True"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := DatabaseURL(tc.driver, tc.dsn); err == nil {
+				t.Fatalf("DatabaseURL(%q, %q) = %q, want error", tc.driver, tc.dsn, got)
 			}
 		})
 	}
-}
-
-func TestMigrationTableOwnershipIsUnique(t *testing.T) {
-	repoRoot := migrationRepoRoot(t)
-	paths, err := filepath.Glob(filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "*.up.sql"))
-	if err != nil {
-		t.Fatalf("glob migrations: %v", err)
+	if got := DefaultMigrationsPath("postgres"); got != "migrations_postgres" {
+		t.Fatalf("DefaultMigrationsPath(postgres) = %q", got)
 	}
-	owners := make(map[string][]string)
-	for _, path := range paths {
-		for table := range tableNames(t, path, createTablePattern) {
-			owners[table] = append(owners[table], filepath.Base(path))
-		}
-	}
-	var duplicates []string
-	for table, files := range owners {
-		if len(files) > 1 {
-			duplicates = append(duplicates, table+"="+strings.Join(files, ","))
-		}
-	}
-	sort.Strings(duplicates)
-	if len(duplicates) != 0 {
-		t.Fatalf("tables have multiple migration owners: %s", strings.Join(duplicates, "; "))
+	if got := DefaultMigrationsPath(""); got != "migrations_postgres" {
+		t.Fatalf("DefaultMigrationsPath(\"\") = %q", got)
 	}
 }
 
-func TestInitialMigrationDownDropsEveryInitialTable(t *testing.T) {
-	repoRoot := migrationRepoRoot(t)
-	upPath := filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql")
-	downPath := filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.down.sql")
-	created := tableNames(t, upPath, createTablePattern)
-	dropped := tableNames(t, downPath, dropTablePattern)
+func TestPostgresBaselineParity(t *testing.T) {
+	root := migrationRepoRoot(t)
+	pgUpPath := filepath.Join(root, "ai-workspace-backend", "migrations_postgres", "000001_init_core.up.sql")
+	pgDownPath := filepath.Join(root, "ai-workspace-backend", "migrations_postgres", "000001_init_core.down.sql")
+	pgInitPath := filepath.Join(root, "database", "sql", "init_postgres.sql")
+
+	pgUpTables := tableNames(t, pgUpPath, createTablePattern)
+	pgDownTables := tableNames(t, pgDownPath, dropTablePattern)
+	pgInitTables := tableNames(t, pgInitPath, createTablePattern)
+
+	if len(pgUpTables) != 48 || len(pgDownTables) != 48 || len(pgInitTables) != 48 {
+		t.Fatalf("table counts mismatch: pg_up=%d pg_down=%d pg_init=%d (want 48 each)", len(pgUpTables), len(pgDownTables), len(pgInitTables))
+	}
 	var missing []string
-	for table := range created {
-		if _, ok := dropped[table]; !ok {
-			missing = append(missing, table)
+	for table := range pgUpTables {
+		if _, ok := pgDownTables[table]; !ok {
+			missing = append(missing, "down:"+table)
+		}
+		if _, ok := pgInitTables[table]; !ok {
+			missing = append(missing, "init:"+table)
+		}
+	}
+	for table := range pgInitTables {
+		if _, ok := pgUpTables[table]; !ok {
+			missing = append(missing, "up:"+table)
 		}
 	}
 	sort.Strings(missing)
-	if len(missing) != 0 {
-		t.Fatalf("initial down migration does not drop: %s", strings.Join(missing, ", "))
+	if len(missing) > 0 {
+		t.Fatalf("PostgreSQL baseline table mismatch: %s", strings.Join(missing, ", "))
 	}
-}
 
-func TestKBLifecycleLeaseColumnsBelongToLifecycleTable(t *testing.T) {
-	repoRoot := migrationRepoRoot(t)
-	paths := []string{
-		filepath.Join(repoRoot, "ai-workspace-backend", "migrations", "000001_init.up.sql"),
-		filepath.Join(repoRoot, "database", "sql", "init.sql"),
+	pgUpBytes, err := os.ReadFile(pgUpPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", pgUpPath, err)
 	}
-	for _, path := range paths {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+	pgUp := string(pgUpBytes)
+	idxMatches := regexp.MustCompile(`(?im)^CREATE\s+INDEX\s+([a-z0-9_]+)\s+ON\s+`).FindAllStringSubmatch(pgUp, -1)
+	seen := make(map[string]bool, len(idxMatches))
+	for _, m := range idxMatches {
+		if seen[m[1]] {
+			t.Fatalf("duplicate PostgreSQL index name %q", m[1])
 		}
-		sql := string(content)
-		lifecycle := regexp.MustCompile("(?is)CREATE TABLE `kb_lifecycle_task` \\(.*?\\) ENGINE").FindString(sql)
-		agentRun := regexp.MustCompile("(?is)CREATE TABLE `agent_stream_run` \\(.*?\\) ENGINE").FindString(sql)
-		if !strings.Contains(lifecycle, "`lease_owner`") || !strings.Contains(lifecycle, "`lease_until`") {
-			t.Fatalf("%s: lifecycle lease columns missing from kb_lifecycle_task", path)
-		}
-		if strings.Contains(agentRun, "`lease_owner`") || strings.Contains(agentRun, "`lease_until`") {
-			t.Fatalf("%s: lifecycle lease columns leaked into agent_stream_run", path)
-		}
+		seen[m[1]] = true
 	}
-}
-
-func TestKBActiveVersionMigrationAndInitSQLStayAligned(t *testing.T) {
-	root := migrationRepoRoot(t)
-	upPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.up.sql")
-	downPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000013_kb_document_active_version.down.sql")
-	initPath := filepath.Join(root, "database", "sql", "init.sql")
-
-	up, err := os.ReadFile(upPath)
-	if err != nil {
-		t.Fatalf("read active-version up migration: %v", err)
-	}
-	down, err := os.ReadFile(downPath)
-	if err != nil {
-		t.Fatalf("read active-version down migration: %v", err)
-	}
-	initSQL, err := os.ReadFile(initPath)
-	if err != nil {
-		t.Fatalf("read init.sql: %v", err)
-	}
-
-	requiredUp := []string{
-		"ADD COLUMN `active_version` bigint NOT NULL DEFAULT 0",
-		"SET `active_version` = `indexed_version`",
-		"WHERE `indexed_version` > 0",
-		"SET `active_version` = 1",
-		"`status` = 'DONE'",
-		"`indexed_version` = 0",
-	}
-	for _, fragment := range requiredUp {
-		if !strings.Contains(string(up), fragment) {
-			t.Fatalf("up migration missing %q", fragment)
-		}
-	}
-	if !strings.Contains(string(down), "DROP COLUMN `active_version`") {
-		t.Fatal("down migration must drop active_version")
-	}
-	documentDDL := regexp.MustCompile("(?is)CREATE TABLE `kb_document` \\(.*?\\) ENGINE").FindString(string(initSQL))
-	if !strings.Contains(documentDDL, "`active_version` bigint NOT NULL DEFAULT '0'") &&
-		!strings.Contains(documentDDL, "`active_version` bigint NOT NULL DEFAULT 0") {
-		t.Fatal("init.sql kb_document must define active_version default 0")
-	}
-}
-
-func TestWorkflowReliableRunMigrationAndInitSQLStayAligned(t *testing.T) {
-	root := migrationRepoRoot(t)
-	upPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000014_workflow_reliable_run.up.sql")
-	downPath := filepath.Join(root, "ai-workspace-backend", "migrations", "000014_workflow_reliable_run.down.sql")
-	initPath := filepath.Join(root, "database", "sql", "init.sql")
-
-	up, err := os.ReadFile(upPath)
-	if err != nil {
-		t.Fatalf("read workflow reliable-run up migration: %v", err)
-	}
-	down, err := os.ReadFile(downPath)
-	if err != nil {
-		t.Fatalf("read workflow reliable-run down migration: %v", err)
-	}
-	initSQL, err := os.ReadFile(initPath)
-	if err != nil {
-		t.Fatalf("read init.sql: %v", err)
-	}
-
-	requiredUp := []string{
-		"ADD COLUMN `idempotency_key`",
-		"ADD COLUMN `request_hash`",
-		"ADD COLUMN `definition_snapshot`",
-		"ADD COLUMN `definition_hash`",
-		"ADD COLUMN `generation`",
-		"ADD COLUMN `checkpoint`",
-		"ADD COLUMN `dispatch_status`",
-		"ADD COLUMN `error_code`",
-		"ADD COLUMN `wake_at`",
-		"CREATE TABLE `workflow_run_event`",
-		"UNIQUE KEY `uk_workflow_run_idempotency` (`user_id`,`workflow_id`,`idempotency_key`,`deleted`)",
-		"UNIQUE KEY `uk_workflow_run_event_sequence` (`run_id`,`sequence`)",
-		"UNIQUE KEY `uk_workflow_run_step_attempt` (`run_id`,`node_id`,`attempt`,`deleted`)",
-		"UNIQUE KEY `uk_workflow_approval_node` (`run_id`,`node_id`,`deleted`)",
-		"SET `status` = 'SUCCEEDED'",
-		"SET `status` = 'CANCELLED'",
-		"SET `status` = 'UNKNOWN'",
-		"`error_code` = 'LEGACY_STATE_UNKNOWN'",
-	}
-	for _, fragment := range requiredUp {
-		if !strings.Contains(string(up), fragment) {
-			t.Fatalf("up migration missing %q", fragment)
-		}
-	}
-	if strings.Contains(string(down), "DROP TABLE `workflow_run_event`") {
-		t.Fatal("down migration must preserve workflow_run_event data")
-	}
-	if !strings.Contains(string(down), "RENAME TABLE `workflow_run_event` TO `workflow_run_event_p0_2_archive`") {
-		t.Fatal("down migration must archive workflow_run_event")
-	}
-
-	init := string(initSQL)
-	for table, fragments := range map[string][]string{
-		"workflow_run": {
-			"`idempotency_key`", "`request_hash`", "`definition_snapshot`", "`definition_hash`",
-			"`generation`", "`checkpoint`", "`dispatch_status`", "`error_code`", "`wake_at`",
-			"UNIQUE KEY `uk_workflow_run_idempotency` (`user_id`,`workflow_id`,`idempotency_key`,`deleted`)",
-		},
-		"workflow_run_step": {
-			"`attempt`", "`input_hash`", "`action_key`", "`capability`", "`side_effect_status`",
-			"`operation_id`", "`fencing_token`",
-			"UNIQUE KEY `uk_workflow_run_step_attempt` (`run_id`,`node_id`,`attempt`,`deleted`)",
-		},
-		"workflow_approval": {
-			"UNIQUE KEY `uk_workflow_approval_node` (`run_id`,`node_id`,`deleted`)",
-		},
-		"workflow_run_event": {
-			"`run_id`", "`sequence`", "`event_type`", "`payload`",
-			"UNIQUE KEY `uk_workflow_run_event_sequence` (`run_id`,`sequence`)",
-		},
+	for _, fragment := range []string{
+		"reply_to_message_id BIGINT",
+		"prompt_tokens BIGINT DEFAULT NULL",
+		"cost NUMERIC(12,6) DEFAULT NULL",
+		"pinned BOOLEAN NOT NULL DEFAULT FALSE",
+		"favorite BOOLEAN NOT NULL DEFAULT FALSE",
+		"payload TEXT NOT NULL",
+		"active_version BIGINT NOT NULL DEFAULT 0",
+		"CONSTRAINT uk_async_operation_idempotency_deleted UNIQUE (idempotency_key, deleted)",
+		"CONSTRAINT uk_workflow_run_idempotency UNIQUE (user_id, workflow_id, idempotency_key, deleted)",
+		"CONSTRAINT uk_webhook_event_id UNIQUE (endpoint_id, event_id)",
+		"CONSTRAINT uk_workflow_run_event_sequence UNIQUE (run_id, sequence)",
+		"CONSTRAINT uk_workflow_run_step_attempt UNIQUE (run_id, node_id, attempt, deleted)",
+		"CONSTRAINT uk_workflow_approval_node UNIQUE (run_id, node_id, deleted)",
+		"CONSTRAINT uk_usage_daily_user_date_model UNIQUE (user_id, stat_date, model_name)",
+		"pg_get_serial_sequence('sys_user', 'id')",
 	} {
-		ddl := regexp.MustCompile("(?is)CREATE TABLE `" + table + "` \\(.*?\\) ENGINE").FindString(init)
-		if ddl == "" {
-			t.Fatalf("init.sql missing %s table", table)
+		if !strings.Contains(pgUp, fragment) {
+			t.Fatalf("migrations_postgres up missing %q", fragment)
 		}
-		for _, fragment := range fragments {
-			if !strings.Contains(ddl, fragment) {
-				t.Fatalf("init.sql %s missing %q", table, fragment)
-			}
-		}
+	}
+
+	pgInitBytes, err := os.ReadFile(pgInitPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", pgInitPath, err)
+	}
+	pgInit := string(pgInitBytes)
+	lifecycle := regexp.MustCompile(`(?is)CREATE TABLE kb_lifecycle_task\s*\(.*?\);`).FindString(pgInit)
+	agentRun := regexp.MustCompile(`(?is)CREATE TABLE agent_stream_run\s*\(.*?\);`).FindString(pgInit)
+	if !strings.Contains(lifecycle, "lease_owner") || !strings.Contains(lifecycle, "lease_until") {
+		t.Fatal("init_postgres.sql: lifecycle lease columns missing from kb_lifecycle_task")
+	}
+	if strings.Contains(agentRun, "lease_owner") || strings.Contains(agentRun, "lease_until") {
+		t.Fatal("init_postgres.sql: lifecycle lease columns leaked into agent_stream_run")
 	}
 }
 

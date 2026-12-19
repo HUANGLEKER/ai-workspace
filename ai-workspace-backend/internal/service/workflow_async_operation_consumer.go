@@ -311,7 +311,7 @@ type workflowRuntimeRequest struct {
 }
 
 func workflowRuntimeRequestFrom(run *model.WorkflowRun, op *model.AsyncOperation) workflowRuntimeRequest {
-	// MySQL JSON normalizes whitespace and object key ordering on storage.
+	// JSONB normalizes whitespace and object key ordering on storage.
 	// Restore the same canonical bytes used at creation without replacing the
 	// persisted hash, so a changed definition still fails Runtime validation.
 	snapshot := run.DefinitionSnapshot

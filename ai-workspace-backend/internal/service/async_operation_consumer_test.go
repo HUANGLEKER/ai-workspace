@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/repository"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -540,5 +541,35 @@ func TestKBAsyncOperationConsumerStopReturnsAfterCancellation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Stop must return after context cancellation")
+	}
+}
+
+func TestClassifyAndRetryableDatabaseErrors(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		wantClass DatabaseErrorClass
+		wantRetry bool
+	}{
+		{"pg unique 23505", &pgconn.PgError{Code: "23505"}, DBErrorUniqueViolation, false},
+		{"pg fk 23503", &pgconn.PgError{Code: "23503"}, DBErrorConstraint, false},
+		{"pg check 23514", &pgconn.PgError{Code: "23514"}, DBErrorConstraint, false},
+		{"pg serialization 40001", &pgconn.PgError{Code: "40001"}, DBErrorRetryableTx, true},
+		{"pg deadlock 40P01", &pgconn.PgError{Code: "40P01"}, DBErrorRetryableTx, true},
+		{"pg lock_not_available 55P03", &pgconn.PgError{Code: "55P03"}, DBErrorLockUnavailable, true},
+		{"pg query_canceled 57014", &pgconn.PgError{Code: "57014"}, DBErrorCancelled, false},
+		{"pg connection_failure 08006", &pgconn.PgError{Code: "08006"}, DBErrorConnection, true},
+		{"pg connection_does_not_exist 08003", &pgconn.PgError{Code: "08003"}, DBErrorConnection, true},
+		{"unknown", errors.New("boom"), DBErrorUnknown, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ClassifyDatabaseError(tc.err); got != tc.wantClass {
+				t.Fatalf("ClassifyDatabaseError = %q, want %q", got, tc.wantClass)
+			}
+			if got := isRetryableDatabaseError(tc.err); got != tc.wantRetry {
+				t.Fatalf("isRetryableDatabaseError = %v, want %v", got, tc.wantRetry)
+			}
+		})
 	}
 }

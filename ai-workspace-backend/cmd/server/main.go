@@ -1,5 +1,5 @@
 // main.go 是 AI Workspace Go 后端的启动入口。
-// 按依赖顺序初始化：配置 → 日志 → MySQL → Redis → MinIO → FastAPI → 调度器 → HTTP 服务器。
+// 按依赖顺序初始化：配置 → 日志 → PostgreSQL → Redis → MinIO → FastAPI → 调度器 → HTTP 服务器。
 package main
 
 import (
@@ -132,11 +132,11 @@ func main() {
 		zap.L().Fatal("初始化加密失败", zap.Error(err))
 	}
 
-	// ── 3. 初始化 MySQL ──────────────────────────────────────────────
+	// ── 3. 初始化数据库（PostgreSQL）─────────────────────────────────
 	if err := database.Init(config.Global.Database); err != nil {
-		zap.L().Fatal("初始化 MySQL 失败", zap.Error(err))
+		zap.L().Fatal("初始化数据库失败", zap.String("driver", config.Global.Database.Driver), zap.Error(err))
 	}
-	zap.L().Info("MySQL 连接成功")
+	zap.L().Info("数据库连接成功", zap.String("driver", database.DriverLabel()))
 
 	// ── 4. 初始化 Redis ──────────────────────────────────────────────
 	if err := redisPkg.Init(config.Global.Redis); err != nil {
@@ -156,7 +156,7 @@ func main() {
 	}
 	zap.L().Info("FastAPI 客户端已初始化", zap.String("baseURL", config.Global.FastAPI.BaseURL))
 
-	// ── 6.2 组装注入化的 service 单例（依赖 MySQL/FastAPI/MinIO 均已就绪）──
+	// ── 6.2 组装注入化的 service 单例（依赖 PostgreSQL/FastAPI/MinIO 均已就绪）──
 	service.Init()
 	middleware.SetAuthStateProvider(userAuthStateProvider{service: service.UserSvc})
 
@@ -176,7 +176,7 @@ func main() {
 	scheduler.Registry.Register("sampleJob", &scheduler.SampleJobHandler{})
 	// 每日 token 用量聚合（P2-2）：cron 排程见 sys_job（invoke_target=usageDailyJob）
 	scheduler.Registry.Register("usageDailyJob", &service.UsageJobHandler{})
-	// 嵌入对账自愈：把卡死在 PROCESSING 的文档收敛为 FAILED，修复 MySQL 与向量库的状态漂移
+	// 嵌入对账自愈：把卡死在 PROCESSING 的文档收敛为 FAILED，修复 PostgreSQL 与向量库的状态漂移
 	// （invoke_target=embeddingReconcileJob，建议 cron 每 10 分钟）
 	scheduler.Registry.Register("embeddingReconcileJob", &service.EmbeddingReconcileHandler{})
 	// 注入日志回调，解耦调度器与服务层（避免循环导入）

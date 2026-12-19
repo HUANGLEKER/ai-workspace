@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 
@@ -78,6 +77,7 @@ type ServerConfig struct {
 }
 
 type DatabaseConfig struct {
+	Driver          string `mapstructure:"driver"`
 	DSN             string `mapstructure:"dsn"`
 	MaxOpenConns    int    `mapstructure:"max_open_conns"`
 	MaxIdleConns    int    `mapstructure:"max_idle_conns"`
@@ -154,7 +154,12 @@ func Load(cfgFile string) error {
 	if err := viper.Unmarshal(Global); err != nil {
 		return fmt.Errorf("unmarshal config: %w", err)
 	}
-	Global.Database.DSN = NormalizeMySQLDSN(Global.Database.DSN)
+	driver, err := DetectDatabaseDriver(Global.Database.Driver, Global.Database.DSN)
+	if err != nil {
+		return err
+	}
+	Global.Database.Driver = driver
+	ApplyPostgresPoolDefaults(&Global.Database)
 	return Global.Validate()
 }
 
@@ -194,21 +199,37 @@ func (c FastAPITLSConfig) Validate() error {
 	return nil
 }
 
-func NormalizeMySQLDSN(dsn string) string {
-	if dsn == "" || strings.Contains(dsn, "charset=") {
-		return dsn
+// DetectDatabaseDriver validates and normalizes the database driver (PostgreSQL only).
+func DetectDatabaseDriver(driver, dsn string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "", "postgres", "postgresql", "pgx", "pgx5":
+	default:
+		return "", fmt.Errorf("unsupported database driver %q (only postgres is supported)", driver)
 	}
+	lowerDSN := strings.ToLower(strings.TrimSpace(dsn))
+	if lowerDSN != "" {
+		if strings.HasPrefix(lowerDSN, "postgres://") ||
+			strings.HasPrefix(lowerDSN, "postgresql://") ||
+			strings.HasPrefix(lowerDSN, "pgx5://") ||
+			strings.HasPrefix(lowerDSN, "pgx://") {
+			return "postgres", nil
+		}
+		if strings.Contains(lowerDSN, "://") || strings.Contains(lowerDSN, "@tcp(") {
+			return "", fmt.Errorf("unsupported database DSN (only PostgreSQL is supported)")
+		}
+	}
+	return "postgres", nil
+}
 
-	queryStart := strings.IndexByte(dsn, '?')
-	if queryStart == -1 {
-		return dsn + "?charset=utf8mb4"
+// ApplyPostgresPoolDefaults applies recommended initial PG18 pool settings when unset.
+func ApplyPostgresPoolDefaults(cfg *DatabaseConfig) {
+	if cfg.MaxOpenConns <= 0 {
+		cfg.MaxOpenConns = 25
 	}
-
-	base := dsn[:queryStart]
-	values, err := url.ParseQuery(dsn[queryStart+1:])
-	if err != nil {
-		return dsn
+	if cfg.MaxIdleConns <= 0 {
+		cfg.MaxIdleConns = 10
 	}
-	values.Set("charset", "utf8mb4")
-	return base + "?" + values.Encode()
+	if cfg.ConnMaxLifetime <= 0 {
+		cfg.ConnMaxLifetime = 3600
+	}
 }

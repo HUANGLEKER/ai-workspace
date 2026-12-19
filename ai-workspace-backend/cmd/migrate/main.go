@@ -11,7 +11,7 @@ import (
 
 func main() {
 	cfgFile := flag.String("config", "config.yaml", "配置文件路径")
-	path := flag.String("path", "migrations", "migration SQL 文件目录")
+	path := flag.String("path", "", "migration SQL 文件目录（留空默认使用 migrations_postgres）")
 	action := flag.String("action", "up", "执行动作：up/down/steps/force/version")
 	steps := flag.Int("steps", 0, "action=steps 时前进或回退的步数，例如 1 或 -1")
 	version := flag.Int("version", 0, "action=force 时强制设置的版本号")
@@ -30,7 +30,11 @@ func main() {
 		exitErr(fmt.Errorf("load config: %w", err))
 	}
 
-	runner, err := migrationpkg.Open(config.Global.Database.DSN, *path)
+	migrationsPath := *path
+	if migrationsPath == "" {
+		migrationsPath = migrationpkg.DefaultMigrationsPath(config.Global.Database.Driver)
+	}
+	runner, err := migrationpkg.OpenWithDriver(config.Global.Database.Driver, config.Global.Database.DSN, migrationsPath)
 	if err != nil {
 		exitErr(fmt.Errorf("open migration runner: %w", err))
 	}
