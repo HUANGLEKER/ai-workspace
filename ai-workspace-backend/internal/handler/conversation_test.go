@@ -201,12 +201,18 @@ func TestConversationRegenerateRollsBackWhenCancelledInsideTransaction(t *testin
 			t.Fatalf("cancelled regeneration must not emit message_ids: %s", w.Body.String())
 		}
 		if rag {
-			history, _ := service.RagSvc.ListMessages(sid)
+			history, err := service.RagSvc.ListMessages(sid)
+			if err != nil {
+				t.Fatalf("list rag history: %v", err)
+			}
 			if len(history) != 2 || history[1].Content != "old answer" {
 				t.Fatalf("rag history was overwritten despite tx cancel: %+v", history)
 			}
 		} else {
-			history, _ := service.ChatSvc.ListMessages(sid)
+			history, err := service.ChatSvc.ListMessages(sid)
+			if err != nil {
+				t.Fatalf("list chat history: %v", err)
+			}
 			if len(history) != 2 || history[1].Content != "old answer" {
 				t.Fatalf("chat history was overwritten despite tx cancel: %+v", history)
 			}
