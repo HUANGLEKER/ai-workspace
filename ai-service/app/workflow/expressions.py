@@ -44,7 +44,7 @@ def evaluate(expression, variables):
             left = visit(node.left)
             for op, rhs in zip(node.ops, node.comparators):
                 right = visit(rhs)
-                fn = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge, ast.In: lambda a,b:a in b, ast.NotIn: lambda a,b:a not in b}.get(type(op))
+                fn = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge, ast.Is: operator.is_, ast.IsNot: operator.is_not, ast.In: lambda a,b:a in b, ast.NotIn: lambda a,b:a not in b}.get(type(op))
                 if not fn or not fn(left, right): return False
                 left = right
             return True

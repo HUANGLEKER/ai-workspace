@@ -234,7 +234,8 @@ func RAGChat(c *gin.Context) {
 	}
 	// 配额与实际调用均使用持久化会话绑定模型，禁止客户端伪造模型切换限流桶。
 	req.Model = sess.ModelName
-	if err := service.ChatSvc.RequireEnabledModel(req.Model); err != nil {
+	resolvedModel, err := service.ChatSvc.ResolveEnabledModel(req.Model)
+	if err != nil {
 		handleBizError(c, err)
 		return
 	}
@@ -277,15 +278,11 @@ func RAGChat(c *gin.Context) {
 	}
 	if req.Model != "" {
 		body["model"] = req.Model
-		if cfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model)); cfg != nil {
-			body["llm_config"] = cfg
+		if resolvedModel.LLMConfig != nil {
+			body["llm_config"] = resolvedModel.LLMConfig
 		}
 	}
-	modelCfg := service.ChatSvc.GetModelConfigByName(req.Model)
-	provider := ""
-	if modelCfg != nil {
-		provider = modelCfg.Provider
-	}
+	provider := resolvedModel.Provider
 
 	prepareSSE(c)
 	c.Header("Connection", "keep-alive")
@@ -296,18 +293,12 @@ func RAGChat(c *gin.Context) {
 	// 标题已自动生成：先推一帧 title 元数据，前端据此实时更新侧边栏会话名
 	if titleChanged {
 		if titleFrame, mErr := json.Marshal(map[string]string{"type": "title", "title": autoTitle}); mErr == nil {
-			fmt.Fprintf(w, "data: %s\n\n", titleFrame)
-			if canFlush {
-				flusher.Flush()
-			}
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", titleFrame)
 		}
 	}
 	if len(memoryContext) > 0 {
 		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
-			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
-			if canFlush {
-				flusher.Flush()
-			}
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", memoryFrame)
 		}
 	}
 
@@ -349,16 +340,10 @@ func RAGChat(c *gin.Context) {
 				}
 			}
 		}
-		// 原样透传 SSE 行到浏览器，由前端 streamSSE.extract / onMeta 分拣
-		fmt.Fprintf(w, "%s\n\n", line)
-		if canFlush {
-			flusher.Flush()
-		}
-		return nil
+		// 原样透传 SSE 行到浏览器，由前端 streamSSE.extract / onMeta 分拣；写失败中止上游转发
+		return writeSSE(w, flusher, canFlush, "%s\n\n", line)
 	})
-	if req.RegenerateMessageID > 0 && streamErr == nil && (!done || strings.TrimSpace(answer.String()) == "") {
-		streamErr = fmt.Errorf("重新生成未完成，原对话已保留")
-	}
+	streamErr, clientDisconnected := resolveConversationStreamError(ctx, streamErr, done, req.RegenerateMessageID > 0, answer.String())
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "rag",
@@ -374,30 +359,32 @@ func RAGChat(c *gin.Context) {
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
+	var saveErr error
 	// 普通发送保留部分内容和来源，重新生成仅保存完整结果。
-	if answer.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && ctx.Err() == nil)) {
-		assistantID, saveErr := service.RagSvc.CommitTurn(req.SessionID, userID, turn, answer.String(), sourcesJSON, usage.messageTokens())
+	if answer.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {
+		var assistantID int64
+		assistantID, saveErr = service.RagSvc.CommitTurn(req.SessionID, userID, turn, answer.String(), sourcesJSON, usage.messageTokens())
 		if saveErr != nil {
-			err := saveErr
-			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
+			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
 		}
-		if saveErr == nil {
-			emitMessageIDs(c, turn.ID, assistantID)
-		} else {
-			emitConversationError(c, "保存回复失败，请重新加载会话")
-		}
-	}
-	if streamErr != nil && ctx.Err() == nil {
-		zap.L().Error("RAG 流式调用失败", zap.Int64("sessionId", req.SessionID), zap.Error(streamErr))
-		errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
-		fmt.Fprintf(w, "data: %s\n\n", errFrame)
-		if canFlush {
-			flusher.Flush()
+		if !clientDisconnected {
+			if saveErr == nil {
+				emitMessageIDs(c, turn.ID, assistantID)
+			} else {
+				emitConversationError(c, "保存回复失败，请重新加载会话")
+			}
 		}
 	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	if canFlush {
-		flusher.Flush()
+	if streamErr != nil {
+		if !clientDisconnected {
+			zap.L().Error("RAG 流式调用失败", zap.Int64("sessionId", req.SessionID), zap.Error(streamErr))
+			errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", errFrame)
+		}
+		return
+	}
+	if saveErr == nil && !clientDisconnected {
+		_ = writeSSE(w, flusher, canFlush, "data: [DONE]\n\n")
 	}
 
 }

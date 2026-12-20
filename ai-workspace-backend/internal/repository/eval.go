@@ -213,7 +213,7 @@ func (r *evalRepo) CreateExperiment(exp *model.EvalExperiment) error {
 }
 
 func (r *evalRepo) UpdateExperimentStatus(id int64, status string, summary string) error {
-	return r.db.Model(&model.EvalExperiment{}).Where("id = ?", id).
+	return r.db.Model(&model.EvalExperiment{}).Where("id = ? AND status = ?", id, "RUNNING").
 		Updates(map[string]interface{}{"status": status, "summary": summary}).Error
 }
 

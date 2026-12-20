@@ -13,7 +13,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # ca-certificates：出站 HTTPS（LLM 提供方）；tzdata：日志时区；wget：healthcheck 与 mTLS ready 探测
-RUN apk add --no-cache ca-certificates tzdata wget \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata wget \
     && addgroup -S -g 10001 app \
     && adduser -S -D -H -u 10001 -G app app
 WORKDIR /app

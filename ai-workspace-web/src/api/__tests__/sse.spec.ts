@@ -108,6 +108,39 @@ describe('streamSSE 流解析', () => {
     expect(out.done).toBe(1)
   })
 
+  it('requireDone 开启时无 [DONE] 的 EOF 报错并保留已接收内容', async () => {
+    const out = await run(sseResponse([enc('data: {"token":"partial"}\n\n')]), {
+      requireDone: true,
+    })
+    expect(out.chunks).toEqual(['partial'])
+    expect(out.done).toBe(0)
+    expect(out.errors).toEqual(['连接中断，未收到结束标志'])
+  })
+
+  it('requireDone 开启时用户主动 abort 走取消回调而不报错', async () => {
+    const ctrl = new AbortController()
+    const onCancel = vi.fn()
+    const abortErr = new Error('aborted')
+    abortErr.name = 'AbortError'
+    ctrl.abort()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortErr))
+    const out: Collected = { chunks: [], metas: [], done: 0, errors: [] }
+    await streamSSE(
+      '/api/test',
+      {},
+      {
+        requireDone: true,
+        signal: ctrl.signal,
+        onCancel,
+        onChunk: (t) => out.chunks.push(t),
+        onDone: () => out.done++,
+        onError: (e) => out.errors.push(e),
+      },
+    )
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(out.errors).toEqual([])
+  })
+
   it('注入 Authorization 头', async () => {
     const f = vi.fn().mockResolvedValue(sseResponse([enc('data: [DONE]\n\n')]))
     vi.stubGlobal('fetch', f)

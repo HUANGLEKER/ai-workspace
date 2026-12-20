@@ -259,7 +259,21 @@ func (r *webhookRepo) CreateEvent(event *model.WebhookEvent) error {
 	return r.db.Create(event).Error
 }
 func (r *webhookRepo) SaveEvent(event *model.WebhookEvent) error {
-	return r.db.Save(event).Error
+	if event == nil || event.ID <= 0 {
+		return common.ErrConflict("Webhook 事件不存在或已被删除")
+	}
+	res := r.db.Model(event).
+		Select("*").
+		Omit("id", "create_time", "deleted").
+		Where("id = ? AND deleted = 0", event.ID).
+		Updates(event)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("Webhook 事件不存在或已被删除")
+	}
+	return nil
 }
 func (r *webhookRepo) PageEvents(userID int64, page common.PageQuery) (*common.PageResult[model.WebhookEvent], error) {
 	page.Normalize()
@@ -411,5 +425,19 @@ func (r *workflowRepo) FindApprovalOwned(approvalID, userID int64) (*model.Workf
 }
 
 func (r *workflowRepo) SaveApproval(approval *model.WorkflowApproval) error {
-	return r.db.Save(approval).Error
+	if approval == nil || approval.ID <= 0 {
+		return common.ErrConflict("工作流审批不存在或已被删除")
+	}
+	res := r.db.Model(approval).
+		Select("*").
+		Omit("id", "create_time", "deleted").
+		Where("id = ? AND deleted = 0", approval.ID).
+		Updates(approval)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("工作流审批不存在或已被删除")
+	}
+	return nil
 }

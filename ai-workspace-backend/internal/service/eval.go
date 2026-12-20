@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -31,6 +32,14 @@ type EvalService interface {
 	CompareExperiments(experimentID, baselineExperimentID, userID int64) (*EvalCompareResult, error)
 }
 
+const maxEvalConcurrency = 4
+
+var evalStatusRetryDelay = 100 * time.Millisecond
+
+type timedExecutionCaller interface {
+	PostForDataWithTimeout(ctx context.Context, path string, body any, timeout time.Duration) (json.RawMessage, error)
+}
+
 type evalService struct {
 	prompts           repository.OwnedRepository[model.Prompt]
 	workflows         repository.OwnedRepository[model.Workflow]
@@ -40,15 +49,56 @@ type evalService struct {
 	repo              repository.EvalRepository
 	caller            ExecutionCaller
 	workflowResources *workflowResourceResolver
+	evalSem           chan struct{}
 }
 
 func NewEvalService(db *gorm.DB, caller ExecutionCaller) EvalService {
 	return &evalService{
 		workflowResources: newWorkflowResourceResolver(db),
 		prompts:           repository.NewOwnedRepository[model.Prompt](db), workflows: repository.NewOwnedRepository[model.Workflow](db), kbs: repository.NewKBRepository(db), agents: NewAgentService(db, caller), models: repository.NewChatRepository(db),
-		repo:   repository.NewEvalRepository(db),
-		caller: caller,
+		repo:    repository.NewEvalRepository(db),
+		caller:  caller,
+		evalSem: make(chan struct{}, maxEvalConcurrency),
 	}
+}
+
+func (s *evalService) acquireEvalSlot() (func(), bool) {
+	if s.evalSem == nil {
+		return func() {}, true
+	}
+	select {
+	case s.evalSem <- struct{}{}:
+		return func() { <-s.evalSem }, true
+	default:
+		return nil, false
+	}
+}
+
+func (s *evalService) markExperimentFailed(expID int64, reason string, uncertain bool) {
+	trimmed := strings.TrimSpace(reason)
+	if len(trimmed) > 500 {
+		trimmed = trimmed[:500]
+	}
+	payload := map[string]any{"error": trimmed}
+	if uncertain {
+		payload["result_uncertain"] = true
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		raw = []byte(`{"error":"evaluation failed"}`)
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := s.repo.UpdateExperimentStatus(expID, "FAILED", string(raw)); err == nil {
+			return
+		} else {
+			lastErr = err
+		}
+		if attempt < 2 && evalStatusRetryDelay > 0 {
+			time.Sleep(evalStatusRetryDelay * time.Duration(attempt+1))
+		}
+	}
+	zap.L().Error("写入评测失败状态重试耗尽", zap.Int64("experimentId", expID), zap.String("reason", trimmed), zap.Error(lastErr))
 }
 
 func (s *evalService) PageDataset(userID int64, query repository.EvalDatasetQuery) (*common.PageResult[model.EvalDataset], error) {
@@ -185,8 +235,13 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 	if allow != nil && !allow(experimentModels(cfg, cases)) {
 		return nil, common.NewBizError(common.CodeTooManyRequests, "评测模型请求过于频繁")
 	}
+	releaseSlot, acquired := s.acquireEvalSlot()
+	if !acquired {
+		return nil, common.NewBizError(common.CodeTooManyRequests, "当前在途评测任务过多，请稍后重试")
+	}
 	configBytes, err := json.Marshal(cfg)
 	if err != nil {
+		releaseSlot()
 		return nil, err
 	}
 	publicConfig := map[string]any{}
@@ -202,6 +257,7 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 	exp.CreateBy = userID
 	exp.Status = "RUNNING"
 	if err := s.repo.CreateExperiment(exp); err != nil {
+		releaseSlot()
 		return nil, err
 	}
 
@@ -213,19 +269,25 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 		Cases:        cases,
 	}
 
-	// Trigger async evaluation in FastAPI, wait for result or FastAPI could just do it synchronously for MVP
-	// If cases are too many, we should spawn a goroutine and update DB from Go when done.
+	// Trigger async evaluation in FastAPI using a dedicated single-attempt timeout budget.
 	go func() {
+		defer releaseSlot()
 		defer func() {
-			if recover() != nil {
-				s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"evaluation worker interrupted"}`)
+			if r := recover(); r != nil {
+				s.markExperimentFailed(exp.ID, fmt.Sprintf("evaluation worker interrupted: %v", r), true)
 			}
 		}()
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evaluationTimeout)
 		defer cancel()
-		resBytes, callErr := s.caller.PostForDataOnce(runCtx, "/eval/run", req)
+		var resBytes json.RawMessage
+		var callErr error
+		if timed, ok := s.caller.(timedExecutionCaller); ok {
+			resBytes, callErr = timed.PostForDataWithTimeout(runCtx, "/eval/run", req, evaluationTimeout)
+		} else {
+			resBytes, callErr = s.caller.PostForDataOnce(runCtx, "/eval/run", req)
+		}
 		if callErr != nil {
-			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"fastapi error"}`)
+			s.markExperimentFailed(exp.ID, fmt.Sprintf("runtime eval failed: %v", callErr), true)
 			return
 		}
 
@@ -234,7 +296,7 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 			Results []evalResultDTO `json:"results"`
 		}
 		if err := json.Unmarshal(resBytes, &payload); err != nil {
-			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"invalid result payload"}`)
+			s.markExperimentFailed(exp.ID, "invalid result payload", false)
 			return
 		}
 		allowed := map[int64]bool{}
@@ -242,13 +304,13 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 			allowed[c.ID] = true
 		}
 		if len(payload.Results) != len(cases) {
-			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"result count mismatch"}`)
+			s.markExperimentFailed(exp.ID, "result count mismatch", false)
 			return
 		}
 		results := make([]model.EvalResult, 0, len(payload.Results))
 		for _, item := range payload.Results {
 			if !allowed[item.CaseID] {
-				s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"missing caseId in result payload"}`)
+				s.markExperimentFailed(exp.ID, "missing caseId in result payload", false)
 				return
 			}
 			delete(allowed, item.CaseID)
@@ -256,7 +318,7 @@ func (s *evalService) RunExperimentWithModelLimit(ctx context.Context, exp *mode
 		}
 		if err := s.repo.CompleteExperiment(exp.ID, string(payload.Summary), results); err != nil {
 			zap.L().Warn("保存评测结果失败", zap.Int64("experimentId", exp.ID), zap.Error(err))
-			s.repo.UpdateExperimentStatus(exp.ID, "FAILED", `{"error":"failed to save results"}`)
+			s.markExperimentFailed(exp.ID, fmt.Sprintf("failed to save results: %v", err), false)
 			return
 		}
 	}()

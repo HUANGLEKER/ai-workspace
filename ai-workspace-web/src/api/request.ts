@@ -14,10 +14,8 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { toast } from '@/components/ui/toast'
 import { localizeRequestError } from '@/locales/zh-CN'
-import router from '@/router'
-import { useAuthStore } from '@/stores/auth'
 import { sessionCurrent, sessionToken, userEpoch, userSignal } from '@/stores/userScope'
-import { refreshSession } from './authSession'
+import { expireSession, refreshSession } from './authSession'
 
 const request = axios.create({
   baseURL: '/api',
@@ -50,19 +48,7 @@ interface RetriableConfig extends InternalAxiosRequestConfig {
 /** 并发 401 共享同一个刷新 Promise，避免同时发出多个 /auth/refresh（旧 token 已被轮换吊销会连环失败） */
 const tryRefreshToken = refreshSession
 
-function redirectToLogin() {
-  useAuthStore.getState().logout()
-  const current = router.state.location
-  if (current.pathname !== '/login') {
-    void router.navigate({
-      to: '/login',
-      search: { redirect: current.href },
-      replace: true,
-    })
-  }
-}
-
-/** 401 统一处理：先静默刷新重放一次，失败再跳登录 */
+/** 401 统一处理：先静默刷新重放一次，失败再触发统一会话过期处理 */
 async function handleUnauthorized(
   config: RetriableConfig | undefined,
   serverMsg?: string,
@@ -81,7 +67,7 @@ async function handleUnauthorized(
     config._retried = true
     return request(config) // 重放：请求拦截器会注入新 token
   }
-  redirectToLogin()
+  void expireSession()
   return Promise.reject(new Error('登录已过期'))
 }
 

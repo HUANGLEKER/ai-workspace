@@ -134,14 +134,14 @@ func (s *WorkflowService) StartRun(ctx context.Context, req StartWorkflowRunRequ
 	if workflow.Enabled != 1 {
 		return nil, common.NewBizError(common.CodeBadRequest, "工作流已禁用")
 	}
-	definitionSnapshot, _, err := canonicalWorkflowDefinition(workflow.Definition)
+	definitionSnapshot, definitionMap, err := canonicalWorkflowDefinition(workflow.Definition)
 	if err != nil {
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
 	}
-	if err := validateReliableWorkflowDefinition(definitionSnapshot); err != nil {
+	if err := validateReliableWorkflowDefinitionValue(definitionMap); err != nil {
 		return nil, err
 	}
-	if _, _, err := s.resources.resolve(ctx, definitionSnapshot, workflow.Model, req.UserID, "workflow"); err != nil {
+	if _, _, err := s.resources.resolveGraph(ctx, definitionMap, workflow.Model, req.UserID, "workflow"); err != nil {
 		return nil, err
 	}
 	canonicalInput, err := canonicalWorkflowRunPayload(req.Input, workflow.Model, req.UseMemory, req.MemoryContext)
@@ -176,9 +176,12 @@ func (s *WorkflowService) RunWebhook(ctx context.Context, workflowID, userID int
 	}
 	now := time.Now()
 	inputJSON := workflowMustJSON(map[string]any{"prompt": input})
-	definitionSnapshot, _, err := canonicalWorkflowDefinition(workflow.Definition)
+	definitionSnapshot, definitionMap, err := canonicalWorkflowDefinition(workflow.Definition)
 	if err != nil {
 		return nil, common.NewBizError(common.CodeBadRequest, err.Error())
+	}
+	if err := validateWorkflowEdgesValue(definitionMap); err != nil {
+		return nil, err
 	}
 	run := &model.WorkflowRun{
 		WorkflowID:         workflowID,
@@ -389,6 +392,46 @@ func validateReliableWorkflowDefinition(snapshot string) error {
 	return validateReliableWorkflowDefinitionValue(definition)
 }
 
+// CollectModels returns the deduplicated set of model names referenced by a workflow
+// (its top-level model plus any per-node llm data.model overrides) for rate limiting.
+func (s *WorkflowService) CollectModels(w *model.Workflow) []string {
+	seen := make(map[string]bool)
+	models := make([]string, 0, 2)
+	add := func(raw string) {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			name = "default"
+		}
+		if !seen[name] {
+			seen[name] = true
+			models = append(models, name)
+		}
+	}
+	add(w.Model)
+	if _, graph, err := canonicalWorkflowDefinition(w.Definition); err == nil {
+		if nodes, ok := graph["nodes"].([]any); ok {
+			var visit func(map[string]any)
+			visit = func(node map[string]any) {
+				data, _ := node["data"].(map[string]any)
+				if workflowNodeType(node) == "llm" {
+					if m, ok := data["model"].(string); ok && strings.TrimSpace(m) != "" {
+						add(m)
+					}
+				}
+				if child, ok := data["node"].(map[string]any); ok {
+					visit(child)
+				}
+			}
+			for _, raw := range nodes {
+				if node, ok := raw.(map[string]any); ok {
+					visit(node)
+				}
+			}
+		}
+	}
+	return models
+}
+
 func validateReliableWorkflowDefinitionValue(definition map[string]any) error {
 	nodes, ok := definition["nodes"].([]any)
 	if !ok && definition["nodes"] != nil {
@@ -396,6 +439,8 @@ func validateReliableWorkflowDefinitionValue(definition map[string]any) error {
 	}
 	indegree := make(map[string]int, len(nodes))
 	adjacency := make(map[string][]string, len(nodes))
+	nodeTypes := make(map[string]string, len(nodes))
+	outgoing := make(map[string][]map[string]any, len(nodes))
 	for _, rawNode := range nodes {
 		node, ok := rawNode.(map[string]any)
 		if !ok {
@@ -409,6 +454,7 @@ func validateReliableWorkflowDefinitionValue(definition map[string]any) error {
 			return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("工作流节点 id 重复: %s", nodeID))
 		}
 		indegree[nodeID] = 0
+		nodeTypes[nodeID] = workflowNodeType(node)
 		if err := validateReliableWorkflowNode(node); err != nil {
 			return err
 		}
@@ -431,7 +477,11 @@ func validateReliableWorkflowDefinitionValue(definition map[string]any) error {
 			return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("工作流边引用不存在的目标节点: %s", target))
 		}
 		adjacency[source] = append(adjacency[source], target)
+		outgoing[source] = append(outgoing[source], edge)
 		indegree[target]++
+	}
+	if err := validateWorkflowOutgoingEdges(nodeTypes, outgoing); err != nil {
+		return err
 	}
 	queue := make([]string, 0, len(nodes))
 	for nodeID, degree := range indegree {
@@ -457,12 +507,192 @@ func validateReliableWorkflowDefinitionValue(definition map[string]any) error {
 	return nil
 }
 
+func validateWorkflowEdgesValue(definition map[string]any) error {
+	nodes, ok := definition["nodes"].([]any)
+	if !ok || len(nodes) == 0 {
+		return nil
+	}
+	nodeTypes := make(map[string]string, len(nodes))
+	for _, rawNode := range nodes {
+		if node, ok := rawNode.(map[string]any); ok {
+			if id, _ := node["id"].(string); id != "" {
+				nodeTypes[id] = workflowNodeType(node)
+			}
+		}
+	}
+	edges, _ := definition["edges"].([]any)
+	outgoing := make(map[string][]map[string]any, len(nodes))
+	for _, rawEdge := range edges {
+		edge, ok := rawEdge.(map[string]any)
+		if !ok {
+			continue
+		}
+		source, _ := edge["source"].(string)
+		target, _ := edge["target"].(string)
+		if _, ok := nodeTypes[source]; !ok {
+			continue
+		}
+		if _, ok := nodeTypes[target]; !ok {
+			continue
+		}
+		outgoing[source] = append(outgoing[source], edge)
+	}
+	return validateWorkflowOutgoingEdges(nodeTypes, outgoing)
+}
+
+func workflowEdgeBranch(edge map[string]any) string {
+	data, _ := edge["data"].(map[string]any)
+	sources := []struct {
+		m    map[string]any
+		keys []string
+	}{
+		{edge, []string{"branch", "condition", "case"}},
+		{data, []string{"branch", "condition", "case"}},
+		{edge, []string{"sourceHandle", "label"}},
+	}
+	for _, src := range sources {
+		if src.m == nil {
+			continue
+		}
+		for _, key := range src.keys {
+			val, exists := src.m[key]
+			if !exists || val == nil {
+				continue
+			}
+			text := strings.TrimSpace(fmt.Sprint(val))
+			if text != "" {
+				return strings.ToLower(text)
+			}
+		}
+	}
+	return ""
+}
+
+func validateWorkflowOutgoingEdges(nodeTypes map[string]string, outgoing map[string][]map[string]any) error {
+	for nodeID, outs := range outgoing {
+		if len(outs) == 0 {
+			continue
+		}
+		nodeType := nodeTypes[nodeID]
+		if nodeType != "condition" && nodeType != "switch" {
+			if len(outs) > 1 {
+				return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("普通节点 %s 最多允许一条出边", nodeID))
+			}
+			continue
+		}
+		seen := make(map[string]bool, len(outs))
+		for _, edge := range outs {
+			key := workflowEdgeBranch(edge)
+			if key == "else" || key == "*" {
+				key = "default"
+			}
+			if nodeType == "condition" {
+				switch key {
+				case "yes", "1":
+					key = "true"
+				case "no", "0":
+					key = "false"
+				}
+				if key != "true" && key != "false" && key != "default" {
+					return common.NewBizError(common.CodeBadRequest, "条件分支必须指定 true、false 或 default")
+				}
+			}
+			target, _ := edge["target"].(string)
+			if key == "" || seen[key] || target == "" {
+				return common.NewBizError(common.CodeBadRequest, "分支为空、重复或缺少目标")
+			}
+			seen[key] = true
+		}
+		if nodeType == "condition" && !((seen["true"] && seen["false"]) || seen["default"]) {
+			return common.NewBizError(common.CodeBadRequest, "条件节点必须同时覆盖 true/false 分支或提供 default 分支")
+		}
+	}
+	return nil
+}
+
+func workflowNodeNonIdempotentWrite(node map[string]any) bool {
+	nodeType := workflowNodeType(node)
+	data, _ := node["data"].(map[string]any)
+	switch nodeType {
+	case "agent":
+		return true
+	case "http", "webhook":
+		method, _ := data["method"].(string)
+		if method == "" {
+			if nodeType == "webhook" {
+				method = "POST"
+			} else {
+				method = "GET"
+			}
+		}
+		upper := strings.ToUpper(method)
+		if upper == "GET" || upper == "HEAD" {
+			return false
+		}
+		idempotent, _ := data["idempotent"].(bool)
+		return !idempotent
+	default:
+		return false
+	}
+}
+
+func workflowNodeMaxRetries(node map[string]any) (int64, error) {
+	data, _ := node["data"].(map[string]any)
+	if data == nil {
+		return 0, nil
+	}
+	raw, exists := data["maxRetries"]
+	if !exists || raw == nil || raw == "" {
+		raw, exists = data["max_retries"]
+	}
+	if !exists || raw == nil || raw == "" {
+		return 0, nil
+	}
+	var retries int64
+	switch v := raw.(type) {
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, common.NewBizError(common.CodeBadRequest, "重试次数必须为 0—10 的整数")
+		}
+		retries = n
+	case int:
+		retries = int64(v)
+	case int64:
+		retries = v
+	case float64:
+		if v != float64(int64(v)) {
+			return 0, common.NewBizError(common.CodeBadRequest, "重试次数必须为 0—10 的整数")
+		}
+		retries = int64(v)
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			return 0, common.NewBizError(common.CodeBadRequest, "重试次数必须为 0—10 的整数")
+		}
+		retries = n
+	default:
+		return 0, common.NewBizError(common.CodeBadRequest, "重试次数必须为 0—10 的整数")
+	}
+	if retries < 0 || retries > 10 {
+		return 0, common.NewBizError(common.CodeBadRequest, "重试次数必须为 0—10")
+	}
+	return retries, nil
+}
+
 func validateReliableWorkflowNode(node map[string]any) error {
 	nodeType := workflowNodeType(node)
 	if nodeType == "parallel" || nodeType == "loop" || nodeType == "join" {
 		return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("可靠模式不支持 %s 节点", nodeType))
 	}
 	if nodeType != "retry" {
+		retries, err := workflowNodeMaxRetries(node)
+		if err != nil {
+			return err
+		}
+		if retries > 0 && workflowNodeNonIdempotentWrite(node) {
+			return common.NewBizError(common.CodeBadRequest, "非幂等写节点禁止配置自动重试")
+		}
 		return nil
 	}
 	data, _ := node["data"].(map[string]any)

@@ -44,6 +44,9 @@ func newRepoTestDB(t *testing.T) *gorm.DB {
 func TestKBRepositoryCreatesDocumentAndBuildIntentAtomically(t *testing.T) {
 	db := newRepoTestDB(t)
 	repo := NewKBRepository(db)
+	if err := repo.CreateKB(&model.KbKnowledgeBase{UserOwnedModel: model.UserOwnedModel{BaseModel: model.BaseModel{ID: 7}}, KbName: "kb-7", Status: model.KBStatusActive}); err != nil {
+		t.Fatal(err)
+	}
 	doc := &model.KbDocument{KbID: 7, FileName: "a.txt", FilePath: "kb/7/a.txt"}
 
 	op, err := repo.CreateDocumentWithBuildIntent(context.Background(), doc)
@@ -85,6 +88,9 @@ func TestKBRepositoryCreatesStableBuildIntentForExistingDocument(t *testing.T) {
 func TestKBRepositoryDeleteCancelsPendingBuildIntent(t *testing.T) {
 	db := newRepoTestDB(t)
 	repo := NewKBRepository(db)
+	if err := repo.CreateKB(&model.KbKnowledgeBase{UserOwnedModel: model.UserOwnedModel{BaseModel: model.BaseModel{ID: 7}}, KbName: "kb-7", Status: model.KBStatusActive}); err != nil {
+		t.Fatal(err)
+	}
 	doc := &model.KbDocument{KbID: 7, FileName: "a.txt", FilePath: "kb/7/a.txt"}
 	build, err := repo.CreateDocumentWithBuildIntent(context.Background(), doc)
 	if err != nil {

@@ -184,7 +184,21 @@ func (r *gormChatRepo) FindModelByID(id int64) (*model.ChatModel, error) {
 }
 
 func (r *gormChatRepo) SaveModel(m *model.ChatModel) error {
-	return r.db.Save(m).Error
+	if m == nil || m.ID <= 0 {
+		return common.ErrConflict("模型不存在或已被删除")
+	}
+	res := r.db.Model(m).
+		Select("*").
+		Omit("id", "create_time", "deleted").
+		Where("id = ? AND deleted = 0", m.ID).
+		Updates(m)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("模型不存在或已被删除")
+	}
+	return nil
 }
 
 func (r *gormChatRepo) DeleteModel(id int64) error {

@@ -20,6 +20,9 @@ type BaseModel struct {
 	Deleted soft_delete.DeletedAt `gorm:"softDelete:milli;column:deleted"     json:"-"`
 }
 
+// EntityID returns the primary key so generic repositories can build update-only guards.
+func (m BaseModel) EntityID() int64 { return m.ID }
+
 // UserOwnedModel 在 BaseModel 之上增加归属字段，供用户私有资源表使用。
 // KB/文档/提示词/工具/MCP/Agent/Workflow 均嵌入此结构体。
 type UserOwnedModel struct {

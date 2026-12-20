@@ -82,15 +82,25 @@ export interface CostSummaryQuery {
   to?: string
 }
 
+export interface CurrencyCost {
+  currency: string
+  totalCost: number
+}
+
 export interface CostSummaryBucket {
   unknownCalls?: number
+  usageUnknownCalls?: number
+  priceUnknownCalls?: number
   date?: string
   modelName?: string
   module?: string
   totalCalls: number
   errorCalls: number
   totalTokens: number
-  totalCost: number
+  totalCost: number | null
+  currency?: string
+  mixedCurrency?: boolean
+  costsByCurrency?: CurrencyCost[]
   avgLatency: number
   errorRate: number
   successRate: number
@@ -98,6 +108,8 @@ export interface CostSummaryBucket {
 
 export interface CostSummary {
   unknownCalls?: number
+  usageUnknownCalls?: number
+  priceUnknownCalls?: number
   promptTokens?: number
   completionTokens?: number
   failedCalls?: number
@@ -105,7 +117,10 @@ export interface CostSummary {
   totalCalls: number
   errorCalls: number
   totalTokens: number
-  totalCost: number
+  totalCost: number | null
+  currency?: string
+  mixedCurrency?: boolean
+  costsByCurrency?: CurrencyCost[]
   avgLatency: number
   errorRate: number
   successRate: number

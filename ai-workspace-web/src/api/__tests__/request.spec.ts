@@ -1,17 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { resetUserScope } from '@/stores/userScope'
 
-const mocks = vi.hoisted(() => ({ refresh: vi.fn(), logout: vi.fn(), navigate: vi.fn() }))
-vi.mock('../authSession', () => ({ refreshSession: mocks.refresh }))
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: { getState: () => ({ logout: mocks.logout }) },
-}))
-vi.mock('@/router', () => ({
-  default: {
-    state: { location: { pathname: '/chat', href: '/chat' } },
-    navigate: mocks.navigate,
-  },
-}))
+const mocks = vi.hoisted(() => ({ refresh: vi.fn(), expire: vi.fn() }))
+vi.mock('../authSession', () => ({ refreshSession: mocks.refresh, expireSession: mocks.expire }))
 
 import request from '../request'
 
@@ -35,6 +26,19 @@ it('an old 401 cannot log out a new user while refresh is pending', async () => 
   resetUserScope()
   resolve(false)
   await pending
-  expect(mocks.logout).not.toHaveBeenCalled()
-  expect(mocks.navigate).not.toHaveBeenCalled()
+  expect(mocks.expire).not.toHaveBeenCalled()
+})
+
+it('concurrent 401s trigger expireSession once after refresh fails', async () => {
+  mocks.expire.mockClear()
+  const { expireSession, setSessionExpiredHandler } =
+    await vi.importActual<typeof import('../authSession')>('../authSession')
+  const handler = vi.fn()
+  const { useAuthStore } = await import('@/stores/auth')
+  const logoutSpy = vi.spyOn(useAuthStore.getState(), 'logout').mockImplementation(() => {})
+  setSessionExpiredHandler(handler)
+  await Promise.all([expireSession(), expireSession()])
+  expect(handler).toHaveBeenCalledTimes(1)
+  setSessionExpiredHandler(null)
+  logoutSpy.mockRestore()
 })

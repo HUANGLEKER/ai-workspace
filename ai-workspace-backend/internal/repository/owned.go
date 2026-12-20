@@ -80,7 +80,37 @@ func (r *gormOwnedRepo[T]) List(userID int64, build func(*gorm.DB) *gorm.DB) ([]
 
 func (r *gormOwnedRepo[T]) Create(entity *T) error { return r.db.Create(entity).Error }
 
-func (r *gormOwnedRepo[T]) Save(entity *T) error { return r.db.Save(entity).Error }
+type identifiable interface {
+	EntityID() int64
+}
+
+func (r *gormOwnedRepo[T]) Save(entity *T) error {
+	if entity == nil {
+		return common.ErrConflict("资源不存在或已被删除")
+	}
+	idHolder, ok := any(entity).(identifiable)
+	if !ok {
+		return common.ErrConflict("资源不支持安全更新")
+	}
+	id := idHolder.EntityID()
+	if id <= 0 {
+		return common.ErrConflict("资源不存在或已被删除")
+	}
+	ownerCol := (*entity).OwnerColumn()
+	ownerID := (*entity).OwnerID()
+	res := r.db.Model(entity).
+		Select("*").
+		Omit("id", "create_time", "deleted", ownerCol).
+		Where("id = ? AND "+ownerCol+" = ? AND deleted = 0", id, ownerID).
+		Updates(entity)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("资源不存在、已删除或归属已变更")
+	}
+	return nil
+}
 
 func (r *gormOwnedRepo[T]) DeleteByID(id int64) error {
 	var zero T

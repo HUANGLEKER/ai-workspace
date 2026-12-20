@@ -92,7 +92,7 @@ export const WorkflowNode = memo(function WorkflowNode({ data, selected }: NodeP
   return (
     <div
       className={cn(
-        'w-[216px] overflow-hidden rounded-[var(--radius-panel)] border bg-surface text-ink transition-[border-color,box-shadow] duration-[var(--duration-fast)]',
+        'relative w-[216px] overflow-hidden rounded-[var(--radius-panel)] border bg-surface text-ink transition-[border-color,box-shadow] duration-[var(--duration-fast)]',
         selected ? 'border-primary ring-2 ring-primary/25' : 'border-line hover:border-line-strong',
       )}
     >
@@ -127,7 +127,38 @@ export const WorkflowNode = memo(function WorkflowNode({ data, selected }: NodeP
           className="!h-2.5 !w-2.5 !border-2 !border-line-strong !bg-surface hover:!border-primary"
         />
       ) : null}
-      {meta.type !== 'end' ? (
+      {meta.type === 'condition' ? (
+        <>
+          <span
+            className="pointer-events-none absolute right-2 top-[30%] -translate-y-1/2 font-mono text-[9px] font-medium text-success"
+            aria-hidden="true"
+          >
+            是
+          </span>
+          <Handle
+            id="true"
+            type="source"
+            position={Position.Right}
+            style={{ top: '30%' }}
+            aria-label="条件为真出口"
+            className="!h-2.5 !w-2.5 !border-2 !border-success !bg-surface hover:!border-primary"
+          />
+          <span
+            className="pointer-events-none absolute right-2 top-[70%] -translate-y-1/2 font-mono text-[9px] font-medium text-danger"
+            aria-hidden="true"
+          >
+            否
+          </span>
+          <Handle
+            id="false"
+            type="source"
+            position={Position.Right}
+            style={{ top: '70%' }}
+            aria-label="条件为假出口"
+            className="!h-2.5 !w-2.5 !border-2 !border-danger !bg-surface hover:!border-primary"
+          />
+        </>
+      ) : meta.type !== 'end' ? (
         <Handle
           type="source"
           position={Position.Right}

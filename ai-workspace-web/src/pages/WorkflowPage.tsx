@@ -16,7 +16,6 @@ import {
 import { listAgents } from '@/api/agent'
 import { listModels } from '@/api/chat'
 import { listKnowledgeBases } from '@/api/kb'
-import { streamEventSSE } from '@/api/sse'
 import {
   addWorkflow,
   approveWorkflowApproval,
@@ -40,6 +39,7 @@ import {
   Button,
   ConfirmDialog,
   DataTable,
+  InlineAlert,
   PageShell,
   PageToolbar,
   StatusBadge,
@@ -59,11 +59,15 @@ import { WorkflowRunStepsDialog } from '@/features/workflow/WorkflowRunStepsDial
 import { WorkflowSidebar } from '@/features/workflow/WorkflowSidebar'
 import { WorkflowToolbar } from '@/features/workflow/WorkflowToolbar'
 import {
+  formatConditionBranchLabel,
+  normalizeConditionBranch,
+  normalizeWorkflowNodeType,
   parseWorkflowDefinition,
   serializeWorkflowDefinition,
   WORKFLOW_RF_NODE_TYPE,
   type WorkflowNodeKind,
 } from '@/features/workflow/workflowDefinition'
+import { subscribeWorkflowRunEvents } from '@/features/workflow/workflowEventStream'
 import { formatTime, getErrorMessage } from '@/utils/format'
 import '@xyflow/react/dist/style.css'
 import { Check, Eye, Plus, RefreshCw, X, XCircle } from 'lucide-react'
@@ -92,6 +96,9 @@ export function WorkflowPage() {
   const [selectedId, setSelectedId] = useState<number | undefined>()
   const [wfName, setWfName] = useState('')
   const [wfDesc, setWfDesc] = useState('')
+  const [wfModel, setWfModel] = useState('')
+  const [wfEnabled, setWfEnabled] = useState(1)
+  const [definitionParseError, setDefinitionParseError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
@@ -119,15 +126,51 @@ export function WorkflowPage() {
     useMemory: boolean
     key: string
   } | null>(null)
-  const lastEventIdRef = useRef<number | undefined>(undefined)
-  const seenEventIdsRef = useRef<Set<string>>(new Set())
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
   const onConnect = useCallback(
-    (connection: Parameters<typeof addEdge>[0]) => setEdges((eds) => addEdge(connection, eds)),
-    [setEdges],
+    (connection: Parameters<typeof addEdge>[0]) => {
+      const sourceNode = nodes.find((n) => n.id === connection.source)
+      const sourceType = normalizeWorkflowNodeType(sourceNode?.data?.nodeType)
+      if (sourceType !== 'condition' && sourceType !== 'switch') {
+        const hasOutgoing = edges.some((e) => e.source === connection.source)
+        if (hasOutgoing) {
+          toast.warning('普通节点最多允许一条出边，请使用条件节点进行分支')
+          return
+        }
+        setEdges((eds) => addEdge(connection, eds))
+        return
+      }
+      if (sourceType === 'condition') {
+        const branch = normalizeConditionBranch(connection.sourceHandle || 'true')
+        if (
+          edges.some(
+            (e) =>
+              e.source === connection.source &&
+              (e.sourceHandle === branch ||
+                (e.data as Record<string, unknown> | undefined)?.branch === branch),
+          )
+        ) {
+          toast.warning(`条件分支 ${branch} 已连接，请先删除原有连线`)
+          return
+        }
+        const edge: Edge = {
+          id: `e-${connection.source}-${branch}-${connection.target}-${Date.now().toString(36)}`,
+          source: connection.source,
+          target: connection.target,
+          sourceHandle: branch,
+          targetHandle: connection.targetHandle,
+          label: formatConditionBranchLabel(branch),
+          data: { branch },
+        }
+        setEdges((eds) => addEdge(edge, eds))
+        return
+      }
+      setEdges((eds) => addEdge(connection, eds))
+    },
+    [edges, nodes, setEdges],
   )
 
   useEffect(() => () => streamAbortRef.current?.abort(), [])
@@ -210,9 +253,16 @@ export function WorkflowPage() {
     setSelectedId(wf.id)
     setWfName(wf.name)
     setWfDesc(wf.description || '')
+    setWfModel(wf.model || '')
+    setWfEnabled(wf.enabled ?? 1)
     setSelectedNodeId(null)
     setMobileInspectorOpen(false)
-    const { nodes: nextNodes, edges: nextEdges } = parseWorkflowDefinition(wf.definition)
+    const {
+      nodes: nextNodes,
+      edges: nextEdges,
+      parseError,
+    } = parseWorkflowDefinition(wf.definition)
+    setDefinitionParseError(parseError ?? null)
     setNodes(nextNodes)
     setEdges(nextEdges)
   }
@@ -222,6 +272,9 @@ export function WorkflowPage() {
     setSelectedId(undefined)
     setWfName('新建工作流')
     setWfDesc('')
+    setWfModel('')
+    setWfEnabled(1)
+    setDefinitionParseError(null)
     setSelectedNodeId(null)
     setMobileInspectorOpen(false)
     const { nodes: nextNodes, edges: nextEdges } = parseWorkflowDefinition()
@@ -250,12 +303,16 @@ export function WorkflowPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (definitionParseError) {
+        throw new Error(definitionParseError)
+      }
       const payload: Workflow = {
         ...(selectedId ? { id: selectedId } : {}),
         name: wfName.trim() || '未命名工作流',
         description: wfDesc.trim(),
         definition: serializeWorkflowDefinition(nodes, edges),
-        enabled: 1,
+        model: wfModel,
+        enabled: wfEnabled,
       }
       if (selectedId) {
         await updateWorkflow(payload)
@@ -283,6 +340,9 @@ export function WorkflowPage() {
         setSelectedId(undefined)
         setWfName('')
         setWfDesc('')
+        setWfModel('')
+        setWfEnabled(1)
+        setDefinitionParseError(null)
         setNodes([])
         setEdges([])
         setSelectedNodeId(null)
@@ -328,52 +388,35 @@ export function WorkflowPage() {
       streamAbortRef.current?.abort()
       const ctrl = new AbortController()
       streamAbortRef.current = ctrl
-      lastEventIdRef.current = undefined
-      seenEventIdsRef.current = new Set()
 
-      void streamEventSSE(accepted.eventsUrl || `/api/workflow/run/${accepted.runId}/events`, {
-        lastEventId: lastEventIdRef.current,
+      subscribeWorkflowRunEvents({
+        runId: accepted.runId,
+        eventsUrl: accepted.eventsUrl,
         signal: ctrl.signal,
-        onEvent: (frame) => {
+        onEvent: (evt) => {
           if (streamAbortRef.current !== ctrl) return
-          if (frame.id) {
-            if (seenEventIdsRef.current.has(frame.id)) return
-            seenEventIdsRef.current.add(frame.id)
-            const numericId = Number(frame.id)
-            if (Number.isFinite(numericId)) {
-              lastEventIdRef.current = numericId
-            }
-          }
-          try {
-            const evt = JSON.parse(frame.data) as WorkflowRunEvent
-            setLiveEvents((prev) => {
-              if (
-                evt.sequence != null &&
-                prev.some((item) => item.runId === evt.runId && item.sequence === evt.sequence)
-              ) {
-                return prev
-              }
-              return [...prev, evt]
-            })
-            const normalizedStatus = (evt.status ?? '').toUpperCase()
-            const normalizedType = (evt.type ?? '').toUpperCase()
+          setLiveEvents((prev) => {
             if (
-              normalizedStatus === 'APPROVAL_REQUIRED' ||
-              normalizedType === 'APPROVAL_REQUIRED' ||
-              normalizedStatus === 'WAITING_APPROVAL'
+              evt.sequence != null &&
+              prev.some((item) => item.runId === evt.runId && item.sequence === evt.sequence)
             ) {
-              setHasApprovalActivity(true)
-              void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
-              void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
-            } else if (evt.status && isWorkflowTerminal(evt.status)) {
-              void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
-              void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
+              return prev
             }
-          } catch {
-            // ignore non-JSON heartbeat
+            return [...prev, evt]
+          })
+          const normalizedStatus = (evt.status ?? '').toUpperCase()
+          const normalizedType = (evt.type ?? '').toUpperCase()
+          if (
+            normalizedStatus === 'APPROVAL_REQUIRED' ||
+            normalizedType === 'APPROVAL_REQUIRED' ||
+            normalizedStatus === 'WAITING_APPROVAL'
+          ) {
+            setHasApprovalActivity(true)
+            void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
+            void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
           }
         },
-        onDone: () => {
+        onTerminal: () => {
           if (streamAbortRef.current !== ctrl) return
           void qc.invalidateQueries({ queryKey: ['workflow-runs'] })
           void qc.invalidateQueries({ queryKey: ['workflow-approvals'] })
@@ -664,6 +707,14 @@ export function WorkflowPage() {
               nodeCount={nodes.length}
               edgeCount={edges.length}
             />
+
+            {definitionParseError ? (
+              <div className="shrink-0 border-b border-line px-3 py-2">
+                <InlineAlert variant="warning" title="工作流定义无法无损解析">
+                  {definitionParseError}
+                </InlineAlert>
+              </div>
+            ) : null}
 
             <div className="relative min-h-[420px] flex-1 bg-canvas lg:min-h-0">
               <WorkflowLookupContext.Provider value={lookupValue}>

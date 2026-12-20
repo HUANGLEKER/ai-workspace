@@ -32,6 +32,7 @@ var (
 		model.KBOperationDocumentBuild,
 		model.KBOperationDocumentDelete,
 		model.KBOperationDocumentIndexGC,
+		model.KBOperationObjectCleanup,
 	}
 	errGCVersionActive = errors.New("GC target is current active version")
 )
@@ -207,6 +208,11 @@ type kbIndexGCOperationPayload struct {
 	ContentVersion int64  `json:"content_version"`
 }
 
+type kbObjectCleanupPayload struct {
+	KBID     string `json:"kb_id"`
+	FilePath string `json:"file_path"`
+}
+
 type embeddingDeleteRequest struct {
 	DocumentID        string `json:"document_id"`
 	KBID              string `json:"kb_id"`
@@ -281,6 +287,18 @@ func (c *KBAsyncOperationConsumer) execute(ctx context.Context, op *model.AsyncO
 		if err := c.service.ai.SendMethod(ctx, http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
 			err = &retryableDeleteError{fmt.Errorf("delete document index version: %w", err)}
 			return 0, true, err
+		}
+		return 0, false, nil
+	case model.KBOperationObjectCleanup:
+		var payload kbObjectCleanupPayload
+		if err := json.Unmarshal([]byte(op.Payload), &payload); err != nil {
+			return 0, false, fmt.Errorf("parse object cleanup payload: %w", err)
+		}
+		if op.AggregateType != "KB_OBJECT" || payload.FilePath == "" {
+			return 0, false, common.ErrConflict("对象清理意图无效")
+		}
+		if err := c.service.store.Delete(ctx, payload.FilePath); err != nil {
+			return 0, true, &retryableDeleteError{fmt.Errorf("delete orphan object: %w", err)}
 		}
 		return 0, false, nil
 	default:

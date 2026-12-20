@@ -169,7 +169,8 @@ func ChatSend(c *gin.Context) {
 	}
 	// 配额与实际调用均使用持久化会话绑定模型，客户端字段只作兼容输入，不能选择限流桶。
 	req.Model = sess.ModelName
-	if err := service.ChatSvc.RequireEnabledModel(req.Model); err != nil {
+	resolvedModel, err := service.ChatSvc.ResolveEnabledModel(req.Model)
+	if err != nil {
 		handleBizError(c, err)
 		return
 	}
@@ -222,16 +223,11 @@ func ChatSend(c *gin.Context) {
 		"enable_web_search": req.WebSearch,
 		"memory_context":    memoryContext,
 	}
-	// 多模型路由：模型在 chat_model 表配了 api_url/api_key 则随请求透传，
-	// 让 FastAPI 按请求构建客户端；未配置则 FastAPI 回退 .env 默认提供方
-	modelCfg := service.ChatSvc.GetModelConfigByName(req.Model)
-	if cfg := service.LlmConfigBody(modelCfg); cfg != nil {
-		body["llm_config"] = cfg
+	// 多模型路由：复用前置单次校验解析的 llm_config 与 provider，避免重复查库与静默回退
+	if resolvedModel.LLMConfig != nil {
+		body["llm_config"] = resolvedModel.LLMConfig
 	}
-	provider := ""
-	if modelCfg != nil {
-		provider = modelCfg.Provider
-	}
+	provider := resolvedModel.Provider
 
 	// 设置 SSE 响应头并清除写超时（长流不被 server WriteTimeout 截断）
 	prepareSSE(c)
@@ -243,18 +239,12 @@ func ChatSend(c *gin.Context) {
 	// 标题已自动生成：先推一帧 title 元数据，前端据此实时更新侧边栏会话名
 	if titleChanged {
 		if titleFrame, mErr := json.Marshal(map[string]string{"type": "title", "title": autoTitle}); mErr == nil {
-			fmt.Fprintf(w, "data: %s\n\n", titleFrame)
-			if canFlush {
-				flusher.Flush()
-			}
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", titleFrame)
 		}
 	}
 	if len(memoryContext) > 0 {
 		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
-			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
-			if canFlush {
-				flusher.Flush()
-			}
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", memoryFrame)
 		}
 	}
 
@@ -292,17 +282,11 @@ func ChatSend(c *gin.Context) {
 				usage.add(payload)
 			}
 		}
-		// 原样透传 SSE 行到浏览器
-		fmt.Fprintf(w, "%s\n\n", line)
-		if canFlush {
-			flusher.Flush()
-		}
-		return nil
+		// 原样透传 SSE 行到浏览器；写失败时立即中止上游读取，仍保留已缓冲内容
+		return writeSSE(w, flusher, canFlush, "%s\n\n", line)
 	})
 
-	if req.RegenerateMessageID > 0 && streamErr == nil && (!done || strings.TrimSpace(assistantReply.String()) == "") {
-		streamErr = fmt.Errorf("重新生成未完成，原对话已保留")
-	}
+	streamErr, clientDisconnected := resolveConversationStreamError(ctx, streamErr, done, req.RegenerateMessageID > 0, assistantReply.String())
 	recordLLMCall(ctx, service.LLMCallInput{
 		UserID:           userID,
 		Module:           "chat",
@@ -318,38 +302,38 @@ func ChatSend(c *gin.Context) {
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
+	var saveErr error
 	// 普通发送保留部分内容，重新生成仅在收到完整结果后替换分支。
-	if assistantReply.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && ctx.Err() == nil)) {
-		assistantID, saveErr := service.ChatSvc.CommitTurn(req.SessionID, userID, turn, assistantReply.String(), "", usage.messageTokens())
+	if assistantReply.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {
+		var assistantID int64
+		assistantID, saveErr = service.ChatSvc.CommitTurn(req.SessionID, userID, turn, assistantReply.String(), "", usage.messageTokens())
 		if saveErr != nil {
-			err := saveErr
-			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(err))
+			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
 		}
-		if saveErr == nil {
-			emitMessageIDs(c, turn.ID, assistantID)
-		} else {
-			emitConversationError(c, "保存回复失败，请重新加载会话")
+		if !clientDisconnected {
+			if saveErr == nil {
+				emitMessageIDs(c, turn.ID, assistantID)
+			} else {
+				emitConversationError(c, "保存回复失败，请重新加载会话")
+			}
 		}
 		// Memory（P3-2）：异步滚动摘要，消息数超阈值时压缩旧消息控制 token 成本
-		llmCfg := service.LlmConfigBody(service.ChatSvc.GetModelConfigByName(req.Model))
 		if saveErr == nil {
-			go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, llmCfg)
-		}
-	}
-	if streamErr != nil {
-		// 客户端断连属于正常情况，仅在非 context canceled 时记录错误
-		if ctx.Err() == nil {
-			// 用 json.Marshal 序列化，避免错误信息中的引号破坏 JSON 帧
-			errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
-			fmt.Fprintf(w, "data: %s\n\n", errFrame)
-			if canFlush {
-				flusher.Flush()
+			if sumModel, mErr := service.ChatSvc.ResolveEnabledModel(req.Model); mErr == nil {
+				go service.ChatSvc.MaybeSummarize(req.SessionID, req.Model, sumModel.LLMConfig)
 			}
 		}
 	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	if canFlush {
-		flusher.Flush()
+	if streamErr != nil {
+		if !clientDisconnected {
+			// 用 json.Marshal 序列化，避免错误信息中的引号破坏 JSON 帧
+			errFrame, _ := json.Marshal(map[string]string{"error": streamErr.Error()})
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", errFrame)
+		}
+		return
+	}
+	if saveErr == nil && !clientDisconnected {
+		_ = writeSSE(w, flusher, canFlush, "data: [DONE]\n\n")
 	}
 }
 

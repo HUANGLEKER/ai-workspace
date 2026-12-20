@@ -109,6 +109,19 @@ export function getWorkflowNodeMeta(rawType: unknown): WorkflowNodeMeta {
   }
 }
 
+interface RawWorkflowEdge {
+  id?: string
+  source: string
+  target: string
+  sourceHandle?: string
+  targetHandle?: string
+  label?: string
+  branch?: string | number | boolean
+  condition?: string | number | boolean
+  case?: string | number | boolean
+  data?: Record<string, unknown>
+}
+
 interface RawWorkflowDef {
   nodes?: {
     id: string
@@ -116,12 +129,55 @@ interface RawWorkflowDef {
     data?: Record<string, unknown>
     position?: { x: number; y: number }
   }[]
-  edges?: { id?: string; source: string; target: string; label?: string }[]
+  edges?: RawWorkflowEdge[]
 }
 
 export const WORKFLOW_RF_NODE_TYPE = 'workflowNode'
 
-export function parseWorkflowDefinition(def?: string): { nodes: Node[]; edges: Edge[] } {
+function rawBranchValue(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  return String(value).trim().toLowerCase()
+}
+
+export function extractEdgeBranch(edge: RawWorkflowEdge): string {
+  const data = edge.data ?? {}
+  const candidates: unknown[] = [
+    edge.branch,
+    edge.condition,
+    edge.case,
+    data.branch,
+    data.condition,
+    data.case,
+    edge.sourceHandle,
+    edge.label,
+  ]
+  for (const raw of candidates) {
+    const text = rawBranchValue(raw)
+    if (text) return text
+  }
+  return ''
+}
+
+export function normalizeConditionBranch(raw: string): string {
+  const key = raw.trim().toLowerCase()
+  if (key === 'else' || key === '*') return 'default'
+  if (key === 'yes' || key === '1') return 'true'
+  if (key === 'no' || key === '0') return 'false'
+  return key
+}
+
+export function formatConditionBranchLabel(branch: string): string {
+  if (branch === 'true') return '是 (true)'
+  if (branch === 'false') return '否 (false)'
+  if (branch === 'default') return '默认 (default)'
+  return branch
+}
+
+export function parseWorkflowDefinition(def?: string): {
+  nodes: Node[]
+  edges: Edge[]
+  parseError?: string
+} {
   if (!def) {
     return {
       nodes: [
@@ -143,9 +199,18 @@ export function parseWorkflowDefinition(def?: string): { nodes: Node[]; edges: E
   }
   try {
     const parsed = JSON.parse(def) as RawWorkflowDef
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        nodes: [],
+        edges: [],
+        parseError: '工作流定义格式无效（必须是 JSON 对象），已阻止覆盖保存',
+      }
+    }
+    const nodeTypeMap = new Map<string, string>()
     const nodes: Node[] = (parsed.nodes ?? []).map((n, idx) => {
       const resolvedType =
         n.type && n.type !== WORKFLOW_RF_NODE_TYPE ? n.type : String(n.data?.nodeType ?? 'llm')
+      nodeTypeMap.set(n.id, normalizeWorkflowNodeType(resolvedType))
       return {
         id: n.id,
         type: WORKFLOW_RF_NODE_TYPE,
@@ -157,19 +222,60 @@ export function parseWorkflowDefinition(def?: string): { nodes: Node[]; edges: E
         },
       }
     })
-    const edges: Edge[] = (parsed.edges ?? []).map((e, idx) => ({
-      id: e.id ?? `e-${e.source}-${e.target}-${idx}`,
-      source: e.source,
-      target: e.target,
-      label: e.label,
-    }))
+    const edges: Edge[] = (parsed.edges ?? []).map((e, idx) => {
+      const srcType = nodeTypeMap.get(e.source) ?? ''
+      const rawBranch = extractEdgeBranch(e)
+      const branch =
+        srcType === 'condition' && rawBranch
+          ? normalizeConditionBranch(rawBranch)
+          : srcType === 'switch' && rawBranch
+            ? rawBranch === 'else' || rawBranch === '*'
+              ? 'default'
+              : rawBranch
+            : rawBranch
+      const nextData: Record<string, unknown> = { ...(e.data ?? {}) }
+      if (branch) {
+        nextData.branch = branch
+      }
+      const sourceHandle =
+        e.sourceHandle ||
+        (srcType === 'condition' &&
+        (branch === 'true' || branch === 'false' || branch === 'default')
+          ? branch
+          : undefined)
+      const label =
+        typeof e.label === 'string' && e.label.trim()
+          ? e.label
+          : srcType === 'condition' && branch
+            ? formatConditionBranchLabel(branch)
+            : branch && srcType === 'switch'
+              ? branch
+              : e.label
+      return {
+        id: e.id ?? `e-${e.source}-${e.target}-${idx}`,
+        source: e.source,
+        target: e.target,
+        ...(sourceHandle ? { sourceHandle } : {}),
+        ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
+        ...(label !== undefined ? { label } : {}),
+        ...(Object.keys(nextData).length > 0 ? { data: nextData } : {}),
+      }
+    })
     return { nodes, edges }
   } catch {
-    return { nodes: [], edges: [] }
+    return {
+      nodes: [],
+      edges: [],
+      parseError: '工作流定义 JSON 解析失败，无法无损编辑，已阻止覆盖保存',
+    }
   }
 }
 
 export function serializeWorkflowDefinition(nodes: Node[], edges: Edge[]): string {
+  const nodeTypeMap = new Map<string, string>()
+  for (const n of nodes) {
+    nodeTypeMap.set(n.id, normalizeWorkflowNodeType(n.data?.nodeType))
+  }
   return JSON.stringify({
     nodes: nodes.map((n) => ({
       id: n.id,
@@ -177,11 +283,45 @@ export function serializeWorkflowDefinition(nodes: Node[], edges: Edge[]): strin
       position: n.position,
       data: n.data,
     })),
-    edges: edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: typeof e.label === 'string' ? e.label : undefined,
-    })),
+    edges: edges.map((e) => {
+      const srcType = nodeTypeMap.get(e.source) ?? ''
+      const rawData = (e.data ?? {}) as Record<string, unknown>
+      const rawBranch = extractEdgeBranch({
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        label: typeof e.label === 'string' ? e.label : undefined,
+        data: rawData,
+      })
+      const branch =
+        srcType === 'condition' && rawBranch ? normalizeConditionBranch(rawBranch) : rawBranch
+      const data: Record<string, unknown> = { ...rawData }
+      if (branch) {
+        data.branch = branch
+      }
+      const out: Record<string, unknown> = {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+      }
+      if (e.sourceHandle) out.sourceHandle = e.sourceHandle
+      if (e.targetHandle) out.targetHandle = e.targetHandle
+      if (branch) out.branch = branch
+      if (typeof e.label === 'string' && e.label) out.label = e.label
+      if (Object.keys(data).length > 0) out.data = data
+      return out
+    }),
   })
+}
+
+export function nodeSupportsMaxRetries(
+  nodeType: string,
+  nodeData: Record<string, unknown>,
+): boolean {
+  if (nodeType === 'llm' || nodeType === 'rag' || nodeType === 'code') return true
+  if (nodeType === 'http') {
+    const method = String(nodeData.method ?? 'GET').toUpperCase()
+    return method === 'GET' || method === 'HEAD' || nodeData.idempotent === true
+  }
+  return false
 }

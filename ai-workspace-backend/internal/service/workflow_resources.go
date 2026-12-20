@@ -7,6 +7,7 @@ import (
 	"github.com/aiworkspace/backend/internal/repository"
 	"gorm.io/gorm"
 	"strconv"
+	"strings"
 )
 
 // Execution-only snapshots: credentials never enter run input, definition or checkpoint.
@@ -42,17 +43,25 @@ func (r *workflowResourceResolver) resolve(ctx context.Context, definition, mode
 	return r.resolveNodes(ctx, definition, modelName, userID, sessionID, true)
 }
 
+func (r *workflowResourceResolver) resolveGraph(ctx context.Context, graph map[string]any, modelName string, userID int64, sessionID string) (map[string]string, map[string]any, error) {
+	return r.resolveNodesGraph(ctx, graph, modelName, userID, sessionID, true)
+}
+
 // Synchronous evaluation and webhook runs have no checkpoint to resume an approval.
 func (r *workflowResourceResolver) resolveLegacy(ctx context.Context, definition, modelName string, userID int64, sessionID string) (map[string]string, map[string]any, error) {
 	return r.resolveNodes(ctx, definition, modelName, userID, sessionID, false)
 }
 
 func (r *workflowResourceResolver) resolveNodes(ctx context.Context, definition, modelName string, userID int64, sessionID string, reliable bool) (map[string]string, map[string]any, error) {
-	cfg, err := r.modelConfig(modelName)
+	_, graph, err := canonicalWorkflowDefinition(definition)
 	if err != nil {
 		return nil, nil, err
 	}
-	_, graph, err := canonicalWorkflowDefinition(definition)
+	return r.resolveNodesGraph(ctx, graph, modelName, userID, sessionID, reliable)
+}
+
+func (r *workflowResourceResolver) resolveNodesGraph(ctx context.Context, graph map[string]any, modelName string, userID int64, sessionID string, reliable bool) (map[string]string, map[string]any, error) {
+	cfg, err := r.modelConfig(modelName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -68,6 +77,19 @@ func (r *workflowResourceResolver) resolveNodes(ctx context.Context, definition,
 		}
 		data, _ := node["data"].(map[string]any)
 		switch workflowNodeType(node) {
+		case "llm":
+			rawNodeModel, _ := data["model"].(string)
+			nodeModel := strings.TrimSpace(rawNodeModel)
+			if nodeModel != "" {
+				if _, exists := resources[id]; exists {
+					return common.NewBizError(common.CodeBadRequest, "资源节点 ID 重复")
+				}
+				nodeCfg, err := r.modelConfig(nodeModel)
+				if err != nil {
+					return err
+				}
+				resources[id] = map[string]any{"model": nodeModel, "llm_config": nodeCfg}
+			}
 		case "approval":
 			if !reliable || depth > 0 {
 				return common.NewBizError(common.CodeBadRequest, "approval 仅支持可靠模式的顶层节点")

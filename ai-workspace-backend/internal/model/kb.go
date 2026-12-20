@@ -51,6 +51,7 @@ const (
 	KBOperationDocumentBuild   = "KB_DOCUMENT_BUILD"
 	KBOperationDocumentDelete  = "KB_DOCUMENT_DELETE"
 	KBOperationDocumentIndexGC = "KB_DOCUMENT_INDEX_GC"
+	KBOperationObjectCleanup   = "KB_OBJECT_CLEANUP"
 	KBStatusActive             = "ACTIVE"
 	KBStatusDeleting           = "DELETING"
 )

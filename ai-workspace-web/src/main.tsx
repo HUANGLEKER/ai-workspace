@@ -3,11 +3,23 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
+import { setSessionExpiredHandler } from '@/api/authSession'
 import { queryClient } from '@/lib/queryClient'
 import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import './styles/global.css'
+
+setSessionExpiredHandler(() => {
+  const current = router.state.location
+  if (current.pathname !== '/login') {
+    void router.navigate({
+      to: '/login',
+      search: { redirect: current.href },
+      replace: true,
+    })
+  }
+})
 
 function AppRoot() {
   const sessionChanged = useAuthStore((s) => s.sessionChanged)

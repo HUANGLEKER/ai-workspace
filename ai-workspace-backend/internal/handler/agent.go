@@ -186,10 +186,7 @@ func RunAgentStream(c *gin.Context) {
 	ctx := c.Request.Context()
 	if len(memoryContext) > 0 {
 		if memoryFrame, mErr := json.Marshal(map[string]any{"type": "memory", "memories": memoryContext}); mErr == nil {
-			fmt.Fprintf(w, "data: %s\n\n", memoryFrame)
-			if canFlush {
-				flusher.Flush()
-			}
+			_ = writeSSE(w, flusher, canFlush, "data: %s\n\n", memoryFrame)
 		}
 	}
 

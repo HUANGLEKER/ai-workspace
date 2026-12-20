@@ -16,6 +16,7 @@ it('sends persistent regeneration IDs and dispatches persisted message IDs', () 
   const [url, body, opts] = mocks.stream.mock.calls[0]
   expect(url).toBe('/api/chat/send')
   expect(body.regenerateMessageId).toBe(9)
+  expect(opts.requireDone).toBe(true)
   opts.onMeta('{"type":"message_ids","userId":10,"assistantId":11}')
   expect(ids).toHaveBeenCalledWith({ type: 'message_ids', userId: 10, assistantId: 11 })
   ragChatStream(
@@ -26,6 +27,7 @@ it('sends persistent regeneration IDs and dispatches persisted message IDs', () 
     vi.fn(),
   )
   expect(mocks.stream.mock.calls[1][1].regenerateMessageId).toBe(8)
+  expect(mocks.stream.mock.calls[1][2].requireDone).toBe(true)
 })
 it('deletes individual messages through owned session paths', async () => {
   await deleteChatMessage(1, 2)

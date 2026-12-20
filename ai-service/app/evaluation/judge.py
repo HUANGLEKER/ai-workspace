@@ -1,5 +1,5 @@
 import json
-from typing import Tuple
+from typing import Literal, overload
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -11,6 +11,31 @@ _JUDGE_SYSTEM = """You are an evaluation judge. Score whether the answer satisfi
 Return only JSON: {"score": <number from 0 to 1>, "reason": "<short reason>"}."""
 
 
+@overload
+async def judge_answer(
+    question: str,
+    reference: str,
+    answer: str,
+    model: str | None = None,
+    api_key: str | None = None,
+    api_base: str | None = None,
+    with_usage: Literal[False] = False,
+) -> tuple[float, str]: ...
+
+
+@overload
+async def judge_answer(
+    question: str,
+    reference: str,
+    answer: str,
+    model: str | None = None,
+    api_key: str | None = None,
+    api_base: str | None = None,
+    *,
+    with_usage: Literal[True],
+) -> tuple[float, str, dict[str, int | None]]: ...
+
+
 async def judge_answer(
     question: str,
     reference: str,
@@ -19,7 +44,7 @@ async def judge_answer(
     api_key: str | None = None,
     api_base: str | None = None,
     with_usage: bool = False,
-) -> Tuple[float, str]:
+) -> tuple[float, str] | tuple[float, str, dict[str, int | None]]:
     """
     LLM-as-a-judge to evaluate if the answer matches the reference for the question.
     Returns a score (0.0 to 1.0) and a reason string.

@@ -129,7 +129,7 @@ export function LoginPage() {
         </Tooltip>
       </div>
 
-      <div className="relative z-10 w-full max-w-[400px] space-y-5">
+      <main className="relative z-10 w-full max-w-[400px] space-y-5">
         <div className="flex flex-col items-center gap-3 text-center">
           <BrandMark size="lg" />
           <div className="space-y-1">
@@ -209,7 +209,7 @@ export function LoginPage() {
             </form>
           </CardContent>
         </Card>
-      </div>
+      </main>
     </div>
   )
 }

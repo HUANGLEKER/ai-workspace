@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from app.config.settings import settings
-from app.embedding.types import LoadedSegment
+from app.models.document import LoadedSegment
 
 logger = logging.getLogger(__name__)
 

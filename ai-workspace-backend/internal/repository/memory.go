@@ -99,7 +99,21 @@ func (r *memoryRepo) CreateEmbeddingTask(task *model.MemoryEmbeddingTask) error 
 }
 
 func (r *memoryRepo) UpdateEmbeddingTask(task *model.MemoryEmbeddingTask) error {
-	return r.db.Save(task).Error
+	if task == nil || task.ID <= 0 {
+		return common.ErrConflict("记忆嵌入任务不存在或已被删除")
+	}
+	res := r.db.Model(task).
+		Select("*").
+		Omit("id", "create_time", "deleted").
+		Where("id = ? AND deleted = 0", task.ID).
+		Updates(task)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("记忆嵌入任务不存在或已被删除")
+	}
+	return nil
 }
 
 func (r *memoryRepo) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbeddingTask, error) {

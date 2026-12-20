@@ -85,6 +85,7 @@ export const sendMessageStream = (
       useMemory: opts?.useMemory ?? false,
     },
     {
+      requireDone: true,
       isActive: opts?.isActive,
       onChunk,
       onDone,

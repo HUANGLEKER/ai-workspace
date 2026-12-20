@@ -44,7 +44,21 @@ func (r *gormJobRepo) CreateJob(job *model.SysJob) error {
 }
 
 func (r *gormJobRepo) SaveJob(job *model.SysJob) error {
-	return r.db.Save(job).Error
+	if job == nil || job.ID <= 0 {
+		return common.ErrConflict("任务不存在或已被删除")
+	}
+	res := r.db.Model(job).
+		Select("*").
+		Omit("id", "create_time", "create_by").
+		Where("id = ?", job.ID).
+		Updates(job)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("任务不存在或已被删除")
+	}
+	return nil
 }
 
 func (r *gormJobRepo) DeleteJob(id int64) error {

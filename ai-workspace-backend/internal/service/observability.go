@@ -68,36 +68,51 @@ type AuditLogQuery struct {
 	To           string
 }
 
+type CurrencyCost struct {
+	Currency  string  `json:"currency"`
+	TotalCost float64 `json:"totalCost"`
+}
+
 type CostSummaryBucket struct {
-	UnknownCalls int64   `json:"unknownCalls"`
-	Date         string  `json:"date,omitempty"`
-	ModelName    string  `json:"modelName,omitempty"`
-	Module       string  `json:"module,omitempty"`
-	TotalCalls   int64   `json:"totalCalls"`
-	ErrorCalls   int64   `json:"errorCalls"`
-	TotalTokens  int64   `json:"totalTokens"`
-	TotalCost    float64 `json:"totalCost"`
-	AvgLatency   float64 `json:"avgLatency"`
-	ErrorRate    float64 `json:"errorRate"`
-	SuccessRate  float64 `json:"successRate"`
+	UnknownCalls      int64          `json:"unknownCalls"`
+	UsageUnknownCalls int64          `json:"usageUnknownCalls"`
+	PriceUnknownCalls int64          `json:"priceUnknownCalls"`
+	Date              string         `json:"date,omitempty"`
+	ModelName         string         `json:"modelName,omitempty"`
+	Module            string         `json:"module,omitempty"`
+	TotalCalls        int64          `json:"totalCalls"`
+	ErrorCalls        int64          `json:"errorCalls"`
+	TotalTokens       int64          `json:"totalTokens"`
+	TotalCost         *float64       `json:"totalCost"`
+	Currency          string         `json:"currency,omitempty"`
+	MixedCurrency     bool           `json:"mixedCurrency,omitempty"`
+	CostsByCurrency   []CurrencyCost `json:"costsByCurrency,omitempty"`
+	AvgLatency        float64        `json:"avgLatency"`
+	ErrorRate         float64        `json:"errorRate"`
+	SuccessRate       float64        `json:"successRate"`
 }
 
 type CostSummary struct {
-	PromptTokens     int64               `json:"promptTokens"`
-	CompletionTokens int64               `json:"completionTokens"`
-	FailedCalls      int64               `json:"failedCalls"`
-	AvgLatencyMs     float64             `json:"avgLatencyMs"`
-	UnknownCalls     int64               `json:"unknownCalls"`
-	TotalCalls       int64               `json:"totalCalls"`
-	ErrorCalls       int64               `json:"errorCalls"`
-	TotalTokens      int64               `json:"totalTokens"`
-	TotalCost        float64             `json:"totalCost"`
-	AvgLatency       float64             `json:"avgLatency"`
-	ErrorRate        float64             `json:"errorRate"`
-	SuccessRate      float64             `json:"successRate"`
-	ByDate           []CostSummaryBucket `json:"byDate"`
-	ByModel          []CostSummaryBucket `json:"byModel"`
-	ByModule         []CostSummaryBucket `json:"byModule"`
+	PromptTokens      int64               `json:"promptTokens"`
+	CompletionTokens  int64               `json:"completionTokens"`
+	FailedCalls       int64               `json:"failedCalls"`
+	AvgLatencyMs      float64             `json:"avgLatencyMs"`
+	UnknownCalls      int64               `json:"unknownCalls"`
+	UsageUnknownCalls int64               `json:"usageUnknownCalls"`
+	PriceUnknownCalls int64               `json:"priceUnknownCalls"`
+	TotalCalls        int64               `json:"totalCalls"`
+	ErrorCalls        int64               `json:"errorCalls"`
+	TotalTokens       int64               `json:"totalTokens"`
+	TotalCost         *float64            `json:"totalCost"`
+	Currency          string              `json:"currency,omitempty"`
+	MixedCurrency     bool                `json:"mixedCurrency,omitempty"`
+	CostsByCurrency   []CurrencyCost      `json:"costsByCurrency,omitempty"`
+	AvgLatency        float64             `json:"avgLatency"`
+	ErrorRate         float64             `json:"errorRate"`
+	SuccessRate       float64             `json:"successRate"`
+	ByDate            []CostSummaryBucket `json:"byDate"`
+	ByModel           []CostSummaryBucket `json:"byModel"`
+	ByModule          []CostSummaryBucket `json:"byModule"`
 }
 
 type TokenUsage struct {
@@ -126,25 +141,28 @@ type AuditLogInput struct {
 	Detail       any
 }
 
-func (s *ObservabilityService) UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error {
-	if price.Currency == "" {
-		price.Currency = "USD"
+func normalizeCurrency(raw string) string {
+	c := strings.ToUpper(strings.TrimSpace(raw))
+	if c == "" {
+		return "USD"
 	}
+	return c
+}
+
+func (s *ObservabilityService) UpsertModelPrice(ctx context.Context, price *model.ModelPrice) error {
+	price.Currency = normalizeCurrency(price.Currency)
 	return s.repo.UpsertModelPrice(ctx, price)
 }
 
 func (s *ObservabilityService) SaveModelPrice(ctx context.Context, input ModelPriceInput) (*model.ModelPrice, error) {
 	provider := strings.TrimSpace(input.Provider)
 	modelName := strings.TrimSpace(input.ModelName)
-	currency := strings.TrimSpace(input.Currency)
+	currency := normalizeCurrency(input.Currency)
 	if provider == "" || modelName == "" {
 		return nil, common.NewBizError(common.CodeBadRequest, "供应商和模型名称不能为空")
 	}
 	if input.InputPricePer1K < 0 || input.OutputPricePer1K < 0 {
 		return nil, common.NewBizError(common.CodeBadRequest, "模型单价不能为负数")
-	}
-	if currency == "" {
-		currency = "USD"
 	}
 	price := &model.ModelPrice{
 		Provider:         provider,
@@ -162,16 +180,13 @@ func (s *ObservabilityService) SaveModelPrice(ctx context.Context, input ModelPr
 func (s *ObservabilityService) RecordCall(ctx context.Context, input LLMCallInput) (*model.LLMCallLog, error) {
 	totalTokens := input.PromptTokens + input.CompletionTokens
 	cost := input.Cost
-	currency := input.Currency
-	if currency == "" {
-		currency = "USD"
-	}
+	currency := normalizeCurrency(input.Currency)
 	priceKnown := cost != 0
 	if !priceKnown && !input.UsageUnknown {
 		if price, ok := s.findPrice(ctx, input.Provider, input.ModelName); ok {
 			cost = float64(input.PromptTokens)/1000*price.InputPricePer1K +
 				float64(input.CompletionTokens)/1000*price.OutputPricePer1K
-			currency = price.Currency
+			currency = normalizeCurrency(price.Currency)
 			priceKnown = true
 		}
 	}
@@ -279,22 +294,59 @@ func (s *ObservabilityService) PageAuditLogs(userID int64, q AuditLogQuery) (com
 	return s.repo.PageAuditLogs(userID, repository.AuditLogQuery(q))
 }
 
+func summarizeCurrencies(rows []repository.CurrencyCostRow) (total *float64, currency string, mixed bool, byCurrency []CurrencyCost) {
+	if len(rows) == 0 {
+		zero := 0.0
+		return &zero, "", false, []CurrencyCost{}
+	}
+	byCurrency = make([]CurrencyCost, 0, len(rows))
+	for _, row := range rows {
+		byCurrency = append(byCurrency, CurrencyCost{
+			Currency:  normalizeCurrency(row.Currency),
+			TotalCost: round6(row.TotalCost),
+		})
+	}
+	if len(byCurrency) == 1 {
+		v := byCurrency[0].TotalCost
+		return &v, byCurrency[0].Currency, false, byCurrency
+	}
+	return nil, "MIXED", true, byCurrency
+}
+
+func groupCurrencyRows(rows []repository.CurrencyCostRow) map[string][]repository.CurrencyCostRow {
+	grouped := make(map[string][]repository.CurrencyCostRow)
+	for _, row := range rows {
+		grouped[row.GroupKey] = append(grouped[row.GroupKey], row)
+	}
+	return grouped
+}
+
 func (s *ObservabilityService) CostSummary(userID int64, q ObservabilitySummaryQuery) (CostSummary, error) {
 	total, err := s.repo.SummaryTotal(userID, repository.ObservabilitySummaryQuery(q))
 	if err != nil {
 		return CostSummary{}, err
 	}
+	currencyRows, err := s.repo.SummaryTotalByCurrency(userID, repository.ObservabilitySummaryQuery(q))
+	if err != nil {
+		return CostSummary{}, err
+	}
+	totalCost, currency, mixed, byCurrency := summarizeCurrencies(currencyRows)
 	summary := CostSummary{
-		PromptTokens:     total.PromptTokens,
-		CompletionTokens: total.CompletionTokens,
-		FailedCalls:      total.ErrorCalls,
-		AvgLatencyMs:     round6(total.AvgLatency),
-		UnknownCalls:     total.UnknownCalls,
-		TotalCalls:       total.TotalCalls,
-		ErrorCalls:       total.ErrorCalls,
-		TotalTokens:      total.TotalTokens,
-		TotalCost:        round6(total.TotalCost),
-		AvgLatency:       round6(total.AvgLatency),
+		PromptTokens:      total.PromptTokens,
+		CompletionTokens:  total.CompletionTokens,
+		FailedCalls:       total.ErrorCalls,
+		AvgLatencyMs:      round6(total.AvgLatency),
+		UnknownCalls:      total.UnknownCalls,
+		UsageUnknownCalls: total.UsageUnknownCalls,
+		PriceUnknownCalls: total.PriceUnknownCalls,
+		TotalCalls:        total.TotalCalls,
+		ErrorCalls:        total.ErrorCalls,
+		TotalTokens:       total.TotalTokens,
+		TotalCost:         totalCost,
+		Currency:          currency,
+		MixedCurrency:     mixed,
+		CostsByCurrency:   byCurrency,
+		AvgLatency:        round6(total.AvgLatency),
 	}
 	summary.ErrorRate, summary.SuccessRate = rates(summary.TotalCalls, summary.ErrorCalls)
 	if summary.ByDate, err = s.summaryBuckets(userID, q, "date(create_time)", "date"); err != nil {
@@ -314,9 +366,14 @@ func (s *ObservabilityService) ModelRanking(userID int64, q ObservabilitySummary
 	if err != nil {
 		return nil, err
 	}
+	currencyRows, err := s.repo.ModelRankingByCurrency(userID, repository.ObservabilitySummaryQuery(q))
+	if err != nil {
+		return nil, err
+	}
+	grouped := groupCurrencyRows(currencyRows)
 	rows := make([]CostSummaryBucket, len(repoRows))
 	for i, row := range repoRows {
-		rows[i] = costSummaryBucketFromRepo(row)
+		rows[i] = costSummaryBucketFromRepo(row, grouped[row.ModelName])
 	}
 	return normalizeSummaryBuckets(rows), nil
 }
@@ -338,9 +395,20 @@ func (s *ObservabilityService) summaryBuckets(userID int64, q ObservabilitySumma
 	if err != nil {
 		return nil, err
 	}
+	currencyRows, err := s.repo.SummaryBucketsByCurrency(userID, repository.ObservabilitySummaryQuery(q), groupExpr, kind)
+	if err != nil {
+		return nil, err
+	}
+	grouped := groupCurrencyRows(currencyRows)
 	rows := make([]CostSummaryBucket, len(repoRows))
 	for i, row := range repoRows {
-		rows[i] = costSummaryBucketFromRepo(row)
+		key := row.Date
+		if kind == "model" {
+			key = row.ModelName
+		} else if kind == "module" {
+			key = row.Module
+		}
+		rows[i] = costSummaryBucketFromRepo(row, grouped[key])
 	}
 	for i := range rows {
 		normalizeSummaryBucket(&rows[i])
@@ -348,17 +416,23 @@ func (s *ObservabilityService) summaryBuckets(userID int64, q ObservabilitySumma
 	return rows, nil
 }
 
-func costSummaryBucketFromRepo(row repository.CostSummaryBucket) CostSummaryBucket {
+func costSummaryBucketFromRepo(row repository.CostSummaryBucket, currencyRows []repository.CurrencyCostRow) CostSummaryBucket {
+	totalCost, currency, mixed, byCurrency := summarizeCurrencies(currencyRows)
 	return CostSummaryBucket{
-		Date:         row.Date,
-		ModelName:    row.ModelName,
-		Module:       row.Module,
-		UnknownCalls: row.UnknownCalls,
-		TotalCalls:   row.TotalCalls,
-		ErrorCalls:   row.ErrorCalls,
-		TotalTokens:  row.TotalTokens,
-		TotalCost:    row.TotalCost,
-		AvgLatency:   row.AvgLatency,
+		Date:              row.Date,
+		ModelName:         row.ModelName,
+		Module:            row.Module,
+		UnknownCalls:      row.UnknownCalls,
+		UsageUnknownCalls: row.UsageUnknownCalls,
+		PriceUnknownCalls: row.PriceUnknownCalls,
+		TotalCalls:        row.TotalCalls,
+		ErrorCalls:        row.ErrorCalls,
+		TotalTokens:       row.TotalTokens,
+		TotalCost:         totalCost,
+		Currency:          currency,
+		MixedCurrency:     mixed,
+		CostsByCurrency:   byCurrency,
+		AvgLatency:        row.AvgLatency,
 	}
 }
 
@@ -370,7 +444,10 @@ func normalizeSummaryBuckets(rows []CostSummaryBucket) []CostSummaryBucket {
 }
 
 func normalizeSummaryBucket(row *CostSummaryBucket) {
-	row.TotalCost = round6(row.TotalCost)
+	if row.TotalCost != nil {
+		v := round6(*row.TotalCost)
+		row.TotalCost = &v
+	}
 	row.AvgLatency = round6(row.AvgLatency)
 	row.ErrorRate, row.SuccessRate = rates(row.TotalCalls, row.ErrorCalls)
 }

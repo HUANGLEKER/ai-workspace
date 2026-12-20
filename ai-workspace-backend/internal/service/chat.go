@@ -285,22 +285,42 @@ func (s *ChatService) ResolveProvider(modelName string) string {
 	return ""
 }
 
-// Explicitly selected models must remain enabled; only an empty binding uses the default provider.
-func (s *ChatService) RequireEnabledModel(name string) error {
+// ResolvedModel holds the validated model name, provider, and optional internal llm_config
+// obtained from a single repository query per request.
+type ResolvedModel struct {
+	Name      string
+	Provider  string
+	LLMConfig map[string]string
+}
+
+// ResolveEnabledModel validates an explicitly selected model in a single query.
+// Empty model name means the default provider should be used.
+func (s *ChatService) ResolveEnabledModel(name string) (*ResolvedModel, error) {
 	if name == "" {
-		return nil
+		return &ResolvedModel{}, nil
 	}
 	m, err := s.repo.FindEnabledModelByName(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if m == nil {
-		return common.NewBizError(common.CodeBadRequest, "会话模型已禁用或不存在，请选择可用模型新建会话")
+		return nil, common.NewBizError(common.CodeBadRequest, "会话模型已禁用或不存在，请选择可用模型新建会话")
 	}
-	if cfg := LlmConfigBody(m); cfg != nil && (cfg["api_base"] == "" || cfg["api_key"] == "") {
-		return common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
+	cfg := LlmConfigBody(m)
+	if cfg != nil && (cfg["api_base"] == "" || cfg["api_key"] == "") {
+		return nil, common.NewBizError(common.CodeBadRequest, "模型 API 地址与密钥必须同时配置")
 	}
-	return nil
+	return &ResolvedModel{
+		Name:      name,
+		Provider:  m.Provider,
+		LLMConfig: cfg,
+	}, nil
+}
+
+// Explicitly selected models must remain enabled; only an empty binding uses the default provider.
+func (s *ChatService) RequireEnabledModel(name string) error {
+	_, err := s.ResolveEnabledModel(name)
+	return err
 }
 
 // LlmConfigBody 把模型配置转为 FastAPI llm_config 字段；api_url/api_key 均为空时

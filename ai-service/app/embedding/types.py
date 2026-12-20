@@ -1,11 +1,4 @@
-"""Shared embedding pipeline value objects."""
-from dataclasses import dataclass
-from typing import Any
+"""Shared embedding pipeline value objects (re-exported for compatibility)."""
+from app.models.document import LoadedSegment
 
-
-@dataclass(frozen=True)
-class LoadedSegment:
-    """Parsed document segment with citation metadata."""
-
-    content: str
-    metadata: dict[str, Any]
+__all__ = ["LoadedSegment"]

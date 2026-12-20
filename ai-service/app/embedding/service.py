@@ -16,7 +16,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from minio import Minio
 
 from app.config.settings import settings
-from app.embedding.types import LoadedSegment
+from app.models.document import LoadedSegment
 from app.graphstore.neo4j_store import build_graph_store_from_settings
 from app.llm.provider import get_embeddings
 from app.models.embedding import ChunkMetadata, EmbeddingBuildRequest, EmbeddingBuildResponse, GraphEntity, GraphRelation

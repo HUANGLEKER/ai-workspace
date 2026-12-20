@@ -27,6 +27,8 @@ type KBRepository interface {
 	PageDocuments(kbID int64, pageNum, pageSize int) (common.PageResult[model.KbDocument], error)
 	CreateDocument(doc *model.KbDocument) error
 	CreateDocumentWithBuildIntent(ctx context.Context, doc *model.KbDocument) (*model.AsyncOperation, error)
+	CreateDocumentWithBuildIntentOwned(ctx context.Context, userID int64, doc *model.KbDocument) (*model.AsyncOperation, error)
+	EnqueueObjectCleanupOperation(ctx context.Context, kbID int64, objectPath string) (*model.AsyncOperation, error)
 	CreateBuildIntentForExistingDocument(ctx context.Context, documentID, kbID, version int64) (*model.AsyncOperation, error)
 	AdvanceDocumentVersionWithBuildIntent(ctx context.Context, kbID int64) ([]model.AsyncOperation, error)
 	BeginDocumentDeleteWithCleanupIntent(ctx context.Context, documentID int64) (*model.AsyncOperation, error)
@@ -78,12 +80,40 @@ func (r *gormKBRepo) CreateKB(kb *model.KbKnowledgeBase) error {
 }
 
 func (r *gormKBRepo) SaveKB(kb *model.KbKnowledgeBase) error {
-	return r.db.Save(kb).Error
+	if kb == nil || kb.ID <= 0 {
+		return common.ErrConflict("知识库不存在或已被删除")
+	}
+	res := r.db.Model(kb).
+		Select("*").
+		Omit("id", "create_time", "deleted", "create_by").
+		Where("id = ? AND create_by = ? AND deleted = 0", kb.ID, kb.CreateBy).
+		Updates(kb)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("知识库不存在、已删除或归属已变更")
+	}
+	return nil
 }
 
 func (r *gormKBRepo) BeginKBDelete(id int64, task *model.KbLifecycleTask) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.KbKnowledgeBase{}).Where("id = ? AND status = ?", id, model.KBStatusActive).Update("status", model.KBStatusDeleting)
+		var kb model.KbKnowledgeBase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND deleted = 0", id).
+			First(&kb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("knowledge base")
+			}
+			return err
+		}
+		if kb.Status != model.KBStatusActive {
+			return common.NewBizError(common.CodeConflict, "知识库正在删除")
+		}
+		res := tx.Model(&model.KbKnowledgeBase{}).
+			Where("id = ? AND status = ? AND deleted = 0", id, model.KBStatusActive).
+			Update("status", model.KBStatusDeleting)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -100,7 +130,24 @@ func (r *gormKBRepo) DeleteKB(id int64) error {
 
 func (r *gormKBRepo) DeleteKBCascade(kbID int64, documentIDs []int64) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if len(documentIDs) > 0 {
+		var kb model.KbKnowledgeBase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND deleted = 0", kbID).
+			First(&kb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("knowledge base")
+			}
+			return err
+		}
+		if len(documentIDs) == 0 {
+			var docCount int64
+			if err := tx.Model(&model.KbDocument{}).Where("kb_id = ? AND deleted = 0", kbID).Count(&docCount).Error; err != nil {
+				return err
+			}
+			if docCount > 0 {
+				return common.ErrConflict("知识库仍有待清理文档")
+			}
+		} else {
 			for _, value := range []any{&model.KbChunkMetadata{}, &model.KbEntity{}, &model.KbRelation{}} {
 				if err := tx.Where("kb_id = ?", kbID).Delete(value).Error; err != nil {
 					return err
@@ -174,8 +221,27 @@ func deleteDocumentOperation(doc *model.KbDocument) (*model.AsyncOperation, erro
 }
 
 func (r *gormKBRepo) CreateDocumentWithBuildIntent(ctx context.Context, doc *model.KbDocument) (*model.AsyncOperation, error) {
+	return r.CreateDocumentWithBuildIntentOwned(ctx, 0, doc)
+}
+
+func (r *gormKBRepo) CreateDocumentWithBuildIntentOwned(ctx context.Context, userID int64, doc *model.KbDocument) (*model.AsyncOperation, error) {
 	var operation *model.AsyncOperation
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var kb model.KbKnowledgeBase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND deleted = 0", doc.KbID).
+			First(&kb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.ErrNotFound("knowledge base")
+			}
+			return err
+		}
+		if userID > 0 && kb.CreateBy != userID {
+			return common.ErrForbidden()
+		}
+		if kb.Status != model.KBStatusActive {
+			return common.NewBizError(common.CodeConflict, "知识库正在删除")
+		}
 		if doc.DesiredVersion == 0 {
 			doc.DesiredVersion = 1
 		}
@@ -196,6 +262,31 @@ func (r *gormKBRepo) CreateDocumentWithBuildIntent(ctx context.Context, doc *mod
 		return nil, err
 	}
 	return operation, nil
+}
+
+func (r *gormKBRepo) EnqueueObjectCleanupOperation(ctx context.Context, kbID int64, objectPath string) (*model.AsyncOperation, error) {
+	payload, err := json.Marshal(map[string]any{
+		"kb_id":     strconv.FormatInt(kbID, 10),
+		"file_path": objectPath,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var op *model.AsyncOperation
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var createErr error
+		op, createErr = CreateOrGetAsyncOperation(ctx, tx, &model.AsyncOperation{
+			AggregateType:  "KB_OBJECT",
+			AggregateID:    kbID,
+			OperationType:  model.KBOperationObjectCleanup,
+			IdempotencyKey: fmt.Sprintf("kb-object-cleanup:%d:%s", kbID, objectPath),
+			Payload:        string(payload),
+			MaxAttempts:    5,
+			NextRunAt:      time.Now(),
+		})
+		return createErr
+	})
+	return op, err
 }
 
 func (r *gormKBRepo) CreateBuildIntentForExistingDocument(ctx context.Context, documentID, kbID, version int64) (*model.AsyncOperation, error) {

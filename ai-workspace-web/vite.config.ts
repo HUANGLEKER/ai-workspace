@@ -22,11 +22,6 @@ export default defineConfig({
               priority: 30,
             },
             {
-              name: 'xyflow-vendor',
-              test: /node_modules[\\/]@xyflow[\\/]/,
-              priority: 30,
-            },
-            {
               name: 'tanstack-table',
               test: /node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/,
               priority: 30,

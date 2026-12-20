@@ -32,8 +32,9 @@ type workflowOperationPayload struct {
 }
 
 type WorkflowEventPage struct {
-	Records []model.WorkflowRunEvent
-	Cursor  int64
+	Records   []model.WorkflowRunEvent
+	Cursor    int64
+	RunStatus string
 }
 
 type WorkflowOperationLease struct {
@@ -720,13 +721,14 @@ func (r *gormWorkflowReliableRunRepository) ListRunSteps(ctx context.Context, ru
 }
 
 func (r *gormWorkflowReliableRunRepository) ListEventsAfter(ctx context.Context, runID, userID, cursor int64, limit int) (*WorkflowEventPage, error) {
-	if _, err := findWorkflowRunOwned(r.db.WithContext(ctx), runID, userID); err != nil {
+	meta, err := findWorkflowRunMetaOwned(r.db.WithContext(ctx), runID, userID)
+	if err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	page := &WorkflowEventPage{Cursor: cursor}
+	page := &WorkflowEventPage{Cursor: cursor, RunStatus: meta.Status}
 	if err := r.db.WithContext(ctx).Where("run_id = ? AND sequence > ?", runID, cursor).
 		Order("sequence ASC").Limit(limit).Find(&page.Records).Error; err != nil {
 		return nil, err
@@ -947,6 +949,27 @@ func findWorkflowRunByIdempotency(tx *gorm.DB, req CreateWorkflowRunRequest) (*m
 		Where("user_id = ? AND workflow_id = ? AND idempotency_key = ?", req.UserID, req.WorkflowID, req.IdempotencyKey).
 		First(&run).Error
 	return &run, err
+}
+
+type workflowRunMeta struct {
+	ID     int64
+	UserID int64
+	Status string
+}
+
+func findWorkflowRunMetaOwned(db *gorm.DB, runID, userID int64) (*workflowRunMeta, error) {
+	var meta workflowRunMeta
+	err := db.Model(&model.WorkflowRun{}).Select("id", "user_id", "status").First(&meta, runID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, common.ErrNotFound("workflow run")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if meta.UserID != userID {
+		return nil, common.ErrForbidden()
+	}
+	return &meta, nil
 }
 
 func findWorkflowRunOwned(db *gorm.DB, runID, userID int64) (*model.WorkflowRun, error) {

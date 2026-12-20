@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import {
   type AuditLog,
   type CostSummaryBucket,
+  type CurrencyCost,
   getCostSummary,
   getModelRanking,
   type LLMCallLog,
@@ -68,6 +69,28 @@ const RANKING_METRIC_OPTIONS = [
   { value: 'tokens', label: '按 Token' },
   { value: 'calls', label: '按调用数' },
 ] as const
+
+function formatCurrencyAmount(amount: number, currency?: string, digits = 4): string {
+  const code = (currency || 'USD').toUpperCase()
+  const formatted = amount.toFixed(digits)
+  if (code === 'USD') return `$${formatted}`
+  if (code === 'CNY') return `¥${formatted}`
+  if (code === 'EUR') return `€${formatted}`
+  return `${code} ${formatted}`
+}
+
+function formatCostSummary(
+  item: { totalCost: number | null; currency?: string; costsByCurrency?: CurrencyCost[] },
+  digits = 4,
+): string {
+  if (item.costsByCurrency && item.costsByCurrency.length > 0) {
+    return item.costsByCurrency
+      .map((entry) => formatCurrencyAmount(entry.totalCost, entry.currency, digits))
+      .join(' + ')
+  }
+  if (item.totalCost === null) return '多币种'
+  return formatCurrencyAmount(item.totalCost, item.currency, digits)
+}
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear()
@@ -215,6 +238,8 @@ export function ObservabilityPage() {
 
   const summary = summaryQuery.data
   const unknownCalls = summary?.unknownCalls ?? 0
+  const usageUnknownCalls = summary?.usageUnknownCalls ?? 0
+  const priceUnknownCalls = summary?.priceUnknownCalls ?? 0
 
   const statItems = [
     {
@@ -230,13 +255,21 @@ export function ObservabilityPage() {
       key: 'knownTokens',
       label: '已知 Token 总量',
       value: summary ? summary.totalTokens.toLocaleString() : '—',
-      hint: unknownCalls > 0 ? `另有 ${unknownCalls.toLocaleString()} 次未采集用量` : undefined,
+      hint:
+        usageUnknownCalls > 0
+          ? `另有 ${usageUnknownCalls.toLocaleString()} 次未采集用量`
+          : undefined,
     },
     {
       key: 'knownCost',
-      label: '已知费用 (USD)',
-      value: summary ? `$${summary.totalCost.toFixed(4)}` : '—',
-      hint: unknownCalls > 0 ? '仅统计已采集用量的调用' : undefined,
+      label: summary?.mixedCurrency
+        ? '已知费用（多币种）'
+        : `已知费用 (${summary?.currency || 'USD'})`,
+      value: summary ? formatCostSummary(summary, 4) : '—',
+      hint:
+        priceUnknownCalls > 0 || usageUnknownCalls > 0
+          ? '仅统计已采集用量且已配置定价的调用'
+          : undefined,
     },
     {
       key: 'avgLatency',
@@ -247,11 +280,22 @@ export function ObservabilityPage() {
     },
   ]
 
+  const rankingCurrencies = useMemo(() => {
+    const set = new Set<string>()
+    for (const row of rankingQuery.data ?? []) {
+      for (const entry of row.costsByCurrency ?? []) {
+        set.add(entry.currency.toUpperCase())
+      }
+    }
+    return set
+  }, [rankingQuery.data])
+  const rankingMixedCurrency = rankingMetric === 'cost' && rankingCurrencies.size > 1
+
   const rankingBreakdown = useMemo(() => {
     const rows = rankingQuery.data ?? []
     const getVal = (bucket: CostSummaryBucket) =>
       rankingMetric === 'cost'
-        ? bucket.totalCost
+        ? (bucket.totalCost ?? 0)
         : rankingMetric === 'tokens'
           ? bucket.totalTokens
           : bucket.totalCalls
@@ -302,7 +346,7 @@ export function ObservabilityPage() {
             <span className="whitespace-nowrap text-xs text-ink-muted">未采集</span>
           ) : (
             <span className="whitespace-nowrap font-mono tabular-nums text-xs">
-              ${row.original.cost.toFixed(5)}
+              {formatCurrencyAmount(row.original.cost, row.original.currency, 5)}
             </span>
           ),
       },
@@ -376,7 +420,7 @@ export function ObservabilityPage() {
         header: () => <span className="whitespace-nowrap">预估成本</span>,
         cell: ({ row }) => (
           <span className="whitespace-nowrap font-mono tabular-nums text-xs">
-            ${row.original.totalCost.toFixed(4)}
+            {formatCostSummary(row.original, 4)}
           </span>
         ),
       },
@@ -592,7 +636,15 @@ export function ObservabilityPage() {
           <span className="font-semibold tabular-nums text-ink">
             {unknownCalls.toLocaleString()}
           </span>{' '}
-          次调用未采集到 Provider 用量帧（不会按 0 计入），上方 Token 与费用仅代表已知部分。
+          次调用缺少完整费用信息（其中未采集用量{' '}
+          <span className="font-semibold tabular-nums text-ink">
+            {usageUnknownCalls.toLocaleString()}
+          </span>{' '}
+          次，未配置定价{' '}
+          <span className="font-semibold tabular-nums text-ink">
+            {priceUnknownCalls.toLocaleString()}
+          </span>{' '}
+          次），上方 Token 与费用仅代表已知部分。
         </InlineAlert>
       ) : null}
 
@@ -657,12 +709,17 @@ export function ObservabilityPage() {
                   title="暂无模型排行数据"
                   compact
                 />
+              ) : rankingMixedCurrency ? (
+                <InlineAlert variant="info">
+                  当前模型排行包含多种计价币种，无法跨币种直接计算费用占比，请查看下方表格中的分币种小计或切换至「按
+                  Token / 按调用数」。
+                </InlineAlert>
               ) : (
                 <div className="space-y-3">
                   {rankingBreakdown.items.map((item) => {
                     const value =
                       rankingMetric === 'cost'
-                        ? item.totalCost
+                        ? (item.totalCost ?? 0)
                         : rankingMetric === 'tokens'
                           ? item.totalTokens
                           : item.totalCalls
@@ -672,7 +729,7 @@ export function ObservabilityPage() {
                         : 0
                     const formattedValue =
                       rankingMetric === 'cost'
-                        ? `$${item.totalCost.toFixed(4)}`
+                        ? formatCostSummary(item, 4)
                         : rankingMetric === 'tokens'
                           ? `${item.totalTokens.toLocaleString()} Token`
                           : `${item.totalCalls.toLocaleString()} 次`

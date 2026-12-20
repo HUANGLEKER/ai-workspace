@@ -460,9 +460,17 @@ func (s *KBService) UploadDocument(ctx context.Context, kbID, userID int64, file
 		FileType: fileType,
 		Status:   model.DocStatusPending,
 	}
-	if _, err := s.repo.CreateDocumentWithBuildIntent(ctx, doc); err != nil {
-		if cleanupErr := s.store.Delete(ctx, objectName); cleanupErr != nil {
-			zap.L().Warn("上传事务失败后清理 MinIO 对象失败", zap.String("path", objectName), zap.Error(cleanupErr))
+	if _, err := s.repo.CreateDocumentWithBuildIntentOwned(ctx, userID, doc); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		cleanupErr := s.store.Delete(cleanupCtx, objectName)
+		cancel()
+		if cleanupErr != nil {
+			zap.L().Warn("上传事务失败后清理 MinIO 对象失败，写入异步补偿任务", zap.String("path", objectName), zap.Error(cleanupErr))
+			enqueueCtx, enqueueCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if _, enqueueErr := s.repo.EnqueueObjectCleanupOperation(enqueueCtx, kbID, objectName); enqueueErr != nil {
+				zap.L().Error("写入 MinIO 对象清理补偿任务失败", zap.String("path", objectName), zap.Error(enqueueErr))
+			}
+			enqueueCancel()
 		}
 		return nil, err
 	}

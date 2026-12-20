@@ -112,3 +112,18 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
 - 应用层：`backend`、`ai-service`、`ai-runtime-proxy`、`web` 均非 root 加固（`backend`/`ai-service` uid 10001，`ai-runtime-proxy` uid 101）。`backend` 使用 `--build-arg GOPROXY=https://goproxy.cn,direct` 构建（宿主机 `proxy.golang.org` 易超时，Dockerfile 默认值未改）。Go Gateway 的 GORM logger 已开启 `IgnoreRecordNotFoundError: true`（`SlowThreshold: 200ms`），消除空队列轮询 `async_operation` 时的 `record not found` 噪声日志。
 - 验收基准：`GET http://localhost:8080/health` 返回 `{"status":"UP"}`，Web `http://localhost:3000/` 返回 200，mTLS `/health/ready` 200（检查 pgvector 表和权限）、`/health/live` 404、无客户端证书 400；`scripts/docker-security-acceptance.py` 已收敛为 PG18-only。
 - 提示：Windows 本机测试 `psycopg` 异步连接池需使用 `SelectorEventLoop`；Linux Docker 容器原生支持。
+
+## 2026-12-20 依赖安全升级、基础镜像加固与部署验收
+
+- 依赖升级（保持 `fastapi==0.141.1`、冻结 OpenTelemetry `1.42.1`/`0.63b1`、`mcp==1.30.0` 与 `uv.lock` 120 包总数不变）：
+  - Python Runtime（`ai-service/pyproject.toml` 新增 `[tool.uv] constraint-dependencies` 并重锁 `uv.lock`）：`anyio` `4.13.0 → 4.16.0`（修复 Critical CVE-2026-63374）、`aiohttp` `3.14.0 → 3.14.5`、`starlette` `1.2.1 → 1.10.0`、`urllib3` `2.7.0 → 2.8.1`、`yarl` `1.24.2 → 1.25.1`。
+  - Go Gateway（`ai-workspace-backend/go.mod`）：间接依赖 `golang.org/x/image` `v0.16.0 → v0.49.0`（验证码拼图单测与线上 `/api/auth/captcha/slide/init` 验证通过）。
+  - Web 前端（`ai-workspace-web/package.json`）：`mermaid` `^11.16.1 (11.17.2) → ^12.4.1`，传递依赖 `katex` `0.16.47 → 0.18.10`；`dist/index.html` 无 `xyflow` 预加载或样式表。
+- 基础镜像与代理加固：
+  - `ai-service/Dockerfile`：`python:3.14.11-slim-trixie` 更新至 digest `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76`，运行层（`USER app` 前）执行 `apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*`。
+  - `ai-workspace-backend/Dockerfile`、`ai-runtime-proxy/Dockerfile`、`docker-compose.app.yml`（`web` `dockerfile_inline`）：运行层（非 root `USER` 前）加入 `apk upgrade --no-cache`。
+  - `ai-runtime-proxy/nginx.conf`：生效配置已包含 `location = /eval/run` 610s 单次请求超时路由（`proxy_next_upstream off`）。
+- 成品复扫（`aquasec/trivy:latest` 容器）：
+  - `go.mod`：`10 → 0`；`pnpm-lock.yaml`：`1 → 0`；`uv.lock`：`39 → 4`（Critical `1 → 0`、High `15 → 0`，仅余 4 条 Medium：`multidict 6.7.1`、`opentelemetry-api 1.42.1` 2 条、`pydantic-settings 2.14.1`）。
+  - 成品镜像：`aiworkspace-backend`、`aiworkspace-ai-runtime-proxy`、`aiworkspace-web` 均为 `0` 漏洞；`aiworkspace-ai-service` `0` Critical（余 202 条无上游修复版本的 Debian 13.8 系统包命中，以及上述 4 条 Python 锁文件 Medium 与基础镜像系统 Python 自带的 `setuptools 70.3.0` 3 条命中）。
+- 线上验证：`aiworkspace` 8 容器全部运行且健康，4 个应用容器镜像 ID 全部更新；Web HTTP 200 且不含 `xyflow`、Gateway `/health` `UP`、滑块验证码接口返回 200 有效 base64 图片、`nginx -t` 通过、mTLS `/health/ready` 返回 200、经代理 `/health/live` 返回 404、无客户端证书返回 400。

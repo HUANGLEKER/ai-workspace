@@ -20,7 +20,11 @@ import {
 import { cn } from '@/lib/cn'
 import { appShell } from '@/styles/design'
 import type { ChatModel, KnowledgeBase } from '@/types'
-import { getWorkflowNodeMeta, normalizeWorkflowNodeType } from './workflowDefinition'
+import {
+  getWorkflowNodeMeta,
+  nodeSupportsMaxRetries,
+  normalizeWorkflowNodeType,
+} from './workflowDefinition'
 
 export interface WorkflowInspectorProps {
   selectedNode: Node | null
@@ -322,7 +326,7 @@ export function WorkflowInspector({
             <FormField
               label="有界 AST 表达式"
               htmlFor="wf-node-expr"
-              hint="使用安全有界表达式求值，禁止属性访问、任意函数与推导式"
+              hint="支持直接引用变量（如 input != &quot;&quot;、len(input) &gt; 0）或 {{input}}；未定义变量会报错，禁止属性访问与任意函数"
             >
               <Textarea
                 id="wf-node-expr"
@@ -372,26 +376,28 @@ export function WorkflowInspector({
             </>
           ) : null}
 
-          <FormField
-            label="最大重试次数（0–10）"
-            htmlFor="wf-node-retry"
-            hint="单节点失败后最多自动重试 10 次"
-          >
-            <Input
-              id="wf-node-retry"
-              size="sm"
-              type="number"
-              min={0}
-              max={10}
-              className="tabular-nums"
-              value={Number(nodeData.maxRetries ?? 0)}
-              onChange={(e) =>
-                onUpdateNodeData({
-                  maxRetries: Math.min(10, Math.max(0, Number(e.target.value) || 0)),
-                })
-              }
-            />
-          </FormField>
+          {nodeSupportsMaxRetries(nodeType, nodeData) ? (
+            <FormField
+              label="最大重试次数（0–10）"
+              htmlFor="wf-node-retry"
+              hint="仅适用于幂等/只读节点，失败后最多自动重试 10 次"
+            >
+              <Input
+                id="wf-node-retry"
+                size="sm"
+                type="number"
+                min={0}
+                max={10}
+                className="tabular-nums"
+                value={Number(nodeData.maxRetries ?? 0)}
+                onChange={(e) =>
+                  onUpdateNodeData({
+                    maxRetries: Math.min(10, Math.max(0, Number(e.target.value) || 0)),
+                  })
+                }
+              />
+            </FormField>
+          ) : null}
 
           <div className="border-t border-line pt-3">
             <Button

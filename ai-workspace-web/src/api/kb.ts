@@ -115,6 +115,7 @@ export const ragChatStream = (
   },
 ) =>
   streamSSE('/api/rag/chat', params, {
+    requireDone: true,
     isActive: opts?.isActive,
     onChunk,
     onDone,

@@ -96,7 +96,23 @@ func (r *agentTeamRepo) CreateTeam(team *model.AgentTeam) error { return r.teamR
 func (r *agentTeamRepo) SaveTeam(team *model.AgentTeam) error   { return r.teamRepo.Save(team) }
 func (r *agentTeamRepo) DeleteTeam(id int64) error              { return r.teamRepo.DeleteByID(id) }
 func (r *agentTeamRepo) CreateRun(run *model.AgentRun) error    { return r.db.Create(run).Error }
-func (r *agentTeamRepo) SaveRun(run *model.AgentRun) error      { return r.db.Save(run).Error }
+func (r *agentTeamRepo) SaveRun(run *model.AgentRun) error {
+	if run == nil || run.ID <= 0 {
+		return common.ErrConflict("Agent 运行记录不存在或已被删除")
+	}
+	res := r.db.Model(run).
+		Select("*").
+		Omit("id", "create_time", "deleted", "user_id").
+		Where("id = ? AND user_id = ? AND deleted = 0", run.ID, run.UserID).
+		Updates(run)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("Agent 运行记录不存在或已被删除")
+	}
+	return nil
+}
 
 func (r *agentTeamRepo) FindRunOwned(runID, userID int64) (*model.AgentRun, error) {
 	var run model.AgentRun
@@ -128,6 +144,20 @@ func (r *agentTeamRepo) FinishRun(run *model.AgentRun, steps []model.AgentRunSte
 				return err
 			}
 		}
-		return tx.Save(run).Error
+		if run == nil || run.ID <= 0 {
+			return common.ErrConflict("Agent 运行记录不存在或已被删除")
+		}
+		res := tx.Model(run).
+			Select("*").
+			Omit("id", "create_time", "deleted", "user_id").
+			Where("id = ? AND user_id = ? AND deleted = 0", run.ID, run.UserID).
+			Updates(run)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.ErrConflict("Agent 运行记录不存在或已被删除")
+		}
+		return nil
 	})
 }

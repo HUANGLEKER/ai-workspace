@@ -152,7 +152,7 @@ func TestObservabilitySummarizesByDateModelAndModule(t *testing.T) {
 	if summary.PromptTokens != 37 || summary.CompletionTokens != 18 || summary.AvgLatencyMs != 30 || summary.FailedCalls != 1 {
 		t.Fatalf("成本接口明细不符: %+v", summary)
 	}
-	if summary.TotalCalls != 3 || summary.TotalTokens != 55 || summary.TotalCost != 0.35 {
+	if summary.TotalCalls != 3 || summary.TotalTokens != 55 || summary.TotalCost == nil || *summary.TotalCost != 0.35 || summary.Currency != "USD" || summary.MixedCurrency {
 		t.Fatalf("总体聚合不符: %+v", summary)
 	}
 	if summary.SuccessRate != 0.666667 || summary.ErrorRate != 0.333333 {
@@ -182,8 +182,36 @@ func TestObservabilityModelRankingOrdersByCost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("模型排名失败: %v", err)
 	}
-	if len(rows) != 2 || rows[0].ModelName != "expensive" || rows[0].TotalCost != 0.5 || rows[0].ErrorRate != 0.5 {
+	if len(rows) != 2 || rows[0].ModelName != "expensive" || rows[0].TotalCost == nil || *rows[0].TotalCost != 0.5 || rows[0].ErrorRate != 0.5 {
 		t.Fatalf("模型排名不符: %+v", rows)
+	}
+}
+
+func TestObservabilityMixedCurrencyAndUnknownBreakdown(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 6, 10, 0, 0, 0, time.Local)
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "usd-m", PromptTokens: 100, CompletionTokens: 50, Cost: 1.0, Currency: "usd", Status: "SUCCESS", CreatedAt: now})
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "cny-m", PromptTokens: 100, CompletionTokens: 50, Cost: 7.0, Currency: "CNY", Status: "SUCCESS", CreatedAt: now})
+	// Missing price (usage known)
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "unpriced-m", PromptTokens: 10, CompletionTokens: 20, Status: "SUCCESS", CreatedAt: now})
+	// Missing usage
+	_, _ = svc.RecordCall(ctx, LLMCallInput{UserID: userA, Module: "chat", ModelName: "no-usage-m", UsageUnknown: true, Status: "SUCCESS", CreatedAt: now})
+
+	summary, err := svc.CostSummary(userA, ObservabilitySummaryQuery{From: "2026-07-06", To: "2026-07-06"})
+	if err != nil {
+		t.Fatalf("聚合失败: %v", err)
+	}
+	if summary.TotalCost != nil || !summary.MixedCurrency || summary.Currency != "MIXED" {
+		t.Fatalf("混币种不得直接相加: %+v", summary)
+	}
+	if len(summary.CostsByCurrency) != 2 ||
+		summary.CostsByCurrency[0].Currency != "CNY" || summary.CostsByCurrency[0].TotalCost != 7 ||
+		summary.CostsByCurrency[1].Currency != "USD" || summary.CostsByCurrency[1].TotalCost != 1 {
+		t.Fatalf("按币种小计不符: %+v", summary.CostsByCurrency)
+	}
+	if summary.UnknownCalls != 2 || summary.UsageUnknownCalls != 1 || summary.PriceUnknownCalls != 1 {
+		t.Fatalf("缺失统计拆分不符: unknown=%d usage=%d price=%d", summary.UnknownCalls, summary.UsageUnknownCalls, summary.PriceUnknownCalls)
 	}
 }
 

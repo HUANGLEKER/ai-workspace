@@ -7,6 +7,13 @@ import {
 } from '@/stores/userScope'
 
 let refreshing: Promise<boolean> | null = null
+let expiredEpoch: number | null = null
+let sessionExpiredHandler: (() => void) | null = null
+
+export function setSessionExpiredHandler(handler: (() => void) | null) {
+  sessionExpiredHandler = handler
+}
+
 onUserReset(() => {
   refreshing = null
 })
@@ -43,12 +50,10 @@ export function refreshSession(): Promise<boolean> {
 
 export async function expireSession() {
   const epoch = userEpoch()
+  if (!sessionCurrent(epoch) || expiredEpoch === epoch) return
+  expiredEpoch = epoch
   const { useAuthStore } = await import('@/stores/auth')
-  const { default: router } = await import('@/router')
   if (!sessionCurrent(epoch)) return
   useAuthStore.getState().logout()
-  const location = router.state.location
-  if (location.pathname !== '/login') {
-    void router.navigate({ to: '/login', search: { redirect: location.href }, replace: true })
-  }
+  sessionExpiredHandler?.()
 }

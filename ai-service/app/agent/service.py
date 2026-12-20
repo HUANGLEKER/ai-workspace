@@ -262,9 +262,15 @@ async def run_agent_team(req: AgentTeamRunRequest) -> AgentTeamRunResponse:
         if mode not in ("sequential", "round_robin", "supervisor"):
             raise ValueError("Unsupported team routing mode")
         index = 0
+        selected: int | None = None
         completed = False
         while len(steps) < maximum:
-            member = agents[selected] if mode == "supervisor" and index == 1 else agents[index % len(agents)]
+            if mode == "supervisor" and index == 1:
+                if selected is None:
+                    raise ValueError("Supervisor did not select a member")
+                member = agents[selected]
+            else:
+                member = agents[index % len(agents)]
             coordinator = mode == "supervisor" and index % 2 == 0
             system = member.get("system_prompt")
             if mode == "round_robin":

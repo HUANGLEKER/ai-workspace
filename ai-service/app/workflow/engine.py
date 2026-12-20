@@ -19,7 +19,6 @@ definition schema:
     transform: {"template": "...", "format": "text|json"}（模板转换）
     end:    无（终点，把上游变量作为最终 outputs.result）
 """
-import ast
 import asyncio
 import copy
 import hashlib
@@ -114,6 +113,15 @@ def _validate_execution_node(node: dict[str, Any], *, reliable: bool, depth: int
         )
 
     data = node.get("data") or {}
+    if kind not in {"retry", "approval", "wait", "start", "end"}:
+        try:
+            retries = _node_max_retries(node)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowExecutionError("INVALID_DEFINITION", str(exc), node_id) from exc
+        if retries > 0 and node_capability(node) == "NON_IDEMPOTENT_WRITE":
+            raise WorkflowExecutionError(
+                "INVALID_DEFINITION", "非幂等写节点禁止配置自动重试", node_id
+            )
     if kind == "retry" and isinstance(data.get("node"), dict):
         _validate_execution_node(data["node"], reliable=reliable, depth=depth + 1)
     elif kind == "parallel":
@@ -152,6 +160,8 @@ def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
             )
         adjacency.setdefault(source, []).append(target)
         indegree[target] += 1
+
+    _validate_graph_edges(nodes, definition.get("edges") or [], reliable=True)
 
     queue = [node_id for node_id, degree in indegree.items() if degree == 0]
     visited = 0
@@ -215,50 +225,170 @@ def _edge_branch(edge: dict) -> str:
     return ""
 
 
-def _safe_eval(expr: str) -> Any:
-    """Evaluate a small expression subset used by condition nodes."""
-    tree = ast.parse(expr, mode="eval")
+def _normalize_branch_key(node_type: str, edge: dict) -> str:
+    key = _edge_branch(edge)
+    if key in ("else", "*"):
+        key = "default"
+    if node_type == "condition":
+        key = {"yes": "true", "1": "true", "no": "false", "0": "false"}.get(key, key)
+    return key
 
-    def visit(node: ast.AST) -> Any:
-        if isinstance(node, ast.Expression):
-            return visit(node.body)
-        if isinstance(node, ast.Constant):
-            return node.value
-        if isinstance(node, ast.Name):
-            return node.id
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            return not bool(visit(node.operand))
-        if isinstance(node, ast.BoolOp):
-            values = [bool(visit(v)) for v in node.values]
-            if isinstance(node.op, ast.And):
-                return all(values)
-            if isinstance(node.op, ast.Or):
-                return any(values)
-        if isinstance(node, ast.Compare):
-            left = visit(node.left)
-            for op, comparator in zip(node.ops, node.comparators):
-                right = visit(comparator)
-                ok = (
-                    left == right if isinstance(op, ast.Eq)
-                    else left != right if isinstance(op, ast.NotEq)
-                    else left < right if isinstance(op, ast.Lt)
-                    else left <= right if isinstance(op, ast.LtE)
-                    else left > right if isinstance(op, ast.Gt)
-                    else left >= right if isinstance(op, ast.GtE)
-                    else False
-                )
-                if not ok:
-                    return False
-                left = right
-            return True
-        raise ValueError("condition 节点仅支持常量、比较、and/or/not 表达式")
 
-    return visit(tree)
+def _validate_graph_edges(nodes: list[dict], edges: list[dict], *, reliable: bool) -> None:
+    node_map = {str(n.get("id") or ""): n for n in nodes if n.get("id")}
+    outgoing: dict[str, list[dict]] = {nid: [] for nid in node_map}
+    for edge in edges:
+        src = str(edge.get("source") or "")
+        dst = str(edge.get("target") or "")
+        if src in node_map and dst in node_map:
+            outgoing[src].append(edge)
+
+    def fail(msg: str, node_id: str) -> None:
+        if reliable:
+            raise WorkflowExecutionError("INVALID_DEFINITION", msg, node_id)
+        raise ValueError(msg)
+
+    for nid, node in node_map.items():
+        ntype = _node_type(node)
+        outs = outgoing[nid]
+        if ntype not in ("condition", "switch"):
+            if len(outs) > 1:
+                fail(f"普通节点 {nid} 最多允许一条出边", nid)
+            continue
+        if not outs:
+            continue
+        seen: set[str] = set()
+        for edge in outs:
+            key = _normalize_branch_key(ntype, edge)
+            if ntype == "condition" and key not in ("true", "false", "default"):
+                fail("条件分支必须指定 true、false 或 default", nid)
+            if not key or key in seen or not edge.get("target"):
+                fail("分支为空、重复或缺少目标", nid)
+            seen.add(key)
+        if ntype == "condition" and not (("true" in seen and "false" in seen) or "default" in seen):
+            fail("条件节点必须同时覆盖 true/false 分支或提供 default 分支", nid)
+
+
+def _substitute_template_vars(expr: str, variables: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Replace {{var}} placeholders safely.
+
+    Outside string literals, placeholders are bound to synthetic identifiers in eval_vars
+    so real runtime types (empty string, 0, False, None, lists, dicts) are preserved.
+    Inside string literals, placeholders are rendered as text.
+    """
+    eval_vars = dict(variables)
+    result: list[str] = []
+    i = 0
+    n = len(expr)
+    in_quote: str | None = None
+    tpl_index = 0
+    while i < n:
+        ch = expr[i]
+        if in_quote is not None:
+            if ch == "\\" and i + 1 < n:
+                result.append(expr[i : i + 2])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+                result.append(ch)
+                i += 1
+                continue
+        elif ch in ("'", '"'):
+            in_quote = ch
+            result.append(ch)
+            i += 1
+            continue
+        if ch == "{" and i + 1 < n and expr[i + 1] == "{":
+            end = expr.find("}}", i + 2)
+            if end != -1:
+                key = expr[i + 2 : end].strip()
+                if re.fullmatch(r"[\w.-]+", key):
+                    if key.startswith("_") or key not in variables:
+                        raise ValueError(f"表达式变量不可用: {key}")
+                    if in_quote is not None:
+                        result.append(str(variables[key]))
+                    else:
+                        alias = f"wf_tpl_{tpl_index}"
+                        while alias in eval_vars:
+                            tpl_index += 1
+                            alias = f"wf_tpl_{tpl_index}"
+                        eval_vars[alias] = variables[key]
+                        result.append(alias)
+                        tpl_index += 1
+                    i = end + 2
+                    continue
+        result.append(ch)
+        i += 1
+    return "".join(result), eval_vars
+
+
+def _eval_expression(expr: str, vars: dict[str, Any]) -> Any:
+    from app.workflow.expressions import evaluate
+
+    normalized, eval_vars = _substitute_template_vars(expr, vars)
+    return evaluate(normalized, eval_vars)
 
 
 def _eval_code(expr: str, vars: dict[str, Any]) -> Any:
-    from app.workflow.expressions import evaluate
-    return evaluate(expr, vars)
+    return _eval_expression(expr, vars)
+
+
+def _pick_user_input(inputs: dict[str, Any]) -> Any:
+    for key in ("input", "prompt"):
+        if key in inputs and inputs[key] is not None:
+            return inputs[key]
+    return ""
+
+
+def _node_max_retries(node: dict[str, Any]) -> int:
+    data = node.get("data") or {}
+    raw = data.get("maxRetries")
+    if raw is None:
+        raw = data.get("max_retries")
+    if raw is None or raw == "":
+        return 0
+    retries = int(raw)
+    if not 0 <= retries <= 10:
+        raise ValueError("重试次数必须为 0—10")
+    return retries
+
+
+async def _run_node_with_retry(
+    node: dict,
+    vars: dict[str, Any],
+    model: str | None,
+    memory_prompt: str = "",
+    request_headers: dict[str, str] | None = None,
+) -> Any:
+    ntype = _node_type(node)
+    if ntype in {"retry", "approval", "wait", "start", "end"}:
+        return await _run_node(node, vars, model, memory_prompt, request_headers=request_headers)
+    max_retries = _node_max_retries(node)
+    if max_retries <= 0:
+        return await _run_node(node, vars, model, memory_prompt, request_headers=request_headers)
+    if node_capability(node) == "NON_IDEMPOTENT_WRITE":
+        raise WorkflowExecutionError(
+            "INVALID_DEFINITION",
+            "非幂等写节点禁止配置自动重试",
+            str(node.get("id") or "") or None,
+        )
+    last_error: Exception | None = None
+    for attempt in range(1, max_retries + 2):
+        try:
+            return await _run_node(
+                node,
+                {**vars, "attempt": attempt},
+                model,
+                memory_prompt,
+                request_headers=request_headers,
+            )
+        except Exception as exc:
+            last_error = exc
+            if attempt > max_retries:
+                break
+    assert last_error is not None
+    raise last_error
 
 
 def _json_or_text(value: str) -> Any:
@@ -317,7 +447,23 @@ async def _run_node(
         prompt = _render(str(data.get("prompt", "")), vars)
         if memory_prompt:
             prompt = memory_prompt + "\n\n" + prompt
-        llm = get_chat_llm(model=model)
+        node_id = str(node.get("id") or "")
+        snapshot = resources_context.get().get(node_id)
+        if isinstance(snapshot, dict):
+            node_model = str(snapshot.get("model") or "").strip() or model
+            llm_cfg = snapshot.get("llm_config") or {}
+            if llm_cfg:
+                llm = get_chat_llm(
+                    model=node_model,
+                    api_key=llm_cfg.get("api_key"),
+                    api_base=llm_cfg.get("api_base"),
+                    inherit_config=False,
+                )
+            else:
+                llm = get_chat_llm(model=node_model, inherit_config=False)
+        else:
+            node_model = str(data.get("model") or "").strip() or model
+            llm = get_chat_llm(model=node_model)
         resp = await llm.ainvoke([HumanMessage(content=prompt)])
         record_usage(resp)
         return display_text(resp.content)
@@ -364,10 +510,10 @@ async def _run_node(
         )
 
     if ntype == "condition":
-        expr = _render(str(data.get("expression") or data.get("condition") or ""), vars)
+        expr = str(data.get("expression") or data.get("condition") or "").strip()
         if not expr:
             return False
-        return bool(_safe_eval(expr))
+        return bool(_eval_expression(expr, vars))
 
     if ntype == "switch":
         value = data.get("value")
@@ -515,7 +661,7 @@ async def _run_node(
         expr = str(data.get("expression") or "")
         if not expr:
             raise ValueError("code 节点需要 expression")
-        return _eval_code(_render(expr, vars), vars)
+        return _eval_code(expr, vars)
 
     raise ValueError(f"不支持的节点类型: {ntype}")
 
@@ -552,6 +698,8 @@ def _next_node_id(node: dict, output: Any, outgoing: list[dict]) -> str | None:
         return routes.get(value, routes.get("default"))
     if not outgoing:
         return None
+    if len(outgoing) > 1:
+        raise ValueError("普通节点最多允许一条出边")
     return outgoing[0].get("target")
 
 
@@ -612,7 +760,7 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
             outgoing[source].append(edge)
 
     checkpoint = req.checkpoint
-    user_input = req.inputs.get("input") or req.inputs.get("prompt") or ""
+    user_input = _pick_user_input(req.inputs)
     memory_prompt = format_memory_context(req.memory_context)
     variables = {
         "input": user_input,
@@ -745,7 +893,7 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
             else None
         )
         try:
-            output = await _run_node(
+            output = await _run_node_with_retry(
                 node, variables, req.model, memory_prompt, request_headers=request_headers
             )
         except Exception as exc:
@@ -835,6 +983,15 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
                 steps=steps,
                 output=last_output,
             )
+        if not current or current == _END_CURSOR:
+            return WorkflowRunResponse(
+                status="SUCCEEDED",
+                checkpoint=_reliable_checkpoint(
+                    None, variables, completed_nodes, checkpoint.resume_input
+                ),
+                steps=steps,
+                output=last_output,
+            )
     raise WorkflowExecutionError("INVALID_DEFINITION", f"执行节点数超过上限 {MAX_NODES}")
 
 
@@ -865,6 +1022,7 @@ async def run_definition(
     for node in nodes:
         _validate_execution_node(node, reliable=False)
     edges = spec.get("edges") or []
+    _validate_graph_edges(nodes, edges, reliable=False)
     node_map = {n["id"]: n for n in nodes}
     _topo_order(nodes, edges)
     outgoing: dict[str, list[dict]] = {n["id"]: [] for n in nodes}
@@ -874,7 +1032,7 @@ async def run_definition(
             outgoing[src].append(edge)
 
     # 变量表初始化：input/prompt 均指向用户输入，便于模板引用
-    user_input = inputs.get("input") or inputs.get("prompt") or ""
+    user_input = _pick_user_input(inputs)
     memory_prompt = format_memory_context(memory_context)
     vars: dict[str, Any] = {"input": user_input, "prompt": user_input, "memory": memory_prompt, **inputs}
 
@@ -889,7 +1047,7 @@ async def run_definition(
         executed.add(current)
         nid = current
         node = node_map[nid]
-        out = await _run_node(node, vars, model, memory_prompt)
+        out = await _run_node_with_retry(node, vars, model, memory_prompt)
         vars[nid] = out
         vars["_last"] = out
         # result 取最后一个「实质」节点的输出，控制节点和 start/end 不计入
@@ -897,6 +1055,8 @@ async def run_definition(
         if ntype not in ("start", "end", "condition", "switch"):
             last_output = out.get("output") if ntype == "retry" and isinstance(out, dict) and "output" in out else out
         current = _next_node_id(node, out, outgoing.get(nid, []))
+        if not current:
+            break
     else:
         raise ValueError(f"执行节点数超过上限 {MAX_NODES}")
 

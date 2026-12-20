@@ -22,14 +22,19 @@ from app.vectorstore.pgvector_repository import get_pgvector_repository, resolve
 logger = logging.getLogger(__name__)
 
 
-class RetrievalState(TypedDict, total=False):
-    """检索图共享状态：各节点写入独立 key，merge 节点统一产出 sources。"""
+class _RetrievalInput(TypedDict):
+    """检索图必填入口字段。"""
 
     question: str
     kb_id: str
     top_k: int
     enable_web_search: bool
     active_versions: dict[str, int]
+
+
+class RetrievalState(_RetrievalInput, total=False):
+    """检索图共享状态：各节点写入独立 key，merge 节点统一产出 sources。"""
+
     local_docs: list[SourceDocument]
     graph_docs: list[SourceDocument]
     web_docs: list[SourceDocument]

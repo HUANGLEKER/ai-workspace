@@ -774,14 +774,25 @@ components:
         errorMsg: { type: string }
     KnownCostSummary:
       type: object
-      description: Totals include known components. Calls with missing usage or price count once toward unknownCalls.
+      description: Totals include known components. When multiple currencies appear, totalCost is null and costsByCurrency provides per-currency subtotals.
       properties:
         unknownCalls: { type: integer, format: int64 }
+        usageUnknownCalls: { type: integer, format: int64 }
+        priceUnknownCalls: { type: integer, format: int64 }
         totalCalls: { type: integer, format: int64 }
         promptTokens: { type: integer, format: int64 }
         completionTokens: { type: integer, format: int64 }
         totalTokens: { type: integer, format: int64 }
-        totalCost: { type: number }
+        totalCost: { type: number, nullable: true }
+        currency: { type: string }
+        mixedCurrency: { type: boolean }
+        costsByCurrency:
+          type: array
+          items:
+            type: object
+            properties:
+              currency: { type: string }
+              totalCost: { type: number }
         avgLatencyMs: { type: number }
         failedCalls: { type: integer, format: int64 }
         avgLatency: { type: number, description: Same milliseconds as avgLatencyMs }

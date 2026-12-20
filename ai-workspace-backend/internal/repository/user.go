@@ -73,7 +73,21 @@ func (r *gormUserRepo) FindByID(id int64) (*model.SysUser, error) {
 }
 
 func (r *gormUserRepo) Save(user *model.SysUser) error {
-	return r.db.Save(user).Error
+	if user == nil || user.ID <= 0 {
+		return common.ErrConflict("用户不存在或已被删除")
+	}
+	res := r.db.Model(user).
+		Select("*").
+		Omit("id", "create_time", "deleted", "username").
+		Where("id = ? AND deleted = 0", user.ID).
+		Updates(user)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return common.ErrConflict("用户不存在或已被删除")
+	}
+	return nil
 }
 
 func (r *gormUserRepo) DeleteByID(id int64) error {

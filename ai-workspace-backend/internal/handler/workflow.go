@@ -130,7 +130,7 @@ func RunWorkflow(c *gin.Context) {
 		acceptWorkflowRun(c, existing)
 		return
 	}
-	if !middleware.EnforceModelRateLimit(c, workflow.Model) {
+	if !middleware.EnforceModelRateLimits(c, service.WorkflowSvc.CollectModels(workflow)) {
 		return
 	}
 	startRequest.MemoryContext = recallMemoryContext(c.Request.Context(), userID, req.Input, "workflow", id, req.UseMemory)
@@ -231,16 +231,26 @@ func WorkflowRunEvents(c *gin.Context) {
 
 	prepareSSE(c)
 	terminalSeen := isWorkflowTerminalStatus(run.Status)
-	pollTicker := time.NewTicker(250 * time.Millisecond)
+	const (
+		minPollInterval = 250 * time.Millisecond
+		maxPollInterval = 2 * time.Second
+	)
+	pollInterval := minPollInterval
 	keepaliveTicker := time.NewTicker(15 * time.Second)
-	defer pollTicker.Stop()
 	defer keepaliveTicker.Stop()
 
 	for {
 		page, pageErr := service.WorkflowSvc.ListRunEvents(c.Request.Context(), runID, userID, cursor, 100)
 		if pageErr != nil {
 			zap.L().Warn("读取 Workflow 持久化事件失败", zap.Int64("run_id", runID), zap.Int64("cursor", cursor), zap.Error(pageErr))
+			if errFrame, mErr := json.Marshal(map[string]string{"error": "读取工作流事件失败，请重连"}); mErr == nil {
+				_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", errFrame)
+				c.Writer.Flush()
+			}
 			return
+		}
+		if isWorkflowTerminalStatus(page.RunStatus) {
+			terminalSeen = true
 		}
 		for _, event := range page.Records {
 			payload, payloadErr := newWorkflowRunEventResponse(event)
@@ -266,13 +276,25 @@ func WorkflowRunEvents(c *gin.Context) {
 			return
 		}
 		if len(page.Records) == 100 {
+			pollInterval = minPollInterval
 			continue
 		}
+		if len(page.Records) > 0 {
+			pollInterval = minPollInterval
+		} else if pollInterval < maxPollInterval {
+			pollInterval *= 2
+			if pollInterval > maxPollInterval {
+				pollInterval = maxPollInterval
+			}
+		}
+		timer := time.NewTimer(pollInterval)
 		select {
 		case <-c.Request.Context().Done():
+			timer.Stop()
 			return
-		case <-pollTicker.C:
+		case <-timer.C:
 		case <-keepaliveTicker.C:
+			timer.Stop()
 			if _, writeErr := fmt.Fprint(c.Writer, ": keepalive\n\n"); writeErr != nil {
 				return
 			}

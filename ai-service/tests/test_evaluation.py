@@ -64,6 +64,24 @@ class EvaluationRunnerTest(unittest.IsolatedAsyncioTestCase):
         agent.assert_awaited_once()
         workflow.assert_awaited_once()
 
+    async def test_judge_answer_returns_tuple_matching_with_usage_flag(self):
+        from types import SimpleNamespace
+        from app.evaluation.judge import judge_answer
+
+        fake_llm = AsyncMock()
+        fake_llm.ainvoke.return_value = SimpleNamespace(
+            content='{"score": 0.9, "reason": "accurate"}',
+            usage_metadata={"input_tokens": 12, "output_tokens": 6, "total_tokens": 18},
+        )
+        with patch("app.evaluation.judge.get_chat_llm", return_value=fake_llm):
+            score_only = await judge_answer("q", "ref", "ans", with_usage=False)
+            self.assertEqual(score_only, (0.9, "accurate"))
+            score_with_usage = await judge_answer("q", "ref", "ans", with_usage=True)
+            self.assertEqual(
+                score_with_usage,
+                (0.9, "accurate", {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18}),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
