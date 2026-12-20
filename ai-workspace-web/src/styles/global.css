@@ -198,17 +198,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
 /* ─── 流式输出光标 ─── */
 .streaming-caret {
   display: inline-block;
@@ -520,4 +509,18 @@ body {
   border: 0;
   border-radius: 50%;
   background: var(--c-primary);
+}
+
+/* 放在组件样式之后，覆盖工作台、挂在 body 下的弹层及伪元素。 */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :root *,
+  #app *,
+  :root *::before,
+  :root *::after {
+    scroll-behavior: auto;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
 }

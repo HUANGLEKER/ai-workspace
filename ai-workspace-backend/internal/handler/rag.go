@@ -359,6 +359,7 @@ func RAGChat(c *gin.Context) {
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
+	clientDisconnected = clientDisconnected || ctx.Err() != nil
 	var saveErr error
 	// 普通发送保留部分内容和来源，重新生成仅保存完整结果。
 	if answer.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {

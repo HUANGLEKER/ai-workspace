@@ -6,7 +6,7 @@ MAX_SIZE = 16384
 MAX_NODES = 256
 
 
-def evaluate(expression, variables):
+def evaluate(expression, variables, *, render_literal=None):
     if len(expression) > MAX_SIZE:
         raise ValueError('表达式过长')
     tree = ast.parse(expression, mode='eval')
@@ -22,7 +22,10 @@ def evaluate(expression, variables):
 
     def visit(node):
         if isinstance(node, ast.Expression): return visit(node.body)
-        if isinstance(node, ast.Constant): return bounded(node.value)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str) and render_literal is not None:
+                return bounded(render_literal(node.value))
+            return bounded(node.value)
         if isinstance(node, ast.Name):
             if node.id.startswith('_') or node.id not in variables: raise ValueError('表达式变量不可用')
             return bounded(variables[node.id])

@@ -278,7 +278,7 @@ func (s *KBService) Update(kb *model.KbKnowledgeBase, userID int64) error {
 		return err
 	}
 	kb.CreateBy = existing.CreateBy
-	// Save 全字段覆盖，回填创建时间防止 create_time 被写成零值
+	// 返回已有元数据，仓储仅更新可编辑字段。
 	kb.CreatedAt = existing.CreatedAt
 	kb.Status = existing.Status
 	return s.repo.SaveKB(kb)
@@ -337,6 +337,15 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 		return err
 	}
 	if len(docs) == 0 {
+		// 级联删除已提交但租约失效或任务状态未落库时，只补写终态。
+		deleted, err := s.repo.IsKBDeleted(task.KbID)
+		if err != nil {
+			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
+			return err
+		}
+		if deleted {
+			return s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusSuccess, "")
+		}
 		// The lifecycle task remains retryable until collection cleanup succeeds.
 		body := map[string]any{"kb_id": strconv.FormatInt(task.KbID, 10), "delete_all_versions": true}
 		if err := s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {

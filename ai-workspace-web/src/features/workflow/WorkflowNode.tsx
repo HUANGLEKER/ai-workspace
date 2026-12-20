@@ -149,6 +149,19 @@ export const WorkflowNode = memo(function WorkflowNode({ data, selected }: NodeP
           >
             否
           </span>
+          <span
+            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-medium text-ink-muted"
+            aria-hidden="true"
+          >
+            默认
+          </span>
+          <Handle
+            id="default"
+            type="source"
+            position={Position.Right}
+            aria-label="条件默认出口"
+            className="!h-2.5 !w-2.5 !border-2 !border-line-strong !bg-surface hover:!border-primary"
+          />
           <Handle
             id="false"
             type="source"

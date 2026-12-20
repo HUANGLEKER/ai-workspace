@@ -62,7 +62,7 @@ Redis 限流故障可 fail-open；MeiliSearch、rerank、Neo4j、OCR 等可选�
 
 - Chat、RAG 的多轮用量在页面累计。任一轮缺少完整计数时显示未知。重新生成期间保留原消息，收到持久化 ID 后更新分支，缺少确认时从服务端重新同步。
 - Agent 先持久化终态再发布最终答案。失败和取消同样记录已知用量，未知部分保留空值。单模型调用记录模型及 Provider。Team 的步骤缺少完整用量时整次标注未知。
-- 成本汇总的 `promptTokens` 和 `completionTokens` 只合计已采集值，`unknownCalls` 单列未采集的调用。`avgLatencyMs` 与 `avgLatency` 均为毫秒，`failedCalls` 与 `errorCalls` 均为失败调用数。
+- 成本汇总只累计已采集的 Token。unknownCalls 包含缺用量和仅缺价格的调用，分别由 usageUnknownCalls 和 priceUnknownCalls 统计。模型排行跨币种时按调用数降序，金额分币种展示。avgLatencyMs 与 avgLatency 均为毫秒，failedCalls 与 errorCalls 均为失败调用数。
 - pgvector 查询和混合检索融合保留实体与关系。pgvector 使用无维度约束 `vector` 列支持 1536/3072 等任意维度（仅维度 `<=2000` 可建 HNSW 索引），并以 `fencing_token <= EXCLUDED.fencing_token` 单调约束防乱序覆盖。MeiliSearch 使用自身的超时配置。删除文档或知识库也清理可选 Neo4j 索引，清理失败记录警告。
 
 ### 运行与故障处理

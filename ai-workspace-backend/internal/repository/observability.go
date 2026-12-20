@@ -221,9 +221,8 @@ func (r *gormObservabilityRepo) ModelRanking(userID int64, q ObservabilitySummar
 		SUM(CASE WHEN total_tokens IS NOT NULL AND cost IS NULL THEN 1 ELSE 0 END) AS price_unknown_calls,
 		SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS error_calls,
 		COALESCE(SUM(COALESCE(total_tokens, COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0))), 0) AS total_tokens,
-		COALESCE(SUM(cost), 0) AS total_cost,
 		COALESCE(AVG(latency_ms), 0) AS avg_latency`,
-	).Group("model_name").Order("total_cost DESC, total_tokens DESC, model_name").Scan(&rows).Error
+	).Group("model_name").Order("total_tokens DESC, model_name").Scan(&rows).Error
 	return rows, err
 }
 

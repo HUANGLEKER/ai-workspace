@@ -6,6 +6,42 @@ from unittest.mock import AsyncMock, patch
 
 
 class WorkflowReportRegressionsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_parallel_write_retry_rejected_before_execution(self):
+        from app.workflow.engine import WorkflowExecutionError, run_definition
+
+        for kind in ("webhook", "agent"):
+            child = {"type": "retry", "data": {"node": {"type": kind}}}
+            data = {"maxRetries": 1, "branches": [{"node": child}]}
+            graph = {"nodes": [{"id": "p", "type": "parallel", "data": data}]}
+            with patch("app.workflow.engine._run_node", new_callable=AsyncMock) as run:
+                with self.assertRaisesRegex(WorkflowExecutionError, "非幂等"):
+                    await run_definition(json.dumps(graph), {}, None)
+                run.assert_not_awaited()
+
+    async def test_branch_without_routes_fails_before_execution(self):
+        from app.workflow.engine import run_definition
+        from app.workflow.service import run_workflow
+
+        for kind in ("condition", "switch"):
+            graph = {
+                "nodes": [{"id": "a", "type": "start"}, {"id": "b", "type": kind}],
+                "edges": [{"source": "a", "target": "b"}],
+            }
+            with patch("app.workflow.engine._run_node", new_callable=AsyncMock) as run:
+                with self.assertRaisesRegex(ValueError, "出边"):
+                    await run_definition(json.dumps(graph), {}, None)
+                response = await run_workflow(self._reliable_request(graph))
+                self.assertEqual(response.status, "FAILED")
+                self.assertEqual(response.error.code, "INVALID_DEFINITION")
+                run.assert_not_awaited()
+
+    def test_quoted_placeholders_preserve_literal_content(self):
+        from app.workflow.engine import _eval_expression
+
+        for value in ("O'Brien", r"ab\ncd", 'a"b', "line\nbreak", "{{input}}"):
+            self.assertTrue(_eval_expression("'{{input}}' == input", {"input": value}))
+            self.assertEqual(_eval_expression('"prefix {{input}}"', {"input": value}), "prefix " + value)
+
     def _reliable_request(self, definition, inputs=None, checkpoint=None, resources=None):
         from app.models.workflow import WorkflowRunRequest
 

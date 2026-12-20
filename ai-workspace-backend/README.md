@@ -84,3 +84,9 @@ Chat/RAG 回复持久化 `reply_to_message_id`，禁止猜测历史归属。Agen
 - POST /api/memory/{id}/enable 与 disable 只更新当前用户记录的状态。启用按 UPDATE RETURNING 返回的最新内容建索引。索引失败会报告错误，状态已提交。
 - usage_daily.unknown_count 记录缺失 token 的助手消息数。旧聚合 NULL 表示完整性未知。Dashboard 只汇总已知量，并通过 todayTokensIncomplete、tokenTotalIncomplete 和 tokens KPI 的 incomplete 标记缺失。
 - Workflow 快照在计算 Hash 前精确展开数字指数，不改写历史 Hash。GORM 仅记录 Warn 及以上诊断，参数和驱动错误正文不写入查询日志。
+
+## 删除、取消和运行校验
+
+- KB 普通编辑只更新 ACTIVE 记录的名称、描述和更新时间。删除重试发现父记录已软删且没有有效文档时，只补写任务成功状态。
+- Chat/RAG 重新生成在记录调用日志后再次检查请求取消状态，取消时保留原分支。普通发送仍可持久化部分回答。
+- condition、switch 必须有出边。模型排行在整个查询范围包含多个币种时按调用数降序，单币种按费用降序，同分按 Token 降序、模型名升序。

@@ -359,3 +359,19 @@ func TestKnownFreeModelAndPartialUsage(t *testing.T) {
 		t.Fatal(summary, err)
 	}
 }
+
+func TestObservabilityMixedRankingUsesCalls(t *testing.T) {
+	svc, _ := newObservabilityEnv(t)
+	for _, item := range []struct {
+		name, currency string
+		cost           float64
+	}{{"rare", "CNY", 100}, {"frequent", "USD", 1}, {"frequent", "USD", 1}} {
+		if _, err := svc.RecordCall(context.Background(), LLMCallInput{UserID: userA, Module: "chat", ModelName: item.name, Currency: item.currency, Cost: item.cost, Status: "SUCCESS"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := svc.ModelRanking(userA, ObservabilitySummaryQuery{})
+	if err != nil || len(rows) != 2 || rows[0].ModelName != "frequent" {
+		t.Fatalf("mixed currency order %v: %+v", err, rows)
+	}
+}

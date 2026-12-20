@@ -227,6 +227,9 @@ importers:
       dompurify:
         specifier: ^3.5.1
         version: 3.5.1
+      elkjs:
+        specifier: 0.12.2
+        version: 0.12.2
       highlight.js:
         specifier: ^11.10.0
         version: 11.11.1

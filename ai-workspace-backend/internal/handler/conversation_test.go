@@ -8,7 +8,6 @@ import (
 	"github.com/aiworkspace/backend/internal/model"
 	"github.com/aiworkspace/backend/internal/service"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"net/http/httptest"
 	"strings"
@@ -16,16 +15,18 @@ import (
 )
 
 func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
+	db := setupConversationEOFTestDB(t)
+	oldObs := service.ObservabilitySvc
+	defer func() { service.ObservabilitySvc = oldObs }()
+	service.ObservabilitySvc = service.NewObservabilityService(db)
+	var cancelDuringLog context.CancelFunc
+	if err := db.Callback().Create().Before("gorm:create").Register("test:cancel_during_log", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*model.LLMCallLog); ok && cancelDuringLog != nil {
+			cancelDuringLog()
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AutoMigrate(&model.ChatSession{}, &model.ChatMessage{}, &model.ChatModel{}, &model.RagSession{}, &model.RagMessage{}, &model.KbKnowledgeBase{}, &model.KbDocument{}); err != nil {
-		t.Fatal(err)
-	}
-	conn, _ := db.DB()
-	conn.SetMaxOpenConns(1)
-	defer conn.Close()
 	oldChat, oldRag, oldKB, oldConfig, oldStream := service.ChatSvc, service.RagSvc, service.KBSvc, config.Global, streamConversation
 	defer func() {
 		service.ChatSvc = oldChat
@@ -38,7 +39,7 @@ func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T)
 	service.ChatSvc = service.NewChatService(db, nil)
 	service.RagSvc = service.NewRagService(db)
 	service.KBSvc = service.NewKBService(db, nil, nil)
-	for _, mode := range []string{"before", "partial", "eof", "cancel", "complete"} {
+	for _, mode := range []string{"before", "partial", "eof", "cancel", "cancelDuringLog", "complete"} {
 		for _, rag := range []bool{false, true} {
 			var sid int64
 			if rag {
@@ -61,6 +62,9 @@ func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T)
 				target, _ = service.ChatSvc.FinishTurn(sid, 7, u.ID, "old answer", "", 0)
 			}
 			requestCtx, cancel := context.WithCancel(context.Background())
+			if mode == "cancelDuringLog" {
+				cancelDuringLog = cancel
+			}
 			streamConversation = func(ctx context.Context, path string, body any, line func(string) error) error {
 				text := fmt.Sprint(body)
 				if strings.Contains(text, "old answer") {
@@ -79,7 +83,7 @@ func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T)
 				if mode == "eof" {
 					return nil
 				}
-				if mode == "complete" {
+				if mode == "complete" || mode == "cancelDuringLog" {
 					return line("data: [DONE]")
 				}
 				return line(`data: {"error":"provider failed"}`)
@@ -95,6 +99,10 @@ func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T)
 			} else {
 				ChatSend(c)
 			}
+			cancelDuringLog = nil
+			if mode == "cancelDuringLog" && requestCtx.Err() == nil {
+				t.Error("log callback did not cancel request")
+			}
 			cancel()
 			output := w.Body.String()
 			ids := strings.Index(output, "message_ids")
@@ -104,7 +112,7 @@ func TestConversationPreservesOriginalOnErrorAndUsesRewoundHistory(t *testing.T)
 				if ids < 0 {
 					t.Fatal(output)
 				}
-			} else if ids >= 0 || (mode != "cancel" && !strings.Contains(output, "error")) {
+			} else if ids >= 0 || (mode != "cancel" && mode != "cancelDuringLog" && !strings.Contains(output, "error")) {
 				t.Fatalf("failed replacement must not emit IDs: %s", output)
 			}
 			if rag {

@@ -6,6 +6,19 @@ import {
 } from '../workflowDefinition'
 
 describe('workflowDefinition round-trip and safety', () => {
+  it('maps legacy handles onto rendered condition ports', () => {
+    const parsed = parseWorkflowDefinition(
+      JSON.stringify({
+        nodes: [{ id: 'c', type: 'condition' }],
+        edges: ['yes', 'no', 'else'].map((sourceHandle) => ({
+          source: 'c',
+          target: sourceHandle,
+          sourceHandle,
+        })),
+      }),
+    )
+    expect(parsed.edges.map((e) => e.sourceHandle)).toEqual(['true', 'false', 'default'])
+  })
   it('preserves condition branches, sourceHandle, and data across parse and serialize', () => {
     const raw = JSON.stringify({
       nodes: [

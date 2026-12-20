@@ -352,7 +352,14 @@ export function WorkflowInspector({
                   id="wf-node-method"
                   size="sm"
                   value={String(nodeData.method ?? 'GET')}
-                  onChange={(e) => onUpdateNodeData({ method: e.target.value })}
+                  onChange={(e) => {
+                    const method = e.target.value
+                    onUpdateNodeData(
+                      nodeSupportsMaxRetries('http', { ...nodeData, method })
+                        ? { method }
+                        : { method, maxRetries: 0, max_retries: undefined },
+                    )
+                  }}
                 >
                   <option value="GET">GET</option>
                   <option value="POST">POST</option>

@@ -569,16 +569,16 @@ func workflowEdgeBranch(edge map[string]any) string {
 }
 
 func validateWorkflowOutgoingEdges(nodeTypes map[string]string, outgoing map[string][]map[string]any) error {
-	for nodeID, outs := range outgoing {
-		if len(outs) == 0 {
-			continue
-		}
-		nodeType := nodeTypes[nodeID]
+	for nodeID, nodeType := range nodeTypes {
+		outs := outgoing[nodeID]
 		if nodeType != "condition" && nodeType != "switch" {
 			if len(outs) > 1 {
 				return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("普通节点 %s 最多允许一条出边", nodeID))
 			}
 			continue
+		}
+		if len(outs) == 0 {
+			return common.NewBizError(common.CodeBadRequest, fmt.Sprintf("分支节点 %s 缺少出边", nodeID))
 		}
 		seen := make(map[string]bool, len(outs))
 		for _, edge := range outs {

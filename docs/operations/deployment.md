@@ -127,3 +127,7 @@ docker exec ai-workspace-backend wget -q -O - --ca-certificate=/run/secrets/ai_r
   - `go.mod`：`10 → 0`；`pnpm-lock.yaml`：`1 → 0`；`uv.lock`：`39 → 4`（Critical `1 → 0`、High `15 → 0`，仅余 4 条 Medium：`multidict 6.7.1`、`opentelemetry-api 1.42.1` 2 条、`pydantic-settings 2.14.1`）。
   - 成品镜像：`aiworkspace-backend`、`aiworkspace-ai-runtime-proxy`、`aiworkspace-web` 均为 `0` 漏洞；`aiworkspace-ai-service` `0` Critical（余 202 条无上游修复版本的 Debian 13.8 系统包命中，以及上述 4 条 Python 锁文件 Medium 与基础镜像系统 Python 自带的 `setuptools 70.3.0` 3 条命中）。
 - 线上验证：`aiworkspace` 8 容器全部运行且健康，4 个应用容器镜像 ID 全部更新；Web HTTP 200 且不含 `xyflow`、Gateway `/health` `UP`、滑块验证码接口返回 200 有效 base64 图片、`nginx -t` 通过、mTLS `/health/ready` 返回 200、经代理 `/health/live` 返回 404、无客户端证书返回 400。
+
+### Web 静态资源验收
+
+Web nginx 仅在 /assets/ 启用 JS、CSS 的 gzip，保留 API 与 SSE 的原有代理设置。部署 dist/assets 时包含带哈希的 elk-worker.min-*.js。若外层网关设置 CSP，需允许同源 Worker。通过浏览器检查普通聊天不启动布局 Worker，使用 ELK 的 Mermaid 图表可渲染并在布局后释放 Worker。

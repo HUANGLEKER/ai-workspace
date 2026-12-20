@@ -113,6 +113,10 @@ def _validate_execution_node(node: dict[str, Any], *, reliable: bool, depth: int
         )
 
     data = node.get("data") or {}
+    if kind == "parallel":
+        for branch in data.get("branches") or []:
+            if isinstance(branch, dict) and isinstance(branch.get("node"), dict):
+                _validate_execution_node(branch["node"], reliable=reliable, depth=depth + 1)
     if kind not in {"retry", "approval", "wait", "start", "end"}:
         try:
             retries = _node_max_retries(node)
@@ -124,10 +128,6 @@ def _validate_execution_node(node: dict[str, Any], *, reliable: bool, depth: int
             )
     if kind == "retry" and isinstance(data.get("node"), dict):
         _validate_execution_node(data["node"], reliable=reliable, depth=depth + 1)
-    elif kind == "parallel":
-        for branch in data.get("branches") or []:
-            if isinstance(branch, dict) and isinstance(branch.get("node"), dict):
-                _validate_execution_node(branch["node"], reliable=reliable, depth=depth + 1)
 
 
 def validate_reliable_control_flow(definition: dict[str, Any]) -> None:
@@ -187,6 +187,18 @@ def node_capability(node: dict[str, Any]) -> str:
         if isinstance(child, dict):
             return node_capability(child)
         return "PURE"
+    if node_type == "parallel":
+        # A group retry repeats completed siblings, even if only a read failed.
+        capabilities = {
+            node_capability(branch["node"])
+            for branch in data.get("branches") or []
+            if isinstance(branch, dict) and isinstance(branch.get("node"), dict)
+        }
+        if "NON_IDEMPOTENT_WRITE" in capabilities:
+            return "NON_IDEMPOTENT_WRITE"
+        if "IDEMPOTENT_WRITE" in capabilities:
+            return "IDEMPOTENT_WRITE"
+        return "READ_ONLY" if "READ_ONLY" in capabilities else "PURE"
     if node_type in {"http", "webhook"}:
         method = str(data.get("method") or ("POST" if node_type == "webhook" else "GET")).upper()
         if method in {"GET", "HEAD"}:
@@ -256,7 +268,7 @@ def _validate_graph_edges(nodes: list[dict], edges: list[dict], *, reliable: boo
                 fail(f"普通节点 {nid} 最多允许一条出边", nid)
             continue
         if not outs:
-            continue
+            fail(f"分支节点 {nid} 必须至少有一条出边", nid)
         seen: set[str] = set()
         for edge in outs:
             key = _normalize_branch_key(ntype, edge)
@@ -307,7 +319,8 @@ def _substitute_template_vars(expr: str, variables: dict[str, Any]) -> tuple[str
                     if key.startswith("_") or key not in variables:
                         raise ValueError(f"表达式变量不可用: {key}")
                     if in_quote is not None:
-                        result.append(str(variables[key]))
+                        # Expand only after parsing, so input cannot alter the AST.
+                        result.append(expr[i : end + 2])
                     else:
                         alias = f"wf_tpl_{tpl_index}"
                         while alias in eval_vars:
@@ -324,10 +337,26 @@ def _substitute_template_vars(expr: str, variables: dict[str, Any]) -> tuple[str
 
 
 def _eval_expression(expr: str, vars: dict[str, Any]) -> Any:
-    from app.workflow.expressions import evaluate
+    from app.workflow.expressions import MAX_SIZE, evaluate
+
+    def render_literal(value: str) -> str:
+        remaining = MAX_SIZE
+
+        def substitute(match: re.Match[str]) -> str:
+            nonlocal remaining
+            key = match.group(1)
+            if key.startswith("_") or key not in vars:
+                raise ValueError(f"表达式变量不可用: {key}")
+            text = str(vars[key])
+            remaining -= len(text)
+            if remaining < 0:
+                raise ValueError("表达式结果超出上限")
+            return text
+
+        return _VAR_RE.sub(substitute, value)
 
     normalized, eval_vars = _substitute_template_vars(expr, vars)
-    return evaluate(normalized, eval_vars)
+    return evaluate(normalized, eval_vars, render_literal=render_literal)
 
 
 def _eval_code(expr: str, vars: dict[str, Any]) -> Any:

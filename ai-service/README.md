@@ -56,6 +56,8 @@ uv run --no-sync python -c "import main; print('openapi_paths:', len(main.app.op
 
 用户配置的 HTTP 工具、工作流 HTTP/Webhook 与 SSE MCP 只允许公网目标，内网/loopback/保留 IP 被拒绝，DNS 固定连接且保留 HTTPS 校验。需要内部资源时使用 Gateway 授权的 RAG/Agent 节点；不要填写内部 Runtime URL。工作流不会委托 stdio MCP。
 
+Workflow 在执行前拒绝没有出边的 `condition` 和 `switch` 节点。同步 `parallel` 递归检查分支，包含非幂等写操作时禁止整组自动重试。表达式中带引号的 `{{input}}` 在 AST 解析后按文本替换，保留输入中的引号、反斜杠和换行。直接使用 `input` 可保留原始类型。
+
 代码节点使用受限 AST 表达式：常量、JSON 变量、索引、比较、条件、基础算术及 len/min/max/sum/str/int/float/bool/list/dict/sorted/fail；禁止属性访问、任意调用、幂、推导式，结果最多 16384 项/字符，数值最多 256 bit。retry 为 0—10 次。模型必须启用，API 地址和密钥必须同时配置；密钥仅随内部执行请求传递。
 
 Memory 抽取使用公开 camelCase 请求（兼容原 snake_case），可选 model 只引用注册模型；llm_config 从浏览器传入会被拒绝。该接口执行用户分钟、每日额度和模型限流。

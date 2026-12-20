@@ -57,6 +57,7 @@ type KBRepository interface {
 	FinishLifecycleTask(taskID int64, owner, status, errorMsg string) error
 	ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, error)
 	IsKBActive(kbID int64) (bool, error)
+	IsKBDeleted(kbID int64) (bool, error)
 }
 
 type gormKBRepo struct {
@@ -84,15 +85,14 @@ func (r *gormKBRepo) SaveKB(kb *model.KbKnowledgeBase) error {
 		return common.ErrConflict("知识库不存在或已被删除")
 	}
 	res := r.db.Model(kb).
-		Select("*").
-		Omit("id", "create_time", "deleted", "create_by").
-		Where("id = ? AND create_by = ? AND deleted = 0", kb.ID, kb.CreateBy).
+		Select("kb_name", "description", "update_time").
+		Where("id = ? AND create_by = ? AND deleted = 0 AND status = ?", kb.ID, kb.CreateBy, model.KBStatusActive).
 		Updates(kb)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return common.ErrConflict("知识库不存在、已删除或归属已变更")
+		return common.ErrConflict("知识库不存在、正在删除或归属已变更")
 	}
 	return nil
 }
@@ -922,6 +922,12 @@ func (r *gormKBRepo) ListRetryableLifecycleTasks() ([]model.KbLifecycleTask, err
 	err := r.db.Where("status IN ? OR (status = ? AND lease_until < ?)", []string{model.TaskStatusPending, model.TaskStatusFailed}, model.TaskStatusRunning, time.Now()).
 		Order("id ASC").Find(&tasks).Error
 	return tasks, err
+}
+
+func (r *gormKBRepo) IsKBDeleted(kbID int64) (bool, error) {
+	var count int64
+	err := r.db.Unscoped().Model(&model.KbKnowledgeBase{}).Where("id = ? AND deleted <> 0", kbID).Count(&count).Error
+	return count == 1, err
 }
 
 func (r *gormKBRepo) IsKBActive(kbID int64) (bool, error) {

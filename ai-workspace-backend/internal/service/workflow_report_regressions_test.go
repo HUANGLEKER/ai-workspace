@@ -65,3 +65,12 @@ func TestWorkflowNodeModelResolutionAndCollectModels(t *testing.T) {
 		t.Fatalf("expected resolved llm-1 snapshot for chosen, got %+v", resources)
 	}
 }
+
+func TestWorkflowBranchRequiresOutgoingEdge(t *testing.T) {
+	for _, kind := range []string{"condition", "switch"} {
+		graph := map[string]any{"nodes": []any{map[string]any{"id": "n", "type": kind}}}
+		if validateReliableWorkflowDefinitionValue(graph) == nil || validateWorkflowEdgesValue(graph) == nil {
+			t.Errorf("%s without edges must be rejected", kind)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -375,6 +376,21 @@ func (s *ObservabilityService) ModelRanking(userID int64, q ObservabilitySummary
 	for i, row := range repoRows {
 		rows[i] = costSummaryBucketFromRepo(row, grouped[row.ModelName])
 	}
+	// Preserve token count and model name as tie-breakers. Even when each
+	// model has one currency, different models may use different currencies.
+	mixed := false
+	for _, entry := range currencyRows {
+		if entry.Currency != currencyRows[0].Currency {
+			mixed = true
+			break
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if mixed {
+			return rows[i].TotalCalls > rows[j].TotalCalls
+		}
+		return *rows[i].TotalCost > *rows[j].TotalCost
+	})
 	return normalizeSummaryBuckets(rows), nil
 }
 

@@ -302,6 +302,7 @@ func ChatSend(c *gin.Context) {
 		ErrorMsg:         observabilityError(streamErr, ctx),
 	})
 
+	clientDisconnected = clientDisconnected || ctx.Err() != nil
 	var saveErr error
 	// 普通发送保留部分内容，重新生成仅在收到完整结果后替换分支。
 	if assistantReply.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {

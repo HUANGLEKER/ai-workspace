@@ -153,3 +153,9 @@ uv run --no-sync python -c "import main; print('routes:', len(main.app.routes), 
 ## Motion for React 15.0.3
 
 产品栏、桌面二级导航和 SegmentedControl 共用 SelectionIndicator。layoutId 在同一组内稳定且跨组隔离，180ms 标准缓动。动态响应 prefers-reduced-motion，保留静态选中标记。保持原控件的焦点、键盘和 ARIA 语义。
+
+## 并发与工作流回归
+
+- KB 编辑仅允许 ACTIVE 状态，不能回写生命周期状态。已完成软删除的任务重试只补记成功。Chat/RAG 重新生成在写日志后、提交替换前再次检查取消。
+- condition 和 switch 必须有出边。条件出口保留 true、false、default，表达式字符串在 AST 解析后插值。同步 parallel 包含非幂等写时禁止整组重试。
+- Workflow SSE 只在事件成功解析、交付后推进游标，终态只通知一次。混币种模型排行按调用数降序，未采集用量使用 usageUnknownCalls。

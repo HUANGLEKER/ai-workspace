@@ -73,3 +73,15 @@ Web 使用 Motion for React 15.0.3。切换产品域、桌面二级导航或分�
 ## 登录滑块验证
 
 拼图和滑轨按背景图原始像素换算，起点取 tileX，纵向位置取 tileY。一次性 captchaToken 随登录请求消费，密码错误后自动换题，重新验证后再提交。
+
+## 工作流与用量统计
+
+条件节点提供是、否和默认三个出口。加载旧图时，编辑器将 yes/no、1/0 和 else/* 映射到对应出口。HTTP 节点切换到不支持自动重试的方法时会清除重试设置。工作流事件流只在成功处理事件后更新 Last-Event-ID，异常帧触发重连，每次订阅仅通知一次终态。
+
+模型排行的“未采集用量”列统计 usageUnknownCalls。仅缺模型单价的调用计入 priceUnknownCalls。
+
+### Mermaid 布局与减少动效
+
+Vite 将 Mermaid 对 elkjs/lib/elk.bundled.js 的引用定向到 src/lib/mermaidElk.ts。只有使用 ELK 布局的图表才会请求同源、带内容哈希的 elk-worker.min-*.js。绘图回调和 DOM 留在主线程，每次布局完成或失败后释放 Worker。升级 Mermaid 或 elkjs 时保持版本兼容并运行 Playwright 的 ELK 用例。700 kB 阈值用于检查主线程分包，Worker 资源大小另行核对。
+
+global.css 末尾的 prefers-reduced-motion 规则覆盖应用和 body 下的弹层。新增动画后验证系统偏好动态切换，避免行内动画样式覆盖减少动效设置。

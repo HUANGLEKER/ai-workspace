@@ -238,11 +238,9 @@ export function parseWorkflowDefinition(def?: string): {
         nextData.branch = branch
       }
       const sourceHandle =
-        e.sourceHandle ||
-        (srcType === 'condition' &&
-        (branch === 'true' || branch === 'false' || branch === 'default')
+        srcType === 'condition' && (branch === 'true' || branch === 'false' || branch === 'default')
           ? branch
-          : undefined)
+          : e.sourceHandle
       const label =
         typeof e.label === 'string' && e.label.trim()
           ? e.label

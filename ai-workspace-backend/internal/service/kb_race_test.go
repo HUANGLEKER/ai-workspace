@@ -17,6 +17,47 @@ type hookObjectStore struct {
 	deleted  []string
 }
 
+func TestLateKBEditCannotReopenDeletingKB(t *testing.T) {
+	svc, _, _ := newKBSvc(t)
+	kb := mustCreateKB(t, svc, userA)
+	snapshot, err := svc.GetOwned(kb.ID, userA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &model.KbLifecycleTask{KbID: kb.ID, TaskType: model.KBTaskTypeDelete, Status: model.TaskStatusPending, IdempotencyKey: "late-edit"}
+	if err := svc.repo.BeginKBDelete(kb.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.KbName = "late edit"
+	if err := svc.repo.SaveKB(snapshot); err == nil {
+		t.Error("expected stale update to conflict")
+	}
+	if _, err := svc.UploadDocument(context.Background(), kb.ID, userA, "late.txt", []byte("hi"), "text/plain"); err == nil {
+		t.Error("upload accepted after delete started")
+	}
+}
+
+func TestKBDeleteRetryAfterCommittedCascade(t *testing.T) {
+	svc, ai, _ := newKBSvc(t)
+	kb := mustCreateKB(t, svc, userA)
+	task := &model.KbLifecycleTask{KbID: kb.ID, TaskType: model.KBTaskTypeDelete, Status: model.TaskStatusPending, IdempotencyKey: "committed-delete"}
+	if err := svc.repo.BeginKBDelete(kb.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.DeleteKBCascade(kb.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RetryLifecycleTasks(); err != nil {
+		t.Fatal(err)
+	}
+	if err := kbDB(svc).First(task, task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != model.TaskStatusSuccess || len(ai.calls) != 0 {
+		t.Fatalf("status=%s runtime calls=%v", task.Status, ai.calls)
+	}
+}
+
 func (s *hookObjectStore) Upload(ctx context.Context, objectName string, _ io.Reader, _ int64, _ string) error {
 	if s.onUpload != nil {
 		return s.onUpload(ctx, objectName)

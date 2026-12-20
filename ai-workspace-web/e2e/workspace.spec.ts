@@ -333,3 +333,104 @@ test('wrong password replaces the consumed puzzle and restores its image coordin
   expect(payload.captchaId).toBe('2')
   expect(Math.abs(payload.x - 180)).toBeLessThanOrEqual(2)
 })
+
+test('workflow draws imported yes and default edges, ranking separates missing prices', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'e2e-token-user'))
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/info')
+      return route.fulfill(jsonOk({ userId: 2, username: 'alice', roles: ['USER'] }))
+    if (path === '/api/workflow/list') {
+      const definition = JSON.stringify({
+        nodes: [
+          { id: 'check', type: 'condition', position: { x: 0, y: 80 } },
+          { id: 'yes', type: 'end', position: { x: 360, y: 0 } },
+          { id: 'other', type: 'end', position: { x: 360, y: 180 } },
+        ],
+        edges: [
+          { source: 'check', target: 'yes', sourceHandle: 'yes' },
+          { source: 'check', target: 'other', branch: 'default' },
+        ],
+      })
+      return route.fulfill(jsonOk([{ id: 7, name: '分支回归', definition, enabled: 1 }]))
+    }
+    if (path === '/api/observability/cost/summary')
+      return route.fulfill(jsonOk({ totalCalls: 3, totalTokens: 42, totalCost: 0 }))
+    if (path === '/api/observability/models/ranking')
+      return route.fulfill(
+        jsonOk([
+          {
+            modelName: 'missing-price',
+            totalCalls: 3,
+            totalTokens: 42,
+            totalCost: 0,
+            avgLatency: 5,
+            unknownCalls: 3,
+            priceUnknownCalls: 2,
+            usageUnknownCalls: 1,
+          },
+        ]),
+      )
+    if (path.endsWith('/page')) return route.fulfill(jsonOk({ records: [], total: 0 }))
+    return route.fulfill(jsonOk([]))
+  })
+  await page.goto('/workflow')
+  await page.getByText('分支回归', { exact: true }).click()
+  await expect(page.locator('.react-flow__edge-path')).toHaveCount(2)
+  await page.goto('/observability')
+  await page.getByRole('tab', { name: '模型排行' }).click()
+  const row = page.getByRole('row').filter({ hasText: 'missing-price' })
+  await expect(row.getByRole('cell').nth(2)).toHaveText('1')
+})
+
+test('ELK runs on demand in a worker and reduced motion wins over component styles', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'e2e-token-user'))
+  const workers: string[] = []
+  page.on('worker', (worker) => workers.push(worker.url()))
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/info')
+      return route.fulfill(jsonOk({ userId: 2, username: 'alice', roles: ['USER'] }))
+    if (path === '/api/chat/session/list')
+      return route.fulfill(jsonOk([{ id: 2, title: 'ELK example' }]))
+    if (path === '/api/chat/session/2/messages') {
+      const content = [
+        '~~~mermaid',
+        '---',
+        'config:',
+        '  layout: elk',
+        '---',
+        'flowchart LR',
+        'subgraph group',
+        'A --> B',
+        'end',
+        'B -->|next| C',
+        '~~~',
+      ].join('\n')
+      return route.fulfill(jsonOk([{ id: 10, role: 'assistant', content }]))
+    }
+    return route.fulfill(jsonOk([]))
+  })
+  await page.goto('/chat')
+  const session = page.getByText('ELK example', { exact: true }).first()
+  await expect(session).toBeVisible()
+  expect(workers).toHaveLength(0)
+  await session.click()
+  await expect(page.locator('[data-mermaid-source] svg').first()).toBeVisible()
+  await expect(page.locator('[data-mermaid-source] svg .node')).toHaveCount(3)
+  expect(workers.some((url) => url.includes('elk-worker'))).toBe(true)
+  await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.className = 'streaming-caret--blink transition-all'
+    document.body.append(probe)
+  })
+  const probe = page.locator('.streaming-caret--blink').last()
+  await expect(probe).toHaveCSS('animation-iteration-count', 'infinite')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(probe).toHaveCSS('animation-iteration-count', '1')
+  await expect(probe).toHaveCSS('transition-duration', '1e-05s')
+})

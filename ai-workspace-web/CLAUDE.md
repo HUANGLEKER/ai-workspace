@@ -94,3 +94,5 @@ pnpm run build
 产品栏、桌面二级导航和 SegmentedControl 共用 SelectionIndicator。layoutId 在同一组内稳定且跨组隔离，180ms 标准缓动。动态响应 prefers-reduced-motion，保留静态选中标记。保持原控件的焦点、键盘和 ARIA 语义。
 
 登录失败后丢弃已提交的 captchaToken 并重建 SlideCaptcha。滑轨和拼图共用原图坐标，回归检查桌面及窄屏的起点、落点与重复登录。
+
+Mermaid 的 ELK 使用同源按需 Worker，升级时核对 vite.config.ts 的别名、src/lib/mermaidElk.ts 及 e2e/workspace.spec.ts 中的 ELK 回归。保留 700 kB 分包检查及减少动效覆盖。

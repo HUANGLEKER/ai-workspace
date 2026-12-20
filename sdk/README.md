@@ -48,3 +48,5 @@ Webhook 请求使用 `X-AI-Workspace-Signature` 或 `X-Webhook-Signature`，只�
 成本汇总新增 `promptTokens`、`completionTokens`、`avgLatencyMs`、`failedCalls`，原有 `avgLatency` 和 `errorCalls` 仍可用。若 `unknownCalls` 大于零，展示已采集部分时要标明存在缺失。
 
 Agent 流必须有唯一非空 answer 和 [DONE]。手动停止、业务错误和传输截断均不能报告成功。各用量字段分别累计，保留 null。unknownCalls 包含缺价调用，Team 按已执行步骤记录调用。
+
+模型排行在查询范围内有多种计价币种时按调用数降序，单币种按费用降序。混币种行的 totalCost 为 null，按 costsByCurrency 显示小计。usageUnknownCalls 仅统计用量缺失，priceUnknownCalls 统计已采集用量但缺价的调用。

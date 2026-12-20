@@ -35,6 +35,27 @@ afterEach(() => {
 })
 
 describe('Workflow Studio v3.0 components', () => {
+  it('clears hidden retries when switching to POST', () => {
+    setDesktopMatchMedia(true)
+    const update = vi.fn()
+    render(
+      <WorkflowInspector
+        selectedNode={{
+          ...sampleLlmNode,
+          data: { nodeType: 'http', method: 'GET', maxRetries: 2, max_retries: 1 },
+        }}
+        mobileOpen={false}
+        onMobileOpenChange={vi.fn()}
+        models={[]}
+        knowledgeBases={[]}
+        agents={[]}
+        onUpdateNodeData={update}
+        onDeleteNode={vi.fn()}
+      />,
+    )
+    fireEvent.change(screen.getByLabelText('HTTP 方法'), { target: { value: 'POST' } })
+    expect(update).toHaveBeenCalledWith({ method: 'POST', maxRetries: 0, max_retries: undefined })
+  })
   it('renders WorkflowInspector docked on desktop (lg+) with w-[320px] and explicit model error retry', () => {
     setDesktopMatchMedia(true)
     const onRetryModels = vi.fn()

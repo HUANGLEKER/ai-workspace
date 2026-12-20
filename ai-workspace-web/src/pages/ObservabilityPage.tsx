@@ -398,11 +398,11 @@ export function ObservabilityPage() {
         ),
       },
       {
-        accessorKey: 'unknownCalls',
+        accessorKey: 'usageUnknownCalls',
         header: () => <span className="whitespace-nowrap">未采集用量</span>,
         cell: ({ row }) => (
           <span className="whitespace-nowrap tabular-nums text-ink-secondary">
-            {(row.original.unknownCalls ?? 0).toLocaleString()}
+            {(row.original.usageUnknownCalls ?? 0).toLocaleString()}
           </span>
         ),
       },

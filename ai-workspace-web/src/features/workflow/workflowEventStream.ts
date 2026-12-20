@@ -29,8 +29,6 @@ export function subscribeWorkflowRunEvents(opts: SubscribeWorkflowEventsOptions)
   let streamErrorSeen = false
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
-  const seenIds = new Set<string>()
-  const seenSequences = new Set<number>()
 
   const cleanupTimer = () => {
     if (timer !== null) {
@@ -76,46 +74,45 @@ export function subscribeWorkflowRunEvents(opts: SubscribeWorkflowEventsOptions)
     if (opts.signal.aborted || terminalReached) return
     streamErrorSeen = false
 
+    const connection = new AbortController()
     await streamEventSSE(url, {
       lastEventId: cursor,
-      signal: opts.signal,
+      signal: AbortSignal.any([opts.signal, connection.signal]),
       onEvent: (frame) => {
-        if (opts.signal.aborted) return
+        if (opts.signal.aborted || connection.signal.aborted || terminalReached) return
         if (frame.event === 'error') {
           streamErrorSeen = true
           return
         }
-        if (frame.id) {
-          if (seenIds.has(frame.id)) return
-          seenIds.add(frame.id)
-          const numericId = Number(frame.id)
-          if (Number.isFinite(numericId)) {
-            cursor = cursor === undefined ? numericId : Math.max(cursor, numericId)
-          }
-        }
+        let evt: WorkflowRunEvent
         try {
-          const evt = JSON.parse(frame.data) as WorkflowRunEvent
-          if (evt.sequence != null) {
-            if (seenSequences.has(evt.sequence)) return
-            seenSequences.add(evt.sequence)
-            cursor = cursor === undefined ? evt.sequence : Math.max(cursor, evt.sequence)
-          }
-          attempt = 0
-          opts.onEvent(evt)
-          if (evt.status && isWorkflowTerminal(evt.status)) {
-            terminalReached = true
-            opts.onTerminal?.()
-          }
+          evt = JSON.parse(frame.data) as WorkflowRunEvent
+          if (
+            evt.runId !== opts.runId ||
+            !Number.isSafeInteger(evt.sequence) ||
+            evt.sequence < 1 ||
+            (frame.id && Number(frame.id) !== evt.sequence) ||
+            !evt.type
+          )
+            throw new Error('无效的工作流事件')
         } catch {
-          // ignore non-JSON heartbeat
+          // Abort this connection so later frames cannot advance past a broken event.
+          streamErrorSeen = true
+          connection.abort()
+          return
+        }
+        if (cursor !== undefined && evt.sequence <= cursor) return
+        opts.onEvent(evt)
+        cursor = evt.sequence
+        attempt = 0
+        if (evt.status && isWorkflowTerminal(evt.status)) {
+          terminalReached = true
+          opts.onTerminal?.()
         }
       },
       onDone: () => {
         if (opts.signal.aborted) return
-        if (terminalReached) {
-          opts.onTerminal?.()
-          return
-        }
+        if (terminalReached) return
         void checkSnapshotAndMaybeReconnect(
           streamErrorSeen ? '事件流异常中断，正在重连' : undefined,
         )

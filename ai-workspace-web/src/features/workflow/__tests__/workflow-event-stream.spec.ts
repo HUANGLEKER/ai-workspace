@@ -95,8 +95,26 @@ describe('subscribeWorkflowRunEvents', () => {
     await flushMicrotasks()
 
     expect(events).toEqual([1, 2])
-    expect(onTerminal).toHaveBeenCalled()
+    expect(onTerminal).toHaveBeenCalledTimes(1)
     expect(mocks.streamEventSSE).toHaveBeenCalledTimes(2)
+  })
+
+  it('replays a malformed frame without moving past it', async () => {
+    const onEvent = vi.fn()
+    mocks.getWorkflowRun.mockResolvedValue({ status: 'RUNNING' })
+    mocks.streamEventSSE
+      .mockImplementationOnce(async (_, opts) => {
+        opts.onEvent({ id: '1', data: '{' })
+        opts.onEvent({ id: '2', data: '{"runId":9,"sequence":2,"type":"RUN_STARTED"}' })
+        opts.onDone()
+      })
+      .mockImplementationOnce(async (_, opts) => {
+        opts.onEvent({ id: '1', data: '{"runId":9,"sequence":1,"type":"RUN_CREATED"}' })
+      })
+    subscribeWorkflowRunEvents({ runId: 9, signal: new AbortController().signal, onEvent })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(mocks.streamEventSSE.mock.calls[1][1].lastEventId).toBeUndefined()
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ sequence: 1 }))
   })
 
   it('converges via snapshot when terminal event is lost', async () => {

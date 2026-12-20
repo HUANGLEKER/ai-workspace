@@ -83,6 +83,7 @@ paths:
   /api/observability/models/ranking:
     get:
       summary: Rank owned model usage
+      description: Ordered by descending calls for multiple currencies across the result, otherwise by descending known cost. Ties use descending tokens then ascending model name. usageUnknownCalls excludes calls missing only a price.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: '#/components/parameters/ObservabilityFrom' }
