@@ -20,11 +20,65 @@ class ReviewRuntimeRegressionTest(unittest.IsolatedAsyncioTestCase):
         ):
             chunks = [chunk async for chunk in stream_rag_chat(req)]
         frames = [json.loads(chunk.removeprefix("data: ")) for chunk in chunks[:-1]]
-        self.assertEqual([f["type"] for f in frames], ["sources", "token", "usage"])
+        self.assertEqual([f["type"] for f in frames], ["sources", "usage_round", "token", "usage"])
+        self.assertEqual(frames[1]["round"], 1)
+        self.assertEqual(frames[1]["status"], "started")
+        self.assertEqual(frames[-1]["round"], 1)
         self.assertEqual(frames[-1]["session_id"], "r1")
         self.assertEqual(frames[-1]["prompt_tokens"], 5)
         self.assertIsNone(frames[-1]["completion_tokens"])
         self.assertIsNone(frames[-1]["total_tokens"])
+
+    async def test_web_search_chat_emits_usage_round_for_incomplete_second_turn(self):
+        import json
+        from langchain_core.messages import AIMessageChunk
+        from app.chat.service import stream_chat
+        from app.models.chat import ChatRequest
+
+        turn = 0
+
+        async def stream(_messages, **kwargs):
+            nonlocal turn
+            turn += 1
+            if turn == 1:
+                yield AIMessageChunk(
+                    content="",
+                    tool_call_chunks=[{"name": "web_search", "args": '{"query":"x"}', "id": "tc1", "index": 0}],
+                    usage_metadata={"input_tokens": 9, "output_tokens": 2, "total_tokens": 11},
+                )
+                return
+            yield AIMessageChunk(content="partial")
+            raise RuntimeError("second round failed")
+
+        class FakeBound:
+            def astream(self, messages, **kwargs):
+                return stream(messages, **kwargs)
+
+        fake_llm = AsyncMock()
+        fake_llm.bind_tools = lambda _tools: FakeBound()
+        fake_tool = AsyncMock()
+        fake_tool.ainvoke.return_value = "search result"
+
+        req = ChatRequest(
+            session_id="s-web",
+            messages=[{"role": "user", "content": "latest news"}],
+            enable_web_search=True,
+        )
+        frames = []
+        with (
+            patch("app.chat.service.get_chat_llm", return_value=fake_llm),
+            patch("app.utils.web_search.web_search", fake_tool),
+            self.assertRaises(RuntimeError),
+        ):
+            async for chunk in stream_chat(req):
+                if chunk.startswith("data: ") and chunk.strip() != "data: [DONE]":
+                    frames.append(json.loads(chunk.removeprefix("data: ")))
+
+        round_events = [(f.get("type"), f.get("round"), f.get("status")) for f in frames if f.get("type") in ("usage_round", "usage")]
+        self.assertEqual(
+            round_events,
+            [("usage_round", 1, "started"), ("usage", 1, None), ("usage_round", 2, "started")],
+        )
 
     async def test_chat_token_limit_applies_only_to_requested_stream(self):
         from langchain_core.messages import AIMessageChunk

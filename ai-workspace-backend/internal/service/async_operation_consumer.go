@@ -24,6 +24,7 @@ const (
 	kbOperationLeaseDuration = 10 * time.Minute
 	kbOperationRenewInterval = time.Minute
 	kbOperationPollInterval  = time.Second
+	kbDeleteWaitDelay        = 5 * time.Second
 )
 
 var (
@@ -63,7 +64,7 @@ func (c *KBAsyncOperationConsumer) Start(ctx context.Context) {
 		ticker := time.NewTicker(kbOperationPollInterval)
 		defer ticker.Stop()
 		for {
-			if err := c.service.RetryLifecycleTasks(); err != nil && !errors.Is(err, errKBDeleteWaiting) {
+			if err := c.service.RetryLifecycleTasksWithContext(ctx); err != nil && !errors.Is(err, errKBDeleteWaiting) {
 				zap.L().Warn("推进知识库生命周期任务失败", zap.Error(err))
 			}
 			select {
@@ -146,6 +147,13 @@ func (c *KBAsyncOperationConsumer) process(ctx context.Context, op *model.AsyncO
 	if errors.Is(err, errGCVersionActive) {
 		if finishErr := c.repo.Finish(ctx, op.ID, c.owner, op.FenceToken, model.AsyncOperationStatusCancelled, "", err.Error()); finishErr != nil {
 			zap.L().Warn("取消当前 active version 的 GC 操作失败", zap.Int64("operationId", op.ID), zap.Error(finishErr))
+		}
+		return
+	}
+	if op.OperationType == model.KBOperationDocumentDelete && isWaitingDependencyError(err) {
+		nextRunAt := time.Now().Add(kbDeleteWaitDelay)
+		if deferErr := c.repo.Defer(ctx, op.ID, c.owner, op.FenceToken, nextRunAt, err.Error()); deferErr != nil {
+			zap.L().Warn("推迟等待依赖的 KB 删除操作失败", zap.Int64("operationId", op.ID), zap.Error(deferErr))
 		}
 		return
 	}
@@ -313,6 +321,13 @@ func isRetryableDeleteError(err error) bool {
 	return errors.As(err, &retryable)
 }
 
+type waitingDependencyError struct{ error }
+
+func isWaitingDependencyError(err error) bool {
+	var waiting *waitingDependencyError
+	return errors.As(err, &waiting)
+}
+
 // DatabaseErrorClass categorizes PostgreSQL errors
 // without triggering automatic replay of external side effects.
 type DatabaseErrorClass string
@@ -369,7 +384,7 @@ func (c *KBAsyncOperationConsumer) executeDelete(ctx context.Context, op *model.
 		return err
 	}
 	if buildRunning {
-		return &retryableDeleteError{common.ErrConflict("文档构建仍在运行")}
+		return &waitingDependencyError{common.ErrConflict("文档构建仍在运行")}
 	}
 	doc, err := c.service.repo.FindDocumentByID(documentID)
 	if err != nil {

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -111,11 +112,31 @@ func (r *ConversationRepository) Finish(sid, uid, userID int64, content, sources
 	return r.Commit(sid, uid, &ConversationTurn{ChatMessage: model.ChatMessage{BaseModel: model.BaseModel{ID: userID}}}, content, sources, tokens)
 }
 func (r *ConversationRepository) Commit(sid, uid int64, turn *ConversationTurn, content, sources string, tokens int) (int64, error) {
+	return r.CommitContext(context.Background(), sid, uid, turn, content, sources, tokens)
+}
+
+func (r *ConversationRepository) CommitContext(ctx context.Context, sid, uid int64, turn *ConversationTurn, content, sources string, tokens int) (int64, error) {
+	isRegen := turn.snapshot != nil
+	txCtx := context.Background()
+	if isRegen {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		txCtx = ctx
+	}
 	userID := turn.ID
 	var id int64
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(txCtx).Transaction(func(tx *gorm.DB) error {
 		if err := r.owned(tx, sid, uid); err != nil {
 			return err
+		}
+		if isRegen {
+			if err := txCtx.Err(); err != nil {
+				return err
+			}
 		}
 		var user model.ChatMessage
 		if err := tx.Table(r.messages()).Where("id = ? AND session_id = ? AND role = ?", userID, sid, "user").First(&user).Error; err != nil {
@@ -124,13 +145,16 @@ func (r *ConversationRepository) Commit(sid, uid int64, turn *ConversationTurn, 
 		if strings.TrimSpace(content) == "" {
 			return common.ErrConflict("回复为空")
 		}
-		if turn.snapshot != nil {
+		if isRegen {
 			ids, err := r.historyIDs(tx, sid)
 			if err != nil {
 				return err
 			}
 			if !slices.Equal(ids, turn.snapshot) {
 				return common.ErrConflict("会话已变更，请重新加载")
+			}
+			if err := txCtx.Err(); err != nil {
+				return err
 			}
 			if err := tx.Table(r.messages()).Where("session_id = ? AND id >= ?", sid, userID).Delete(&model.ChatMessage{}).Error; err != nil {
 				return err
@@ -148,12 +172,23 @@ func (r *ConversationRepository) Commit(sid, uid int64, turn *ConversationTurn, 
 			msg := model.RagMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, Sources: sources, TokenCount: model.NullableTokenCount(tokens)}
 			err := tx.Create(&msg).Error
 			id = msg.ID
-			return err
+			if err != nil {
+				return err
+			}
+		} else {
+			msg := model.ChatMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, TokenCount: model.NullableTokenCount(tokens)}
+			err := tx.Create(&msg).Error
+			id = msg.ID
+			if err != nil {
+				return err
+			}
 		}
-		msg := model.ChatMessage{SessionID: sid, ReplyToMessageID: &userID, Role: "assistant", Content: content, TokenCount: model.NullableTokenCount(tokens)}
-		err := tx.Create(&msg).Error
-		id = msg.ID
-		return err
+		if isRegen {
+			if err := txCtx.Err(); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err == nil {
 		turn.ID = userID

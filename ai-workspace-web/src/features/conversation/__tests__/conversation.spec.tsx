@@ -688,4 +688,152 @@ describe('useConversationWorkspace SSE & toast invariants', () => {
     expect(result.current.messages).toHaveLength(2)
     expect(toastErrorSpy).not.toHaveBeenCalled()
   })
+
+  it('reloads authoritative history when regenerate fails before message_ids and clears usage on incomplete second round', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const sessions = [
+      { id: 100, title: '主会话', modelName: 'gpt-4o', pinned: false, favorite: false },
+    ]
+    const listMessages = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: 10, role: 'user', content: '原问题' },
+        { id: 11, role: 'assistant', replyToMessageId: 10, content: '旧回答' },
+      ])
+      .mockResolvedValueOnce([
+        { id: 10, role: 'user', content: '原问题' },
+        { id: 11, role: 'assistant', replyToMessageId: 10, content: '旧回答' },
+      ])
+    const streamTurn = vi.fn(async ({ callbacks }) => {
+      callbacks.onUsageRound({ round: 1, status: 'started' })
+      callbacks.onUsage({ promptTokens: 9, completionTokens: 2, totalTokens: 11 }, 1)
+      callbacks.onUsageRound({ round: 2, status: 'started' })
+      callbacks.onChunk('部分重写')
+      callbacks.onError('第二轮中断')
+    })
+
+    const { result } = renderHook(
+      () =>
+        useConversationWorkspace({
+          sessions,
+          sessionsQueryKey: ['chat', 'sessions'],
+          defaultSessionTitle: '新对话',
+          historyErrorFallback: '加载历史失败',
+          sessionDeletedMessage: '已删除',
+          promptSavedMessage: '已保存',
+          listMessages,
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          renameSession: vi.fn(),
+          updatePreferences: vi.fn(),
+          updatePrompt: vi.fn(),
+          deleteMessage: vi.fn(),
+          streamTurn,
+        }),
+      { wrapper },
+    )
+
+    await act(async () => {
+      await result.current.selectSession(sessions[0])
+    })
+    await act(async () => {
+      await result.current.handleRegenerate(1)
+    })
+
+    await waitFor(() => expect(listMessages).toHaveBeenCalledTimes(2))
+    expect(result.current.messages[1].content).toBe('旧回答')
+  })
+
+  it('clears usage when a second usage_round never settles and sums completed rounds', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const sessions = [
+      { id: 100, title: '主会话', modelName: 'gpt-4o', pinned: false, favorite: false },
+    ]
+    let failSecond = true
+    const streamTurn = vi.fn(async ({ callbacks }) => {
+      callbacks.onUsageRound({ round: 1, status: 'started' })
+      callbacks.onUsage({ promptTokens: 9, completionTokens: 2, totalTokens: 11 }, 1)
+      callbacks.onUsageRound({ round: 2, status: 'started' })
+      if (failSecond) {
+        callbacks.onChunk('partial')
+        callbacks.onError('boom')
+      } else {
+        callbacks.onChunk('complete')
+        callbacks.onUsage({ promptTokens: 5, completionTokens: 3, totalTokens: 8 }, 2)
+        callbacks.onDone()
+      }
+    })
+    const { result } = renderHook(
+      () =>
+        useConversationWorkspace({
+          sessions,
+          sessionsQueryKey: ['chat', 'sessions'],
+          defaultSessionTitle: '新对话',
+          historyErrorFallback: '加载历史失败',
+          sessionDeletedMessage: '已删除',
+          promptSavedMessage: '已保存',
+          listMessages: vi.fn().mockResolvedValue([]),
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          renameSession: vi.fn(),
+          updatePreferences: vi.fn(),
+          updatePrompt: vi.fn(),
+          deleteMessage: vi.fn(),
+          streamTurn,
+        }),
+      { wrapper },
+    )
+    await act(async () => {
+      await result.current.selectSession(sessions[0])
+    })
+    act(() => {
+      result.current.setInput('q1')
+    })
+    await act(async () => {
+      await result.current.handleSend()
+    })
+    expect(result.current.messages[1].usage).toBeNull()
+
+    failSecond = false
+    act(() => {
+      result.current.setInput('q2')
+    })
+    await act(async () => {
+      await result.current.handleSend()
+    })
+    expect(result.current.messages[3].usage).toEqual({
+      promptTokens: 14,
+      completionTokens: 5,
+      totalTokens: 19,
+    })
+  })
+
+  it('omits citation offset label when offsets are null', () => {
+    render(
+      <RagCitationInspector
+        sources={[
+          {
+            document_id: 'd1',
+            file_name: 'unknown-offset.txt',
+            content: '片段',
+            score: 0.8,
+            start_offset: null,
+            end_offset: null,
+          },
+        ]}
+        highlightedIndex={0}
+        desktopOpen
+        mobileOpen={false}
+        onCloseDesktop={() => {}}
+        onMobileOpenChange={() => {}}
+      />,
+    )
+    expect(screen.queryByText(/偏移/)).not.toBeInTheDocument()
+  })
 })

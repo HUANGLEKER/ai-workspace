@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -334,6 +336,8 @@ func RAGChat(c *gin.Context) {
 						if raw, mErr := json.Marshal(payload["sources"]); mErr == nil {
 							sourcesJSON = string(raw)
 						}
+					case "usage_round":
+						usage.startRound(payload)
 					case "usage":
 						usage.add(payload)
 					}
@@ -352,8 +356,8 @@ func RAGChat(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
-		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
-		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
+		PromptKnown:      usage.promptKnown(),
+		CompletionKnown:  usage.completionKnown(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
@@ -361,12 +365,21 @@ func RAGChat(c *gin.Context) {
 
 	clientDisconnected = clientDisconnected || ctx.Err() != nil
 	var saveErr error
-	// 普通发送保留部分内容和来源，重新生成仅保存完整结果。
+	// 普通发送保留部分内容和来源，重新生成仅在提交前未取消时保存完整结果。
 	if answer.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {
 		var assistantID int64
-		assistantID, saveErr = service.RagSvc.CommitTurn(req.SessionID, userID, turn, answer.String(), sourcesJSON, usage.messageTokens())
+		commitCtx := context.Background()
+		if req.RegenerateMessageID > 0 {
+			commitCtx = ctx
+		}
+		assistantID, saveErr = service.RagSvc.CommitTurnContext(commitCtx, req.SessionID, userID, turn, answer.String(), sourcesJSON, usage.messageTokens())
 		if saveErr != nil {
-			zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
+			if req.RegenerateMessageID > 0 && (errors.Is(saveErr, context.Canceled) || ctx.Err() != nil) {
+				clientDisconnected = true
+				zap.L().Debug("RAG 重新生成提交前已取消，已回滚", zap.Int64("sessionId", req.SessionID))
+			} else {
+				zap.L().Error("保存 RAG assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
+			}
 		}
 		if !clientDisconnected {
 			if saveErr == nil {

@@ -78,8 +78,8 @@ type embeddingChunkMetadata struct {
 	PageNo       *int           `json:"page_no"`
 	SheetName    string         `json:"sheet_name"`
 	SectionTitle string         `json:"section_title"`
-	StartOffset  int            `json:"start_offset"`
-	EndOffset    int            `json:"end_offset"`
+	StartOffset  *int           `json:"start_offset"`
+	EndOffset    *int           `json:"end_offset"`
 	TokenCount   int            `json:"token_count"`
 	Quote        string         `json:"quote"`
 	SourceKind   string         `json:"source_kind"`
@@ -118,6 +118,12 @@ func (r embeddingBuildResponse) validate(documentID, version int64) error {
 		if chunk.DocumentID != id || chunk.ChunkIndex < 0 || chunk.ChunkIndex >= r.ChunkCount ||
 			chunk.ChunkID != prefix+strconv.Itoa(chunk.ChunkIndex) || seen[chunk.ChunkID] {
 			return errors.New("嵌入结果切片文档、版本或序号不匹配")
+		}
+		if (chunk.StartOffset == nil) != (chunk.EndOffset == nil) {
+			return errors.New("嵌入结果切片偏移必须同时存在或同时为空")
+		}
+		if chunk.StartOffset != nil && chunk.EndOffset != nil && (*chunk.StartOffset < 0 || *chunk.EndOffset < *chunk.StartOffset) {
+			return errors.New("嵌入结果切片偏移范围无效")
 		}
 		seen[chunk.ChunkID] = true
 	}
@@ -303,6 +309,13 @@ func (s *KBService) Delete(id, userID int64) error {
 }
 
 func (s *KBService) RetryLifecycleTasks() error {
+	return s.RetryLifecycleTasksWithContext(context.Background())
+}
+
+func (s *KBService) RetryLifecycleTasksWithContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tasks, err := s.repo.ListRetryableLifecycleTasks()
 	if err != nil {
 		return err
@@ -312,9 +325,9 @@ func (s *KBService) RetryLifecycleTasks() error {
 		var taskErr error
 		switch tasks[i].TaskType {
 		case model.KBTaskTypeDelete:
-			taskErr = s.processKBDeleteTask(&tasks[i])
+			taskErr = s.processKBDeleteTaskWithContext(ctx, &tasks[i])
 		case model.KBTaskTypeBuild:
-			taskErr = s.processKBBuildTask(&tasks[i])
+			taskErr = s.processKBBuildTaskWithContext(ctx, &tasks[i])
 		}
 		retryErr = errors.Join(retryErr, taskErr)
 	}
@@ -322,6 +335,10 @@ func (s *KBService) RetryLifecycleTasks() error {
 }
 
 func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
+	return s.processKBDeleteTaskWithContext(context.Background(), task)
+}
+
+func (s *KBService) processKBDeleteTaskWithContext(ctx context.Context, task *model.KbLifecycleTask) error {
 	owner, stopLease, claimed, err := s.claimLifecycleTask(task.ID)
 	if err != nil {
 		return err
@@ -348,7 +365,7 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 		}
 		// The lifecycle task remains retryable until collection cleanup succeeds.
 		body := map[string]any{"kb_id": strconv.FormatInt(task.KbID, 10), "delete_all_versions": true}
-		if err := s.ai.SendMethod(context.Background(), http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
+		if err := s.ai.SendMethod(ctx, http.MethodDelete, "/embedding/delete", body, 30*time.Second); err != nil {
 			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 			return err
 		}
@@ -360,14 +377,14 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 	}
 
 	for i := range docs {
-		op, intentErr := s.repo.BeginDocumentDeleteWithCleanupIntent(context.Background(), docs[i].ID)
+		op, intentErr := s.repo.BeginDocumentDeleteWithCleanupIntent(ctx, docs[i].ID)
 		if intentErr != nil {
 			_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, intentErr.Error())
 			return intentErr
 		}
 		if op.Status == model.AsyncOperationStatusFailed && op.Attempts >= op.MaxAttempts {
 			requeued, requeueErr := s.operationRepo.RequeueExhaustedByType(
-				context.Background(),
+				ctx,
 				op.ID,
 				model.KBOperationDocumentDelete,
 				time.Now(),
@@ -393,6 +410,10 @@ func (s *KBService) processKBDeleteTask(task *model.KbLifecycleTask) error {
 }
 
 func (s *KBService) processKBBuildTask(task *model.KbLifecycleTask) error {
+	return s.processKBBuildTaskWithContext(context.Background(), task)
+}
+
+func (s *KBService) processKBBuildTaskWithContext(ctx context.Context, task *model.KbLifecycleTask) error {
 	owner, stopLease, claimed, err := s.claimLifecycleTask(task.ID)
 	if err != nil || !claimed {
 		return err
@@ -411,7 +432,7 @@ func (s *KBService) processKBBuildTask(task *model.KbLifecycleTask) error {
 		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}
-	if _, err := s.repo.CreateBuildIntentForExistingDocument(context.Background(), doc.ID, task.KbID, doc.DesiredVersion); err != nil {
+	if _, err := s.repo.CreateBuildIntentForExistingDocument(ctx, doc.ID, task.KbID, doc.DesiredVersion); err != nil {
 		_ = s.repo.FinishLifecycleTask(task.ID, owner, model.TaskStatusFailed, err.Error())
 		return err
 	}

@@ -21,9 +21,13 @@ type MemoryRepository interface {
 	Page(userID int64, query MemoryQuery) (*common.PageResult[model.MemoryItem], error)
 	FindOwned(id, userID int64) (*model.MemoryItem, error)
 	Create(item *model.MemoryItem) error
+	CreateWithTask(item *model.MemoryItem, task *model.MemoryEmbeddingTask) error
 	SetStatusOwned(id, userID int64, status int8) (*model.MemoryItem, error)
+	SetStatusOwnedWithTask(id, userID int64, status int8) (*model.MemoryItem, *model.MemoryEmbeddingTask, error)
 	Save(item *model.MemoryItem) error
+	UpdateOwnedWithTask(item *model.MemoryItem, userID int64) (*model.MemoryItem, *model.MemoryEmbeddingTask, error)
 	DeleteByID(id int64) error
+	DeleteOwnedWithTask(id, userID int64) (int64, *model.MemoryEmbeddingTask, error)
 	CreateEmbeddingTask(task *model.MemoryEmbeddingTask) error
 	UpdateEmbeddingTask(task *model.MemoryEmbeddingTask) error
 	LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbeddingTask, error)
@@ -127,7 +131,12 @@ func (r *memoryRepo) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbedding
 
 func (r *memoryRepo) SetStatusOwned(id, userID int64, status int8) (*model.MemoryItem, error) {
 	var item model.MemoryItem
-	result := r.db.Model(&item).Clauses(clause.Returning{}).Where("id = ? AND user_id = ?", id, userID).Update("status", status)
+	result := r.db.Model(&item).Clauses(clause.Returning{}).
+		Where("id = ? AND user_id = ?", id, userID).
+		Updates(map[string]any{
+			"status":   status,
+			"revision": gorm.Expr("revision + 1"),
+		})
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -138,4 +147,147 @@ func (r *memoryRepo) SetStatusOwned(id, userID int64, status int8) (*model.Memor
 		return nil, common.ErrNotFound("memory")
 	}
 	return &item, nil
+}
+
+func (r *memoryRepo) CreateWithTask(item *model.MemoryItem, task *model.MemoryEmbeddingTask) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if item.Revision <= 0 {
+			item.Revision = 1
+		}
+		if err := tx.Create(item).Error; err != nil {
+			return err
+		}
+		task.MemoryID = item.ID
+		task.Revision = item.Revision
+		task.TaskStatus = model.MemoryTaskRunning
+		return tx.Create(task).Error
+	})
+}
+
+func lockOwnedMemoryItem(tx *gorm.DB, id, userID int64) (*model.MemoryItem, error) {
+	var existing model.MemoryItem
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing, id).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, common.ErrNotFound("memory")
+		}
+		return nil, err
+	}
+	if existing.UserID != userID {
+		return nil, common.ErrForbidden()
+	}
+	return &existing, nil
+}
+
+func (r *memoryRepo) UpdateOwnedWithTask(item *model.MemoryItem, userID int64) (*model.MemoryItem, *model.MemoryEmbeddingTask, error) {
+	var updated model.MemoryItem
+	var task model.MemoryEmbeddingTask
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		existing, err := lockOwnedMemoryItem(tx, item.ID, userID)
+		if err != nil {
+			return err
+		}
+		item.UserID = existing.UserID
+		item.CreatedAt = existing.CreatedAt
+		if item.MemoryType == "" {
+			item.MemoryType = existing.MemoryType
+		}
+		if item.ScopeType == "" {
+			item.ScopeType = existing.ScopeType
+		}
+		if item.Confidence <= 0 {
+			item.Confidence = existing.Confidence
+		}
+		if item.Status == 0 {
+			item.Status = existing.Status
+		}
+		nextRevision := existing.Revision + 1
+		item.Revision = nextRevision
+		res := tx.Model(item).
+			Select("*").
+			Omit("id", "create_time", "deleted", "user_id").
+			Where("id = ? AND user_id = ? AND deleted = 0", item.ID, userID).
+			Updates(item)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.ErrConflict("记忆不存在、已删除或归属已变更")
+		}
+		updated = *item
+		task = model.MemoryEmbeddingTask{
+			MemoryID:   updated.ID,
+			Revision:   nextRevision,
+			TaskStatus: model.MemoryTaskRunning,
+		}
+		return tx.Create(&task).Error
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &updated, &task, nil
+}
+
+func (r *memoryRepo) SetStatusOwnedWithTask(id, userID int64, status int8) (*model.MemoryItem, *model.MemoryEmbeddingTask, error) {
+	var updated model.MemoryItem
+	var task model.MemoryEmbeddingTask
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		existing, err := lockOwnedMemoryItem(tx, id, userID)
+		if err != nil {
+			return err
+		}
+		nextRevision := existing.Revision + 1
+		res := tx.Model(&model.MemoryItem{}).
+			Where("id = ? AND user_id = ? AND deleted = 0", id, userID).
+			Updates(map[string]any{"status": status, "revision": nextRevision})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.ErrConflict("记忆不存在、已删除或归属已变更")
+		}
+		updated = *existing
+		updated.Status = status
+		updated.Revision = nextRevision
+		task = model.MemoryEmbeddingTask{
+			MemoryID:   id,
+			Revision:   nextRevision,
+			TaskStatus: model.MemoryTaskRunning,
+		}
+		return tx.Create(&task).Error
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &updated, &task, nil
+}
+
+func (r *memoryRepo) DeleteOwnedWithTask(id, userID int64) (int64, *model.MemoryEmbeddingTask, error) {
+	var nextRevision int64
+	var task model.MemoryEmbeddingTask
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		existing, err := lockOwnedMemoryItem(tx, id, userID)
+		if err != nil {
+			return err
+		}
+		nextRevision = existing.Revision + 1
+		if err := tx.Model(&model.MemoryItem{}).
+			Where("id = ? AND user_id = ? AND deleted = 0", id, userID).
+			Update("revision", nextRevision).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.MemoryItem{}).Error; err != nil {
+			return err
+		}
+		task = model.MemoryEmbeddingTask{
+			MemoryID:   id,
+			Revision:   nextRevision,
+			TaskStatus: model.MemoryTaskRunning,
+		}
+		return tx.Create(&task).Error
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return nextRevision, &task, nil
 }

@@ -82,8 +82,8 @@ type KbChunkMetadata struct {
 	PageNo       *int   `gorm:"column:page_no"                     json:"pageNo"`
 	SheetName    string `gorm:"column:sheet_name;size:255"         json:"sheetName"`
 	SectionTitle string `gorm:"column:section_title;size:255"      json:"sectionTitle"`
-	StartOffset  int    `gorm:"column:start_offset"                json:"startOffset"`
-	EndOffset    int    `gorm:"column:end_offset"                  json:"endOffset"`
+	StartOffset  *int   `gorm:"column:start_offset"                json:"startOffset"`
+	EndOffset    *int   `gorm:"column:end_offset"                  json:"endOffset"`
 	TokenCount   int    `gorm:"column:token_count"                 json:"tokenCount"`
 	Quote        string `gorm:"column:quote;type:text"             json:"quote"`
 	SourceKind   string `gorm:"column:source_kind;size:50"         json:"sourceKind"`

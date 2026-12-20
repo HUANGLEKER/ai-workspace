@@ -30,7 +30,7 @@ def evaluate(expression, variables, *, render_literal=None):
             if node.id.startswith('_') or node.id not in variables: raise ValueError('表达式变量不可用')
             return bounded(variables[node.id])
         if isinstance(node, (ast.List, ast.Tuple)): return [visit(item) for item in node.elts]
-        if isinstance(node, ast.Dict): return {visit(k): visit(v) for k, v in zip(node.keys, node.values)}
+        if isinstance(node, ast.Dict): return {visit(k): visit(v) for k, v in zip(node.keys, node.values, strict=True)}
         if isinstance(node, ast.Subscript): return bounded(visit(node.value)[visit(node.slice)])
         if isinstance(node, ast.IfExp): return visit(node.body if visit(node.test) else node.orelse)
         if isinstance(node, ast.BoolOp):
@@ -45,7 +45,7 @@ def evaluate(expression, variables, *, render_literal=None):
             if fn: return bounded(fn(visit(node.operand)))
         if isinstance(node, ast.Compare):
             left = visit(node.left)
-            for op, rhs in zip(node.ops, node.comparators):
+            for op, rhs in zip(node.ops, node.comparators, strict=True):
                 right = visit(rhs)
                 fn = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge, ast.Is: operator.is_, ast.IsNot: operator.is_not, ast.In: lambda a,b:a in b, ast.NotIn: lambda a,b:a not in b}.get(type(op))
                 if not fn or not fn(left, right): return False

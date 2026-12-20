@@ -52,15 +52,18 @@ export interface EvalResult {
   createTime: number
 }
 
+export type EvalComparisonOutcome = 'EXPERIMENT' | 'BASELINE' | 'TIE' | 'INCONCLUSIVE'
+
 export interface EvalCompareResult {
   experimentId: number
   baselineExperimentId: number
   experimentSummary: Record<string, unknown>
   baselineSummary: Record<string, unknown>
-  scoreDelta: number
-  latencyDeltaMs: number
+  scoreDelta: number | null
+  latencyDeltaMs: number | null
   tokenDelta: number | null
-  betterExperimentId: number
+  betterExperimentId: number | null
+  comparisonOutcome: EvalComparisonOutcome
 }
 
 export const getEvalDatasets = (params: PageQuery) => {

@@ -35,10 +35,10 @@ docker compose -p $deployProject -f docker-compose.infra.yml up -d
 
 新 PostgreSQL 18 卷（`postgres-data:/var/lib/postgresql`）由 [01-init-databases-and-roles.sh](../../database/sql/postgres-init/01-init-databases-and-roles.sh) 首次初始化 `workspace_core`/`workspace_vector` 双库、最小权限角色与 `vector 1.0.0` 扩展（仅 `workspace_vector`）。随后使用独立迁移角色执行基线迁移（应用运行角色无 DDL 权限）：
 
-- 在 ai-workspace-backend 目录设置 MIGRATION_DATABASE_DSN 为 `postgres://core_migrator@127.0.0.1:5432/workspace_core?sslmode=disable&search_path=core`（本机 Compose），PGPASSWORD 通过安全渠道注入原始迁移密码。执行 `go run ./cmd/migrate -action up`，随后用 `-action version` 确认 v2、dirty=false。完成后清除这两个环境变量。该入口无需加载应用配置。
+- 在 ai-workspace-backend 目录设置 MIGRATION_DATABASE_DSN 为 `postgres://core_migrator@127.0.0.1:5432/workspace_core?sslmode=disable&search_path=core`（本机 Compose），PGPASSWORD 通过安全渠道注入原始迁移密码。执行 `go run ./cmd/migrate -action up`，随后用 `-action version` 确认 v3、dirty=false（含 `000003_memory_revision_and_chunk_offsets`）。完成后清除这两个环境变量。该入口无需加载应用配置。
 - v1 升级前检查 `SELECT lower(username), deleted FROM core.sys_user GROUP BY 1,2 HAVING count(*) > 1`，有冲突时先人工核对账号。新快照仅供已建立 core schema 的空库，用 psql -1 -v ON_ERROR_STOP=1 -f 执行，已登记 v2。历史未登记快照须先备份、比对 v1 的表、约束、索引与种子，再由迁移管理员执行 `-action force -version 1` 登记并 up。不得对结构不明或 dirty 的库直接 force。
 - Compose 分别用 PGPASSWORD 和 PGVECTOR_PASSWORD 传递原始应用密码。升级前检查 [Runtime 空间配置](../../ai-service/README.md)，部署端点标识发生变化时需重建 KB 和 Memory 索引。
-- 向量库：`vector_migrator` 幂等执行 [000001_init_vector.sql](../../ai-service/migrations_vector/000001_init_vector.sql)（建立 `embedding_spaces`、`kb_chunks`、`memory_vectors`）。
+- 向量库：`vector_migrator` 按顺序幂等执行 [000001_init_vector.sql](../../ai-service/migrations_vector/000001_init_vector.sql) 与 [000002_memory_revisions.sql](../../ai-service/migrations_vector/000002_memory_revisions.sql)（建立 `embedding_spaces`、`kb_chunks`、`memory_vectors`、`memory_revisions` 并授权 `vector_app`）。
 
 已有 PG18 卷不重新导入初始化 SQL，更新 schema 前核对 migration version/dirty 和实际结构。P8 已移除 `mysql`/`chroma` 服务与 `mysql-data`/`chroma-data` 卷，不再提供双后端回滚路径。
 

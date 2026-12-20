@@ -28,6 +28,7 @@ type AsyncOperationRepository interface {
 	RenewLease(ctx context.Context, id int64, owner string, fenceToken int64, leaseUntil time.Time) error
 	Finish(ctx context.Context, id int64, owner string, fenceToken int64, status, result, lastError string) error
 	Reschedule(ctx context.Context, id int64, owner string, fenceToken int64, nextRunAt time.Time, lastError string) error
+	Defer(ctx context.Context, id int64, owner string, fenceToken int64, nextRunAt time.Time, lastError string) error
 	RequeueExhaustedByType(ctx context.Context, id int64, operationType string, nextRunAt time.Time, additionalAttempts int) (bool, error)
 	HasActiveOperation(ctx context.Context, aggregateType string, aggregateID int64, operationType string, now time.Time) (bool, error)
 }
@@ -264,6 +265,17 @@ func (r *gormAsyncOperationRepository) Finish(ctx context.Context, id int64, own
 func (r *gormAsyncOperationRepository) Reschedule(ctx context.Context, id int64, owner string, fenceToken int64, nextRunAt time.Time, lastError string) error {
 	return r.requireRunningOwnerFence(ctx, id, owner, fenceToken, map[string]any{
 		"status":      model.AsyncOperationStatusFailed,
+		"next_run_at": nextRunAt,
+		"last_error":  lastError,
+		"lease_owner": "",
+		"lease_until": nil,
+	})
+}
+
+func (r *gormAsyncOperationRepository) Defer(ctx context.Context, id int64, owner string, fenceToken int64, nextRunAt time.Time, lastError string) error {
+	return r.requireRunningOwnerFence(ctx, id, owner, fenceToken, map[string]any{
+		"status":      model.AsyncOperationStatusPending,
+		"attempts":    gorm.Expr("CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END"),
 		"next_run_at": nextRunAt,
 		"last_error":  lastError,
 		"lease_owner": "",

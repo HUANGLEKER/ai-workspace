@@ -96,3 +96,9 @@ pnpm run build
 登录失败后丢弃已提交的 captchaToken 并重建 SlideCaptcha。滑轨和拼图共用原图坐标，回归检查桌面及窄屏的起点、落点与重复登录。
 
 Mermaid 的 ELK 使用同源按需 Worker，升级时核对 vite.config.ts 的别名、src/lib/mermaidElk.ts 及 e2e/workspace.spec.ts 中的 ELK 回归。保留 700 kB 分包检查及减少动效覆盖。
+
+## 2026-12-20 评估修复（R01、R04、R05、R07、R09、R12）
+
+- `KnowledgeRagPage` 清空时先中止本地活跃流再复位会话；`useConversationWorkspace` 跟踪 `usage_round`，存在未结轮次时将当前回复 `usage` 置为 `null`，重新生成在未收到 `message_ids` 前中断/取消时重载服务端历史。
+- `KbDocument.status` 纳入 `DELETING`，`KnowledgeDocumentPage` 轮询 `DELETING` 并区分“已受理文档删除，正在后台清理”与确认消失后的“文档已删除”；`RagSource` 偏移可空。
+- `EvalExperimentPage` 仅列出同数据集下已成功（`SUCCESS`）的对比实验，支持 `TIE`、`INCONCLUSIVE` 与可空 `scoreDelta`/`latencyDeltaMs`/`betterExperimentId`。

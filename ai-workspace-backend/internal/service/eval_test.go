@@ -65,8 +65,8 @@ func TestEvalServiceCompareExperimentsReturnsOrderedSummaries(t *testing.T) {
 	if err := svc.CreateDataset(dataset, 5); err != nil {
 		t.Fatalf("create dataset: %v", err)
 	}
-	expA := &model.EvalExperiment{DatasetID: dataset.ID, TargetType: "rag", TargetID: 1, Status: "SUCCESS", Summary: `{"average_score":0.8}`}
-	expB := &model.EvalExperiment{DatasetID: dataset.ID, TargetType: "rag", TargetID: 2, Status: "SUCCESS", Summary: `{"average_score":0.6}`}
+	expA := &model.EvalExperiment{DatasetID: dataset.ID, TargetType: "rag", TargetID: 1, Status: "SUCCESS", Summary: `{"total_cases":2,"average_score":0.8,"average_latency_ms":100}`}
+	expB := &model.EvalExperiment{DatasetID: dataset.ID, TargetType: "rag", TargetID: 2, Status: "SUCCESS", Summary: `{"total_cases":2,"average_score":0.6,"average_latency_ms":150}`}
 	if err := svc.(*evalService).createExperiment(expA, 5); err != nil {
 		t.Fatalf("create exp a: %v", err)
 	}
@@ -78,8 +78,64 @@ func TestEvalServiceCompareExperimentsReturnsOrderedSummaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
-	if cmp.BetterExperimentID != expA.ID || cmp.ScoreDelta != 0.2 {
-		t.Fatalf("compare mismatch: %+v", cmp)
+	if cmp.ComparisonOutcome != EvalComparisonExperiment || cmp.BetterExperimentID == nil || *cmp.BetterExperimentID != expA.ID {
+		t.Fatalf("compare better mismatch: %+v", cmp)
+	}
+	if cmp.ScoreDelta == nil || *cmp.ScoreDelta < 0.1999 || *cmp.ScoreDelta > 0.2001 {
+		t.Fatalf("compare scoreDelta mismatch: %+v", cmp)
+	}
+	if cmp.LatencyDeltaMs == nil || *cmp.LatencyDeltaMs != -50 {
+		t.Fatalf("compare latencyDeltaMs mismatch: %+v", cmp)
+	}
+}
+
+func TestEvalServiceCompareExperimentsRejectsInvalidStatesAndHandlesTieAndMissingMetrics(t *testing.T) {
+	svc := NewEvalService(newTestDB(t), &fakeAI{})
+	ds1 := &model.EvalDataset{Name: "DS1", DatasetType: "rag"}
+	ds2 := &model.EvalDataset{Name: "DS2", DatasetType: "rag"}
+	if err := svc.CreateDataset(ds1, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CreateDataset(ds2, 5); err != nil {
+		t.Fatal(err)
+	}
+	running := &model.EvalExperiment{DatasetID: ds1.ID, TargetType: "rag", TargetID: 1, Status: "RUNNING", Summary: `{}`}
+	successZero := &model.EvalExperiment{DatasetID: ds1.ID, TargetType: "rag", TargetID: 2, Status: "SUCCESS", Summary: `{"total_cases":2,"average_score":0,"average_latency_ms":300}`}
+	successTie := &model.EvalExperiment{DatasetID: ds1.ID, TargetType: "rag", TargetID: 3, Status: "SUCCESS", Summary: `{"total_cases":2,"average_score":0,"average_latency_ms":300}`}
+	successMissing := &model.EvalExperiment{DatasetID: ds1.ID, TargetType: "rag", TargetID: 4, Status: "SUCCESS", Summary: `{"total_cases":2}`}
+	otherDS := &model.EvalExperiment{DatasetID: ds2.ID, TargetType: "rag", TargetID: 5, Status: "SUCCESS", Summary: `{"total_cases":2,"average_score":1}`}
+	diffCases := &model.EvalExperiment{DatasetID: ds1.ID, TargetType: "rag", TargetID: 6, Status: "SUCCESS", Summary: `{"total_cases":3,"average_score":1}`}
+	for _, exp := range []*model.EvalExperiment{running, successZero, successTie, successMissing, otherDS, diffCases} {
+		if err := svc.(*evalService).createExperiment(exp, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.CompareExperiments(running.ID, successZero.ID, 5); err == nil {
+		t.Fatal("expected RUNNING experiment comparison to fail")
+	}
+	if _, err := svc.CompareExperiments(successZero.ID, otherDS.ID, 5); err == nil {
+		t.Fatal("expected cross-dataset comparison to fail")
+	}
+	if _, err := svc.CompareExperiments(successZero.ID, diffCases.ID, 5); err == nil {
+		t.Fatal("expected mismatched total_cases comparison to fail")
+	}
+	tieAB, err := svc.CompareExperiments(successZero.ID, successTie.ID, 5)
+	if err != nil {
+		t.Fatalf("tie AB: %v", err)
+	}
+	tieBA, err := svc.CompareExperiments(successTie.ID, successZero.ID, 5)
+	if err != nil {
+		t.Fatalf("tie BA: %v", err)
+	}
+	if tieAB.ComparisonOutcome != EvalComparisonTie || tieAB.BetterExperimentID != nil || tieBA.ComparisonOutcome != EvalComparisonTie || tieBA.BetterExperimentID != nil {
+		t.Fatalf("tie symmetry broken: AB=%+v BA=%+v", tieAB, tieBA)
+	}
+	inc, err := svc.CompareExperiments(successZero.ID, successMissing.ID, 5)
+	if err != nil {
+		t.Fatalf("inconclusive: %v", err)
+	}
+	if inc.ComparisonOutcome != EvalComparisonInconclusive || inc.BetterExperimentID != nil || inc.ScoreDelta != nil || inc.LatencyDeltaMs != nil {
+		t.Fatalf("missing metrics should be inconclusive/nil: %+v", inc)
 	}
 }
 

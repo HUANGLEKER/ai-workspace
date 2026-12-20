@@ -266,7 +266,7 @@ class PgVectorUnitTests(unittest.IsolatedAsyncioTestCase):
 
         fake_repo.upsert_memory.assert_awaited_once()
         fake_repo.search_memory.assert_awaited_once()
-        fake_repo.delete_memory.assert_awaited_once_with(1, user_id=42)
+        fake_repo.delete_memory.assert_awaited_once_with(1, user_id=42, revision=None)
 
     async def test_rag_vector_recall_routes_to_pgvector(self):
         from app.rag import graph
@@ -309,11 +309,12 @@ class PgVectorIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(db))
         self.addAsyncCleanup(admin.execute, sql.SQL("DROP DATABASE {}").format(db))
         self.dsn = make_conninfo(maintenance, dbname=name)
-        ddl_path = Path(__file__).resolve().parents[1] / "migrations_vector" / "000001_init_vector.sql"
+        migrations_dir = Path(__file__).resolve().parents[1] / "migrations_vector"
         async with await psycopg.AsyncConnection.connect(self.dsn) as conn:
             await conn.execute("CREATE EXTENSION vector")
             await conn.execute("CREATE SCHEMA vector_store")
-            await conn.execute(ddl_path.read_text(encoding="utf-8"))
+            for ddl_path in sorted(migrations_dir.glob("*.sql")):
+                await conn.execute(ddl_path.read_text(encoding="utf-8"))
         self.repo = PgVectorRepository(self.dsn, min_size=1, max_size=4)
         self.addAsyncCleanup(self.repo.close)
         await self.repo.open()
@@ -521,6 +522,62 @@ class PgVectorIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Wrong user_id delete must NOT delete user 1's memory
         self.assertEqual(await self.repo.delete_memory(990001, user_id=2, space_id=self.space_id), 0)
         self.assertEqual(await self.repo.delete_memory(990001, user_id=1, space_id=self.space_id), 1)
+
+    async def test_memory_revision_prevents_stale_overwrite_and_resurrection(self):
+        vec = [1.0, 0.0, 0.0, 0.0]
+        # Edit race: rev 2 commits before stale rev 1 arrives.
+        self.assertTrue(await self.repo.upsert_memory(
+            space_id=self.space_id, provider="test", model="test-embed",
+            memory_id=991001, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="v2", content="new", embedding=vec, revision=2,
+        ))
+        self.assertFalse(await self.repo.upsert_memory(
+            space_id=self.space_id, provider="test", model="test-embed",
+            memory_id=991001, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="v1", content="old", embedding=vec, revision=1,
+        ))
+        hits = await self.repo.search_memory(
+            user_id=1, query_embedding=vec, top_k=5, status=1, space_id=self.space_id,
+        )
+        by_id = {h.memory_id: h.content for h in hits}
+        self.assertEqual(by_id.get(991001), "new")
+
+        # Delete tombstone prevents late build of older revision from resurrecting content.
+        self.assertTrue(await self.repo.upsert_memory(
+            space_id=self.space_id, provider="test", model="test-embed",
+            memory_id=991002, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="init", content="init", embedding=vec, revision=1,
+        ))
+        self.assertEqual(await self.repo.delete_memory(991002, user_id=1, revision=3), 1)
+        self.assertFalse(await self.repo.upsert_memory(
+            space_id=self.space_id, provider="test", model="test-embed",
+            memory_id=991002, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="late", content="old", embedding=vec, revision=2,
+        ))
+        # Re-enable with higher revision succeeds and stale delete of lower revision is ignored.
+        self.assertTrue(await self.repo.upsert_memory(
+            space_id=self.space_id, provider="test", model="test-embed",
+            memory_id=991002, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="reenabled", content="fresh", embedding=vec, revision=4,
+        ))
+        self.assertEqual(await self.repo.delete_memory(991002, user_id=1, revision=3), 0)
+        hits = await self.repo.search_memory(
+            user_id=1, query_embedding=vec, top_k=5, status=1, space_id=self.space_id,
+        )
+        by_id = {h.memory_id: h.content for h in hits}
+        self.assertEqual(by_id.get(991002), "fresh")
+
+        # Cross-space write at newer revision cleans older space entry.
+        space_b = f"test-space-b-{os.getpid()}:d4:v1"
+        self.assertTrue(await self.repo.upsert_memory(
+            space_id=space_b, provider="test", model="test-embed-b",
+            memory_id=991002, user_id=1, scope_type="global", scope_id=0,
+            memory_type="preference", status=1, title="space-b", content="space-b", embedding=vec, revision=5,
+        ))
+        old_space_hits = await self.repo.search_memory(
+            user_id=1, query_embedding=vec, top_k=5, status=1, space_id=self.space_id,
+        )
+        self.assertNotIn(991002, [h.memory_id for h in old_space_hits])
 
 
 if __name__ == "__main__":

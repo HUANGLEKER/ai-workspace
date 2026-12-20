@@ -1,0 +1,6 @@
+ALTER TABLE memory_item ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE memory_embedding_task ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE kb_chunk_metadata ALTER COLUMN start_offset DROP NOT NULL;
+ALTER TABLE kb_chunk_metadata ALTER COLUMN start_offset DROP DEFAULT;
+ALTER TABLE kb_chunk_metadata ALTER COLUMN end_offset DROP NOT NULL;
+ALTER TABLE kb_chunk_metadata ALTER COLUMN end_offset DROP DEFAULT;

@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -278,8 +280,13 @@ func ChatSend(c *gin.Context) {
 				assistantReply.WriteString(token)
 			}
 			// usage 帧：记录本次回复的 completion_tokens，随 assistant 消息落库
-			if t, ok := payload["type"].(string); ok && t == "usage" {
-				usage.add(payload)
+			if t, ok := payload["type"].(string); ok {
+				switch t {
+				case "usage_round":
+					usage.startRound(payload)
+				case "usage":
+					usage.add(payload)
+				}
 			}
 		}
 		// 原样透传 SSE 行到浏览器；写失败时立即中止上游读取，仍保留已缓冲内容
@@ -295,8 +302,8 @@ func ChatSend(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
-		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
-		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
+		PromptKnown:      usage.promptKnown(),
+		CompletionKnown:  usage.completionKnown(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(streamErr, ctx),
 		ErrorMsg:         observabilityError(streamErr, ctx),
@@ -304,12 +311,21 @@ func ChatSend(c *gin.Context) {
 
 	clientDisconnected = clientDisconnected || ctx.Err() != nil
 	var saveErr error
-	// 普通发送保留部分内容，重新生成仅在收到完整结果后替换分支。
+	// 普通发送保留部分内容，重新生成仅在收到完整结果且提交前未取消后替换分支。
 	if assistantReply.Len() > 0 && (req.RegenerateMessageID == 0 || (streamErr == nil && !clientDisconnected)) {
 		var assistantID int64
-		assistantID, saveErr = service.ChatSvc.CommitTurn(req.SessionID, userID, turn, assistantReply.String(), "", usage.messageTokens())
+		commitCtx := context.Background()
+		if req.RegenerateMessageID > 0 {
+			commitCtx = ctx
+		}
+		assistantID, saveErr = service.ChatSvc.CommitTurnContext(commitCtx, req.SessionID, userID, turn, assistantReply.String(), "", usage.messageTokens())
 		if saveErr != nil {
-			zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
+			if req.RegenerateMessageID > 0 && (errors.Is(saveErr, context.Canceled) || ctx.Err() != nil) {
+				clientDisconnected = true
+				zap.L().Debug("重新生成提交前已取消，已回滚", zap.Int64("sessionId", req.SessionID))
+			} else {
+				zap.L().Error("保存 assistant 消息失败", zap.Int64("sessionId", req.SessionID), zap.Error(saveErr))
+			}
 		}
 		if !clientDisconnected {
 			if saveErr == nil {

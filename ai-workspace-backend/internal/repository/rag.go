@@ -1,8 +1,12 @@
 package repository
 
 import (
-	"gorm.io/gorm"
+	"errors"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
 )
 
@@ -14,7 +18,9 @@ type RagRepository interface {
 	UpdateSessionPrompt(id int64, prompt string) error
 	UpdateSessionPreferences(id int64, pinned, favorite bool) error
 	DeleteSessionWithMessages(id int64) error
+	DeleteSessionWithMessagesOwned(id, userID int64) error
 	ClearMessages(id int64) error
+	ClearMessagesOwned(id, userID int64) error
 	ListMessages(sessionID int64) ([]model.RagMessage, error)
 	RecentMessages(sessionID int64, limit int) ([]model.RagMessage, error)
 	CreateMessage(msg *model.RagMessage) error
@@ -58,8 +64,39 @@ func (r *gormRagRepo) UpdateSessionPreferences(id int64, pinned, favorite bool) 
 	return r.db.Model(&model.RagSession{}).Where("id = ?", id).Updates(map[string]any{"pinned": pinned, "favorite": favorite}).Error
 }
 
+func lockOwnedRagSession(tx *gorm.DB, id, userID int64) error {
+	var sess model.RagSession
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sess, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return common.ErrNotFound("rag session")
+	}
+	if err != nil {
+		return err
+	}
+	if sess.UserID != userID {
+		return common.ErrForbidden()
+	}
+	return nil
+}
+
 func (r *gormRagRepo) DeleteSessionWithMessages(id int64) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var sess model.RagSession
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sess, id).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err := tx.Where("session_id = ?", id).Delete(&model.RagMessage{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.RagSession{}, id).Error
+	})
+}
+
+func (r *gormRagRepo) DeleteSessionWithMessagesOwned(id, userID int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockOwnedRagSession(tx, id, userID); err != nil {
+			return err
+		}
 		if err := tx.Where("session_id = ?", id).Delete(&model.RagMessage{}).Error; err != nil {
 			return err
 		}
@@ -68,7 +105,22 @@ func (r *gormRagRepo) DeleteSessionWithMessages(id int64) error {
 }
 
 func (r *gormRagRepo) ClearMessages(id int64) error {
-	return r.db.Where("session_id = ?", id).Delete(&model.RagMessage{}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var sess model.RagSession
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sess, id).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Where("session_id = ?", id).Delete(&model.RagMessage{}).Error
+	})
+}
+
+func (r *gormRagRepo) ClearMessagesOwned(id, userID int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockOwnedRagSession(tx, id, userID); err != nil {
+			return err
+		}
+		return tx.Where("session_id = ?", id).Delete(&model.RagMessage{}).Error
+	})
 }
 
 func (r *gormRagRepo) ListMessages(sessionID int64) ([]model.RagMessage, error) {

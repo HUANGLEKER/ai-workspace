@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/aiworkspace/backend/internal/common"
 	"github.com/aiworkspace/backend/internal/model"
@@ -15,6 +16,7 @@ type ChatRepository interface {
 	FindSessionOwned(id, userID int64) (*model.ChatSession, error)
 	FindSession(id int64) (*model.ChatSession, error)
 	DeleteSessionWithMessages(id int64) error
+	DeleteSessionWithMessagesOwned(id, userID int64) error
 	UpdateSessionTitle(id int64, title string) error
 	UpdateSessionPrompt(id int64, prompt string) error
 	UpdateSessionPreferences(id int64, pinned, favorite bool) error
@@ -63,6 +65,30 @@ func (r *gormChatRepo) FindSession(id int64) (*model.ChatSession, error) {
 
 func (r *gormChatRepo) DeleteSessionWithMessages(id int64) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var sess model.ChatSession
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sess, id).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err := tx.Where("session_id = ?", id).Delete(&model.ChatMessage{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.ChatSession{}, id).Error
+	})
+}
+
+func (r *gormChatRepo) DeleteSessionWithMessagesOwned(id, userID int64) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var sess model.ChatSession
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sess, id).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return common.ErrNotFound("session")
+		}
+		if err != nil {
+			return err
+		}
+		if sess.UserID != userID {
+			return common.ErrForbidden()
+		}
 		if err := tx.Where("session_id = ?", id).Delete(&model.ChatMessage{}).Error; err != nil {
 			return err
 		}

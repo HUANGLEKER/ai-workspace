@@ -802,6 +802,40 @@ class WorkflowRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "FAILED")
         self.assertEqual(result.error.code, "INVALID_DEFINITION")
 
+    async def test_first_write_intent_checkpoint_preserves_prior_batch_steps(self):
+        from app.workflow.service import run_workflow
+
+        definition = {
+            "nodes": [
+                {"id": "start", "type": "start", "data": {}},
+                {"id": "hello", "type": "transform", "data": {"template": "hi {{input}}"}},
+                {
+                    "id": "send",
+                    "type": "webhook",
+                    "data": {"url": "https://example.com/hook", "body": "{{hello}}"},
+                },
+            ],
+            "edges": [
+                {"source": "start", "target": "hello"},
+                {"source": "hello", "target": "send"},
+            ],
+        }
+
+        with patch("httpx.AsyncClient.request", new=AsyncMock()) as request:
+            result = await run_workflow(self._reliable_request(definition))
+
+        request.assert_not_awaited()
+        self.assertEqual(result.status, "CHECKPOINTED")
+        self.assertEqual(result.checkpoint.completed_nodes, ["start", "hello"])
+        self.assertEqual(
+            [(s.node_id, s.status, s.side_effect_status) for s in result.steps],
+            [
+                ("start", "SUCCEEDED", "NONE"),
+                ("hello", "SUCCEEDED", "NONE"),
+                ("send", "PENDING", "INTENT_RECORDED"),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 
 	"gorm.io/gorm"
@@ -76,20 +77,14 @@ func (s *RagService) SetSystemPrompt(id, userID int64, prompt string) error {
 	return s.repo.UpdateSessionPrompt(id, prompt)
 }
 
-// DeleteSession 删除会话前先校验归属，同时级联软删除该会话下所有消息
+// DeleteSession 删除会话前先在事务中锁父行并校验归属，再级联软删除消息与会话
 func (s *RagService) DeleteSession(id, userID int64) error {
-	if err := s.getOwned(id, userID); err != nil {
-		return err
-	}
-	return s.repo.DeleteSessionWithMessages(id)
+	return s.repo.DeleteSessionWithMessagesOwned(id, userID)
 }
 
-// ClearMessages 清空会话下的全部消息（保留会话本身），先校验归属
+// ClearMessages 清空会话下的全部消息（保留会话本身），在事务中锁父行并校验归属
 func (s *RagService) ClearMessages(id, userID int64) error {
-	if err := s.getOwned(id, userID); err != nil {
-		return err
-	}
-	return s.repo.ClearMessages(id)
+	return s.repo.ClearMessagesOwned(id, userID)
 }
 
 // ListMessages 查询会话下所有消息，按 id 升序（含 assistant 消息的 sources JSON）
@@ -137,6 +132,9 @@ func (s *RagService) TurnContext(turn *repository.ConversationTurn, upto int64) 
 }
 func (s *RagService) CommitTurn(sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Commit(sid, uid, turn, content, sources, tokens)
+}
+func (s *RagService) CommitTurnContext(ctx context.Context, sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
+	return s.conversation.CommitContext(ctx, sid, uid, turn, content, sources, tokens)
 }
 func (s *RagService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)

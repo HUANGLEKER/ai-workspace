@@ -137,7 +137,7 @@ class MemoryRetrieverTest(unittest.IsolatedAsyncioTestCase):
         second_search = repo.search_memory.await_args_list[1].kwargs
         self.assertFalse(second_search["include_global"])
         self.assertEqual(result.memories[0].memory_id, 5)
-        repo.delete_memory.assert_awaited_once_with(5, user_id=1)
+        repo.delete_memory.assert_awaited_once_with(5, user_id=1, revision=None)
 
 
 class ContextBuilderTest(unittest.TestCase):

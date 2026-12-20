@@ -224,7 +224,20 @@ export function EvalExperimentPage() {
       )
     })
   }, [records, debouncedKeyword, datasetMap])
-  const compareOptions = allExperimentsQuery.data?.records ?? records
+  const compareOptions = useMemo(
+    () => (allExperimentsQuery.data?.records ?? records).filter((r) => r.status === 'SUCCESS'),
+    [allExperimentsQuery.data?.records, records],
+  )
+  const selectedExpA = useMemo(
+    () => compareOptions.find((r) => String(r.id) === expA),
+    [compareOptions, expA],
+  )
+  const baselineCompareOptions = useMemo(() => {
+    if (!selectedExpA) return compareOptions
+    return compareOptions.filter(
+      (r) => r.datasetId === selectedExpA.datasetId && r.id !== selectedExpA.id,
+    )
+  }, [compareOptions, selectedExpA])
   const hasRunning = records.some((item) => isExperimentActive(item.status))
 
   function openRunDialog() {
@@ -241,9 +254,12 @@ export function EvalExperimentPage() {
   function openCompareDialog() {
     compareMutation.reset()
     setCompareResult(null)
-    const source = compareOptions.length > 0 ? compareOptions : records
-    setExpA(String(source[0]?.id ?? ''))
-    setExpB(String(source[1]?.id ?? ''))
+    const first = compareOptions[0]
+    const second = first
+      ? compareOptions.find((r) => r.datasetId === first.datasetId && r.id !== first.id)
+      : undefined
+    setExpA(String(first?.id ?? ''))
+    setExpB(String(second?.id ?? ''))
     setCompareOpen(true)
   }
 
@@ -672,7 +688,20 @@ export function EvalExperimentPage() {
                   id="cmp-a"
                   value={expA}
                   onChange={(e) => {
-                    setExpA(e.target.value)
+                    const nextA = e.target.value
+                    setExpA(nextA)
+                    const chosenA = compareOptions.find((r) => String(r.id) === nextA)
+                    const chosenB = compareOptions.find((r) => String(r.id) === expB)
+                    if (
+                      chosenA &&
+                      chosenB &&
+                      (chosenB.datasetId !== chosenA.datasetId || chosenB.id === chosenA.id)
+                    ) {
+                      const replacement = compareOptions.find(
+                        (r) => r.datasetId === chosenA.datasetId && r.id !== chosenA.id,
+                      )
+                      setExpB(String(replacement?.id ?? ''))
+                    }
                     setCompareResult(null)
                   }}
                 >
@@ -695,7 +724,7 @@ export function EvalExperimentPage() {
                   }}
                 >
                   <option value="">请选择实验</option>
-                  {compareOptions.map((r) => (
+                  {baselineCompareOptions.map((r) => (
                     <option key={r.id} value={r.id}>
                       实验 #{r.id} · {TARGET_TYPE_META[r.targetType]?.label ?? r.targetType}（
                       {localizeStatus(r.status)}）
@@ -705,6 +734,12 @@ export function EvalExperimentPage() {
               </FormField>
             </div>
 
+            {compareOptions.length < 2 ? (
+              <InlineAlert variant="info">
+                至少需要两个同一数据集下已成功的实验才可进行对比
+              </InlineAlert>
+            ) : null}
+
             {expA && expB && expA === expB ? (
               <InlineAlert variant="warning">请选择两个不同的实验进行对比</InlineAlert>
             ) : null}
@@ -713,9 +748,20 @@ export function EvalExperimentPage() {
               <div className="space-y-4 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-ink-secondary">综合对比结论</span>
-                  <Badge variant="success" dot>
-                    更优实验：#{compareResult.betterExperimentId}
-                  </Badge>
+                  {compareResult.comparisonOutcome === 'TIE' ? (
+                    <Badge variant="outline" dot>
+                      平分（得分一致）
+                    </Badge>
+                  ) : compareResult.comparisonOutcome === 'INCONCLUSIVE' ||
+                    compareResult.betterExperimentId == null ? (
+                    <Badge variant="warning" dot>
+                      指标缺失，无法判定
+                    </Badge>
+                  ) : (
+                    <Badge variant="success" dot>
+                      更优实验：#{compareResult.betterExperimentId}
+                    </Badge>
+                  )}
                 </div>
 
                 <StatStrip
@@ -725,24 +771,34 @@ export function EvalExperimentPage() {
                       {
                         key: 'scoreDelta',
                         label: '得分差值（A - B）',
-                        value: formatSignedNumber(compareResult.scoreDelta, 4),
+                        value:
+                          compareResult.scoreDelta == null
+                            ? '未采集'
+                            : formatSignedNumber(compareResult.scoreDelta, 4),
                         tone:
-                          compareResult.scoreDelta > 0
-                            ? 'success'
-                            : compareResult.scoreDelta < 0
-                              ? 'danger'
-                              : 'default',
+                          compareResult.scoreDelta == null
+                            ? 'default'
+                            : compareResult.scoreDelta > 0
+                              ? 'success'
+                              : compareResult.scoreDelta < 0
+                                ? 'danger'
+                                : 'default',
                       },
                       {
                         key: 'latencyDelta',
                         label: '延迟差值（A - B）',
-                        value: formatSignedNumber(compareResult.latencyDeltaMs, 0, ' ms'),
+                        value:
+                          compareResult.latencyDeltaMs == null
+                            ? '未采集'
+                            : formatSignedNumber(compareResult.latencyDeltaMs, 0, ' ms'),
                         tone:
-                          compareResult.latencyDeltaMs < 0
-                            ? 'success'
-                            : compareResult.latencyDeltaMs > 0
-                              ? 'warning'
-                              : 'default',
+                          compareResult.latencyDeltaMs == null
+                            ? 'default'
+                            : compareResult.latencyDeltaMs < 0
+                              ? 'success'
+                              : compareResult.latencyDeltaMs > 0
+                                ? 'warning'
+                                : 'default',
                       },
                       {
                         key: 'tokenDelta',

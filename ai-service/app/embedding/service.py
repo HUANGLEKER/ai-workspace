@@ -185,6 +185,48 @@ def _extract_graph_metadata(text: str) -> tuple[list[str], list[dict[str, str]]]
     return entities, relations
 
 
+def _resolve_chunk_offsets(
+    source_text: str,
+    chunk_text: str,
+    suggested_start: Any,
+    prev_start: int | None,
+    prev_end: int | None,
+    chunk_overlap: int,
+) -> tuple[int | None, int | None]:
+    """返回可在 source_text 中精确回切到 chunk_text 的 [start, end) 偏移；失败返回 (None, None)。"""
+    chunk_len = len(chunk_text)
+    source_len = len(source_text)
+    if chunk_len == 0 or chunk_len > source_len:
+        return None, None
+
+    def _matches(pos: int) -> bool:
+        return 0 <= pos <= source_len - chunk_len and source_text[pos:pos + chunk_len] == chunk_text
+
+    if isinstance(suggested_start, int) and _matches(suggested_start):
+        if prev_start is None or suggested_start >= prev_start:
+            return suggested_start, suggested_start + chunk_len
+
+    search_candidates: list[int] = []
+    if prev_end is not None and chunk_overlap >= 0:
+        search_candidates.append(max(prev_end - chunk_overlap, (prev_start + 1) if prev_start is not None else 0))
+    if prev_start is not None:
+        search_candidates.append(prev_start)
+    search_candidates.append(0)
+
+    seen_starts: set[int] = set()
+    for base in search_candidates:
+        pos = max(0, base)
+        if pos in seen_starts:
+            continue
+        seen_starts.add(pos)
+        found = source_text.find(chunk_text, pos)
+        if found >= 0 and _matches(found):
+            if prev_start is None or found >= prev_start:
+                return found, found + chunk_len
+
+    return None, None
+
+
 def _split_segments(
     document_id: str,
     content_version: int,
@@ -194,20 +236,33 @@ def _split_segments(
     chunk_overlap: int,
 ) -> list[ChunkMetadata]:
     """切分文档段并为每个 chunk 生成可持久化引用元数据。"""
-    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        add_start_index=True,
+    )
     chunk_metas: list[ChunkMetadata] = []
     for segment in segments:
         docs = splitter.create_documents([segment.content])
-        search_from = 0
+        prev_start: int | None = None
+        prev_end: int | None = None
         for doc in docs:
             chunk_index = len(chunk_metas)
             content = doc.page_content
-            start_offset = segment.content.find(content, search_from)
-            if start_offset < 0:
-                start_offset = search_from
-            end_offset = start_offset + len(content)
-            search_from = max(end_offset - chunk_overlap, end_offset)
+            suggested_start = doc.metadata.get("start_index") if doc.metadata else None
+            start_offset, end_offset = _resolve_chunk_offsets(
+                segment.content,
+                content,
+                suggested_start,
+                prev_start,
+                prev_end,
+                chunk_overlap,
+            )
+            if start_offset is not None and end_offset is not None:
+                prev_start = start_offset
+                prev_end = end_offset
             metadata = dict(segment.metadata)
+            metadata.pop("start_index", None)
             entities, relations = _extract_graph_metadata(content)
             metadata["entities"] = entities
             metadata["relations"] = relations

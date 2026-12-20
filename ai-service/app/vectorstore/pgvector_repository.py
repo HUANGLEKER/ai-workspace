@@ -182,7 +182,8 @@ class PgVectorRepository:
                     )
                     FROM unnest(ARRAY['vector_store.embedding_spaces',
                                       'vector_store.kb_chunks',
-                                      'vector_store.memory_vectors']) AS t(tbl)
+                                      'vector_store.memory_vectors',
+                                      'vector_store.memory_revisions']) AS t(tbl)
                 """)
                 row = await cur.fetchone()
                 return row is not None and row[0] == 1
@@ -479,13 +480,47 @@ class PgVectorRepository:
         model_revision: str = "",
         normalization: str = "none",
         preprocessing_version: str = "v1",
-    ) -> None:
+        revision: int = 1,
+    ) -> bool:
         vec = _normalize_vector(embedding)
         dimensions = int(vec.size)
+        rev = int(revision)
         pool = self._require_pool()
         async with pool.connection() as conn:
             async with conn.transaction():
                 async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO vector_store.memory_revisions (
+                            user_id, memory_id, revision, deleted, updated_at
+                        )
+                        VALUES (%s, %s, %s, FALSE, NOW())
+                        ON CONFLICT (user_id, memory_id) DO NOTHING
+                        """,
+                        (int(user_id), int(memory_id), rev),
+                    )
+                    await cur.execute(
+                        """
+                        SELECT revision, deleted
+                        FROM vector_store.memory_revisions
+                        WHERE user_id = %s AND memory_id = %s
+                        FOR UPDATE
+                        """,
+                        (int(user_id), int(memory_id)),
+                    )
+                    state = await cur.fetchone()
+                    if state is not None:
+                        current_rev, current_deleted = int(state[0]), bool(state[1])
+                        if current_rev > rev or (current_rev == rev and current_deleted):
+                            return False
+                    await cur.execute(
+                        """
+                        UPDATE vector_store.memory_revisions
+                        SET revision = %s, deleted = FALSE, updated_at = NOW()
+                        WHERE user_id = %s AND memory_id = %s
+                        """,
+                        (rev, int(user_id), int(memory_id)),
+                    )
                     await self._ensure_embedding_space(
                         cur,
                         space_id=space_id,
@@ -500,9 +535,10 @@ class PgVectorRepository:
                         """
                         INSERT INTO vector_store.memory_vectors (
                             space_id, memory_id, user_id, scope_type, scope_id,
-                            memory_type, status, title, content, embedding, metadata, updated_at
+                            memory_type, status, title, content, embedding, metadata,
+                            revision, updated_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW())
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, NOW())
                         ON CONFLICT (space_id, memory_id)
                         DO UPDATE SET
                             user_id = EXCLUDED.user_id,
@@ -514,7 +550,9 @@ class PgVectorRepository:
                             content = EXCLUDED.content,
                             embedding = EXCLUDED.embedding,
                             metadata = EXCLUDED.metadata,
+                            revision = EXCLUDED.revision,
                             updated_at = NOW()
+                        WHERE vector_store.memory_vectors.revision <= EXCLUDED.revision
                         """,
                         (
                             space_id,
@@ -528,8 +566,18 @@ class PgVectorRepository:
                             content,
                             vec,
                             json.dumps(metadata or {}, ensure_ascii=False),
+                            rev,
                         ),
                     )
+                    await cur.execute(
+                        """
+                        DELETE FROM vector_store.memory_vectors
+                        WHERE user_id = %s AND memory_id = %s
+                          AND space_id <> %s AND revision < %s
+                        """,
+                        (int(user_id), int(memory_id), space_id, rev),
+                    )
+                    return True
 
     async def search_memory(
         self,
@@ -631,6 +679,7 @@ class PgVectorRepository:
         *,
         user_id: int | None = None,
         space_id: str | None = None,
+        revision: int | None = None,
     ) -> int:
         clauses = ["memory_id = %s"]
         params: list[Any] = [int(memory_id)]
@@ -644,6 +693,38 @@ class PgVectorRepository:
         async with pool.connection() as conn:
             async with conn.transaction():
                 async with conn.cursor() as cur:
+                    if user_id is not None and revision is not None:
+                        rev = int(revision)
+                        await cur.execute(
+                            """
+                            INSERT INTO vector_store.memory_revisions (
+                                user_id, memory_id, revision, deleted, updated_at
+                            )
+                            VALUES (%s, %s, %s, TRUE, NOW())
+                            ON CONFLICT (user_id, memory_id) DO NOTHING
+                            """,
+                            (int(user_id), int(memory_id), rev),
+                        )
+                        await cur.execute(
+                            """
+                            SELECT revision
+                            FROM vector_store.memory_revisions
+                            WHERE user_id = %s AND memory_id = %s
+                            FOR UPDATE
+                            """,
+                            (int(user_id), int(memory_id)),
+                        )
+                        state = await cur.fetchone()
+                        if state is not None and int(state[0]) > rev:
+                            return 0
+                        await cur.execute(
+                            """
+                            UPDATE vector_store.memory_revisions
+                            SET revision = %s, deleted = TRUE, updated_at = NOW()
+                            WHERE user_id = %s AND memory_id = %s
+                            """,
+                            (rev, int(user_id), int(memory_id)),
+                        )
                     await cur.execute(
                         f"DELETE FROM vector_store.memory_vectors WHERE {' AND '.join(clauses)}",
                         tuple(params),

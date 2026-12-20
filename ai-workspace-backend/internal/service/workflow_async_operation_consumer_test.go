@@ -1074,3 +1074,153 @@ func TestWorkflowConsumerRecoversWriteBeforeResolvingDisabledModel(t *testing.T)
 		t.Fatalf("side effect intent was not closed as UNKNOWN: %+v", step)
 	}
 }
+
+func TestWorkflowConsumerRecoversWakeAfter503AndConvergesOnExhaustion(t *testing.T) {
+	t.Run("recovers_after_503", func(t *testing.T) {
+		db := newTestDB(t)
+		run, _ := createWorkflowConsumerRun(t, db)
+		wakeAt := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
+		runtime := &fakeWorkflowRuntime{
+			responses: []json.RawMessage{
+				json.RawMessage(fmt.Sprintf(`{"status":"WAITING","checkpoint":{"next_node_id":"after-wait","variables":{},"completed_nodes":["wait-1"]},"wake_at":%q,"steps":[]}`, wakeAt)),
+			},
+		}
+		consumer := NewWorkflowAsyncOperationConsumer(db, runtime)
+		if !consumer.ProcessNext(context.Background()) {
+			t.Fatal("consumer must dispatch waiting workflow")
+		}
+		// First WAKE returns 503.
+		runtime.err = &fastapi.Error{Path: "/workflow/run", StatusCode: 503, Message: "temporary unavailable"}
+		if !consumer.ProcessNext(context.Background()) {
+			t.Fatal("consumer must process first WAKE")
+		}
+		// Advance next_run_at and restore Runtime.
+		if err := db.Model(&model.AsyncOperation{}).
+			Where("aggregate_id = ? AND operation_type = ?", run.ID, model.WorkflowOperationRunWake).
+			Update("next_run_at", time.Now().Add(-time.Second)).Error; err != nil {
+			t.Fatal(err)
+		}
+		runtime.err = nil
+		runtime.responses = []json.RawMessage{
+			json.RawMessage(`{"status":"SUCCEEDED","checkpoint":{"next_node_id":null,"variables":{},"completed_nodes":["wait-1","after-wait"]},"output":{"ok":true},"steps":[]}`),
+		}
+		if !consumer.ProcessNext(context.Background()) {
+			t.Fatal("consumer must retry WAKE after 503")
+		}
+		var stored model.WorkflowRun
+		if err := db.First(&stored, run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status != model.WorkflowRunStatusSucceeded {
+			t.Fatalf("expected SUCCEEDED after WAKE retry, got %+v", stored)
+		}
+		var terminalEvents int64
+		if err := db.Model(&model.WorkflowRunEvent{}).
+			Where("run_id = ? AND event_type IN ?", run.ID, []string{"RUN_SUCCEEDED", "RUN_FAILED", "RUN_UNKNOWN", "RUN_CANCELLED"}).
+			Count(&terminalEvents).Error; err != nil {
+			t.Fatal(err)
+		}
+		if terminalEvents != 1 {
+			t.Fatalf("expected single terminal event, got %d", terminalEvents)
+		}
+	})
+
+	t.Run("reconciles_exhausted_wake_once", func(t *testing.T) {
+		db := newTestDB(t)
+		run, _ := createWorkflowConsumerRun(t, db)
+		wakeAt := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
+		runtime := &fakeWorkflowRuntime{
+			responses: []json.RawMessage{
+				json.RawMessage(fmt.Sprintf(`{"status":"WAITING","checkpoint":{"next_node_id":"after-wait","variables":{},"completed_nodes":["wait-1"]},"wake_at":%q,"steps":[]}`, wakeAt)),
+			},
+		}
+		consumer := NewWorkflowAsyncOperationConsumer(db, runtime)
+		if !consumer.ProcessNext(context.Background()) {
+			t.Fatal("consumer must dispatch waiting workflow")
+		}
+		if err := db.Model(&model.AsyncOperation{}).
+			Where("aggregate_id = ? AND operation_type = ?", run.ID, model.WorkflowOperationRunWake).
+			Updates(map[string]any{
+				"status":       model.AsyncOperationStatusRunning,
+				"attempts":     3,
+				"max_attempts": 3,
+				"lease_owner":  "crashed-worker",
+				"lease_until":  time.Now().Add(-time.Second),
+			}).Error; err != nil {
+			t.Fatal(err)
+		}
+		repo := repository.NewReliableWorkflowRepository(db)
+		reconciled, err := repo.ReconcileExhaustedOperations(context.Background(), time.Now(), "lease expired")
+		if err != nil || reconciled != 1 {
+			t.Fatalf("reconciled=%d err=%v", reconciled, err)
+		}
+		var stored model.WorkflowRun
+		if err := db.First(&stored, run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status != model.WorkflowRunStatusFailed {
+			t.Fatalf("expected FAILED after exhausted WAKE lease, got %+v", stored)
+		}
+	})
+}
+
+func TestWorkflowConsumerMarksIdempotentExecutingUnknownWhenModelDisabled(t *testing.T) {
+	db := newTestDB(t)
+	run, _ := createWorkflowConsumerRun(t, db)
+	actionKey := "workflow:1:http-1:a1"
+	runtime := &fakeWorkflowRuntime{responses: []json.RawMessage{
+		json.RawMessage(fmt.Sprintf(`{
+			"status":"CHECKPOINTED",
+			"checkpoint":{"next_node_id":"http-1","prepared_actions":[%q]},
+			"steps":[{"node_id":"http-1","node_type":"http","attempt":1,"action_key":%q,"capability":"IDEMPOTENT_WRITE","side_effect_status":"INTENT_RECORDED","status":"PENDING"}]
+		}`, actionKey, actionKey)),
+		json.RawMessage(fmt.Sprintf(`{
+			"status":"CHECKPOINTED",
+			"checkpoint":{"next_node_id":"http-1","prepared_actions":[%q]},
+			"steps":[{"node_id":"http-1","node_type":"http","attempt":1,"action_key":%q,"capability":"IDEMPOTENT_WRITE","side_effect_status":"EXECUTING","status":"PENDING","error":"result unknown"}]
+		}`, actionKey, actionKey)),
+	}}
+	consumer := NewWorkflowAsyncOperationConsumer(db, runtime)
+
+	if !consumer.ProcessNext(context.Background()) {
+		t.Fatal("consumer must persist idempotent intent")
+	}
+	if !consumer.ProcessNext(context.Background()) {
+		t.Fatal("consumer must persist EXECUTING uncertain response")
+	}
+	var beforeRun model.WorkflowRun
+	if err := db.First(&beforeRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AsyncOperation{}).
+		Where("aggregate_id = ? AND operation_type = ?", run.ID, model.WorkflowOperationRunResume).
+		Update("next_run_at", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(run).Update("input", `{"inputs":{"prompt":"test"},"model":"disabled"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !consumer.ProcessNext(context.Background()) {
+		t.Fatal("consumer must handle disabled model")
+	}
+	if runtime.requestCount() != 2 {
+		t.Fatalf("expected no third runtime call, got %d", runtime.requestCount())
+	}
+	var storedRun model.WorkflowRun
+	if err := db.First(&storedRun, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRun.Status != model.WorkflowRunStatusUnknown || storedRun.ErrorCode != "RESOURCE_UNAVAILABLE" {
+		t.Fatalf("expected UNKNOWN/RESOURCE_UNAVAILABLE, got %+v", storedRun)
+	}
+	if storedRun.Checkpoint != beforeRun.Checkpoint || storedRun.Checkpoint == "{}" {
+		t.Fatalf("checkpoint was lost: before=%s after=%s", beforeRun.Checkpoint, storedRun.Checkpoint)
+	}
+	var step model.WorkflowRunStep
+	if err := db.Where("run_id = ? AND node_id = ?", run.ID, "http-1").First(&step).Error; err != nil {
+		t.Fatal(err)
+	}
+	if step.SideEffectStatus != model.WorkflowStepSideEffectUnknown || step.Status != model.WorkflowRunStatusUnknown || step.ActionKey != actionKey {
+		t.Fatalf("idempotent executing step was not converged to UNKNOWN with action_key: %+v", step)
+	}
+}

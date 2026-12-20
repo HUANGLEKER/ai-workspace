@@ -108,7 +108,8 @@ export const ragChatStream = (
   opts?: {
     isActive?: () => boolean
     onMessageIds?: (ids: { userId: number; assistantId: number }) => void
-    onUsage?: (usage: TokenUsage) => void
+    onUsage?: (usage: TokenUsage, round?: number) => void
+    onUsageRound?: (round: { round?: number; status?: string }) => void
     onTitle?: (title: string) => void
     onStatus?: (status: string) => void
     onMemory?: (memories: MemoryReference[]) => void
@@ -139,12 +140,17 @@ export const ragChatStream = (
           return
         }
         if (j.type === 'sources') onSources(j.sources ?? [])
-        else if (j.type === 'usage' && opts?.onUsage) {
-          opts.onUsage({
-            promptTokens: j.prompt_tokens ?? null,
-            completionTokens: j.completion_tokens ?? null,
-            totalTokens: j.total_tokens ?? null,
-          })
+        else if (j.type === 'usage_round' && opts?.onUsageRound) {
+          opts.onUsageRound({ round: j.round, status: j.status })
+        } else if (j.type === 'usage' && opts?.onUsage) {
+          opts.onUsage(
+            {
+              promptTokens: j.prompt_tokens ?? null,
+              completionTokens: j.completion_tokens ?? null,
+              totalTokens: j.total_tokens ?? null,
+            },
+            j.round,
+          )
         } else if (j.type === 'title' && opts?.onTitle && j.title) opts.onTitle(j.title)
         else if (j.type === 'status' && opts?.onStatus && j.status) opts.onStatus(j.status)
         else if (j.type === 'memory' && opts?.onMemory) opts.onMemory(j.memories ?? [])

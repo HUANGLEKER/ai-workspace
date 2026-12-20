@@ -6,6 +6,15 @@
 import json
 import re
 import time
+from collections.abc import AsyncIterator
+from typing import Any, Literal
+
+AgentEvent = (
+    tuple[Literal["step"], dict[str, Any]]
+    | tuple[Literal["usage"], dict[str, int | None]]
+    | tuple[Literal["usage_missing"], None]
+    | tuple[Literal["answer"], str]
+)
 from app.llm.content import display_text
 from app.llm.run_context import normalize_usage, sum_usage
 from typing import Any, Optional
@@ -130,7 +139,7 @@ async def _load_mcp_tools(servers: list[McpServerSpec], steps: list[dict]) -> li
         return []
 
 
-async def _agent_events(req: AgentRunRequest):
+async def _agent_events(req: AgentRunRequest) -> AsyncIterator[AgentEvent]:
     """Agent 思考→行动循环的核心生成器：逐步产出 (kind, payload) 事件。
 
     kind="step" 表示一条执行轨迹（llm/tool_call/tool_result/mcp/warning），

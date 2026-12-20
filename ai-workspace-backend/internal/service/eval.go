@@ -349,18 +349,30 @@ func (d evalResultDTO) toModel(experimentID int64) model.EvalResult {
 	}
 }
 
+const (
+	EvalComparisonExperiment   = "EXPERIMENT"
+	EvalComparisonBaseline     = "BASELINE"
+	EvalComparisonTie          = "TIE"
+	EvalComparisonInconclusive = "INCONCLUSIVE"
+	evalScoreTieEpsilon        = 1e-12
+)
+
 type EvalCompareResult struct {
 	ExperimentID         int64                  `json:"experimentId"`
 	BaselineExperimentID int64                  `json:"baselineExperimentId"`
 	ExperimentSummary    map[string]interface{} `json:"experimentSummary"`
 	BaselineSummary      map[string]interface{} `json:"baselineSummary"`
-	ScoreDelta           float64                `json:"scoreDelta"`
-	LatencyDeltaMs       float64                `json:"latencyDeltaMs"`
+	ScoreDelta           *float64               `json:"scoreDelta"`
+	LatencyDeltaMs       *float64               `json:"latencyDeltaMs"`
 	TokenDelta           *float64               `json:"tokenDelta"`
-	BetterExperimentID   int64                  `json:"betterExperimentId"`
+	BetterExperimentID   *int64                 `json:"betterExperimentId"`
+	ComparisonOutcome    string                 `json:"comparisonOutcome"`
 }
 
 func (s *evalService) CompareExperiments(experimentID, baselineExperimentID, userID int64) (*EvalCompareResult, error) {
+	if experimentID == baselineExperimentID {
+		return nil, common.NewBizError(common.CodeBadRequest, "请选择两个不同的实验进行对比")
+	}
 	exp, err := s.repo.FindExperimentOwned(experimentID, userID)
 	if err != nil {
 		return nil, err
@@ -368,6 +380,12 @@ func (s *evalService) CompareExperiments(experimentID, baselineExperimentID, use
 	base, err := s.repo.FindExperimentOwned(baselineExperimentID, userID)
 	if err != nil {
 		return nil, err
+	}
+	if exp.Status != "SUCCESS" || base.Status != "SUCCESS" {
+		return nil, common.ErrConflict("仅支持对比已成功的评测实验")
+	}
+	if exp.DatasetID != base.DatasetID {
+		return nil, common.ErrConflict("仅支持对比同一数据集下的评测实验")
 	}
 	expSummary, err := parseSummary(exp.Summary)
 	if err != nil {
@@ -377,10 +395,37 @@ func (s *evalService) CompareExperiments(experimentID, baselineExperimentID, use
 	if err != nil {
 		return nil, err
 	}
-	scoreDelta := round4(summaryFloat(expSummary, "average_score") - summaryFloat(baseSummary, "average_score"))
-	betterID := exp.ID
-	if scoreDelta < 0 {
-		betterID = base.ID
+	expCases, expCasesOK := summaryOptionalFloat(expSummary, "total_cases")
+	baseCases, baseCasesOK := summaryOptionalFloat(baseSummary, "total_cases")
+	if !expCasesOK || !baseCasesOK || expCases <= 0 || baseCases <= 0 || expCases != baseCases {
+		return nil, common.ErrConflict("实验样本范围不一致或为空，无法对比")
+	}
+	var scoreDelta *float64
+	var betterID *int64
+	outcome := EvalComparisonInconclusive
+	if expScore, okA := summaryOptionalFloat(expSummary, "average_score"); okA {
+		if baseScore, okB := summaryOptionalFloat(baseSummary, "average_score"); okB {
+			diff := expScore - baseScore
+			scoreDelta = &diff
+			if math.Abs(diff) <= evalScoreTieEpsilon {
+				outcome = EvalComparisonTie
+			} else if diff > 0 {
+				outcome = EvalComparisonExperiment
+				id := exp.ID
+				betterID = &id
+			} else {
+				outcome = EvalComparisonBaseline
+				id := base.ID
+				betterID = &id
+			}
+		}
+	}
+	var latencyDelta *float64
+	if expLat, okA := summaryOptionalFloat(expSummary, "average_latency_ms"); okA {
+		if baseLat, okB := summaryOptionalFloat(baseSummary, "average_latency_ms"); okB {
+			diff := expLat - baseLat
+			latencyDelta = &diff
+		}
 	}
 	return &EvalCompareResult{
 		ExperimentID:         exp.ID,
@@ -388,9 +433,10 @@ func (s *evalService) CompareExperiments(experimentID, baselineExperimentID, use
 		ExperimentSummary:    expSummary,
 		BaselineSummary:      baseSummary,
 		ScoreDelta:           scoreDelta,
-		LatencyDeltaMs:       round4(summaryFloat(expSummary, "average_latency_ms") - summaryFloat(baseSummary, "average_latency_ms")),
+		LatencyDeltaMs:       latencyDelta,
 		TokenDelta:           tokenDifference(expSummary, baseSummary),
 		BetterExperimentID:   betterID,
+		ComparisonOutcome:    outcome,
 	}, nil
 }
 
@@ -405,29 +451,41 @@ func parseSummary(raw string) (map[string]interface{}, error) {
 	return summary, nil
 }
 
-func summaryFloat(summary map[string]interface{}, key string) float64 {
-	switch v := summary[key].(type) {
-	case float64:
-		return v
-	case int:
-		return float64(v)
-	case json.Number:
-		f, _ := v.Float64()
-		return f
-	default:
-		return 0
+func summaryOptionalFloat(summary map[string]interface{}, key string) (float64, bool) {
+	raw, exists := summary[key]
+	if !exists || raw == nil {
+		return 0, false
 	}
-}
-
-func round4(v float64) float64 {
-	return math.Round(v*10000) / 10000
+	var v float64
+	switch val := raw.(type) {
+	case float64:
+		v = val
+	case int:
+		v = float64(val)
+	case int64:
+		v = float64(val)
+	case json.Number:
+		parsed, err := val.Float64()
+		if err != nil {
+			return 0, false
+		}
+		v = parsed
+	default:
+		return 0, false
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
 }
 
 func tokenDifference(a, b map[string]interface{}) *float64 {
-	if a["total_tokens"] == nil || b["total_tokens"] == nil {
+	va, okA := summaryOptionalFloat(a, "total_tokens")
+	vb, okB := summaryOptionalFloat(b, "total_tokens")
+	if !okA || !okB {
 		return nil
 	}
-	delta := round4(summaryFloat(a, "total_tokens") - summaryFloat(b, "total_tokens"))
+	delta := va - vb
 	return &delta
 }
 

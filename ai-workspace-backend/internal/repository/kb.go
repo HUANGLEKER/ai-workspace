@@ -822,21 +822,23 @@ func (r *gormKBRepo) FailEmbeddingBuildOperation(ctx context.Context, operationI
 		if operationResult.RowsAffected != 1 {
 			return common.ErrConflict("异步操作 lease 已失效")
 		}
-		documentResult := tx.Model(&model.KbDocument{}).Where("id = ? AND desired_version = ? AND status <> ?", documentID, version, model.DocStatusDeleting).Update("status", model.DocStatusFailed)
-		if documentResult.Error != nil {
-			return documentResult.Error
+		var doc model.KbDocument
+		docErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", documentID).First(&doc).Error
+		if docErr != nil && !errors.Is(docErr, gorm.ErrRecordNotFound) {
+			return docErr
 		}
-		if documentResult.RowsAffected != 1 {
-			return common.ErrConflict("文档构建失败状态已变更")
+		if docErr == nil && doc.DesiredVersion == version && doc.Status != model.DocStatusDeleting {
+			if err := tx.Model(&model.KbDocument{}).
+				Where("id = ? AND desired_version = ? AND status <> ?", documentID, version, model.DocStatusDeleting).
+				Update("status", model.DocStatusFailed).Error; err != nil {
+				return err
+			}
 		}
 		if taskID > 0 {
-			result := tx.Model(&model.KbChunkTask{}).Where("id = ? AND document_id = ? AND task_status = ?", taskID, documentID, model.TaskStatusRunning).
-				Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": lastError})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return common.ErrConflict("嵌入任务失败状态已变更")
+			if err := tx.Model(&model.KbChunkTask{}).
+				Where("id = ? AND document_id = ? AND task_status = ?", taskID, documentID, model.TaskStatusRunning).
+				Updates(map[string]any{"task_status": model.TaskStatusFailed, "error_msg": lastError}).Error; err != nil {
+				return err
 			}
 		}
 		return nil

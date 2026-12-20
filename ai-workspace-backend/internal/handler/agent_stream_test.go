@@ -114,3 +114,64 @@ func TestAgentStreamTerminalState(t *testing.T) {
 		})
 	}
 }
+
+type failingGinWriter struct {
+	gin.ResponseWriter
+	writes int
+}
+
+func (w *failingGinWriter) Write(p []byte) (int, error) {
+	w.writes++
+	return 0, context.Canceled
+}
+
+func (w *failingGinWriter) WriteString(s string) (int, error) {
+	w.writes++
+	return 0, context.Canceled
+}
+
+func TestAgentStreamStopsWritingTerminalFramesOnWriteError(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	if err = db.AutoMigrate(&model.Agent{}, &model.AgentStreamRun{}, &model.LLMCallLog{}, &model.ModelPrice{}, &model.ChatModel{}); err != nil {
+		t.Fatal(err)
+	}
+	db.Create(&model.ChatModel{ModelName: "test-model", Provider: "test-provider", Enabled: 1})
+	a := model.Agent{UserOwnedModel: model.UserOwnedModel{CreateBy: 7}, Name: "test", Model: "test-model", Tools: "[]", McpServers: "[]", Enabled: 1}
+	db.Create(&a)
+	oldAgent, oldObs, oldConfig, oldStream, oldChat := service.AgentSvc, service.ObservabilitySvc, config.Global, streamConversation, service.ChatSvc
+	defer func() {
+		service.AgentSvc, service.ObservabilitySvc, config.Global, streamConversation, service.ChatSvc = oldAgent, oldObs, oldConfig, oldStream, oldChat
+	}()
+	service.ChatSvc = service.NewChatService(db, nil)
+	service.AgentSvc = service.NewAgentService(db, nil)
+	service.ObservabilitySvc = service.NewObservabilityService(db)
+	config.Global = &config.Config{}
+	streamConversation = func(_ context.Context, _ string, _ any, send func(string) error) error {
+		_ = send(`data: {"type":"answer","output":"final"}`)
+		_ = send("data: [DONE]")
+		return nil
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	fw := &failingGinWriter{ResponseWriter: c.Writer}
+	c.Writer = fw
+	c.Params = gin.Params{{Key: "id", Value: "1"}}
+	c.Set(middleware.CtxUserID, int64(7))
+	c.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"input":"hello"}`))
+	RunAgentStream(c)
+	var run model.AgentStreamRun
+	if err := db.First(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != model.AgentRunStatusSuccess || run.Output != "final" {
+		t.Fatalf("persisted run should stay SUCCESS: %+v", run)
+	}
+	if fw.writes != 1 {
+		t.Fatalf("expected writer to stop after first write error, writes=%d", fw.writes)
+	}
+}

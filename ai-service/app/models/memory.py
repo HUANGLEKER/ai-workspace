@@ -1,7 +1,7 @@
 """Memory Center 内部接口模型。"""
 from typing import Any, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Message(BaseModel):
@@ -55,11 +55,13 @@ class MemoryBuildRequest(BaseModel):
     title: Optional[str] = None
     content: str
     status: int = 1
+    revision: int = Field(default=1, ge=1)
 
 
 class MemoryDeleteRequest(BaseModel):
     memory_id: int
     user_id: Optional[int] = None
+    revision: Optional[int] = Field(default=None, ge=1)
 
 
 class MemorySearchRequest(BaseModel):

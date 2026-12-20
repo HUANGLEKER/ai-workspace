@@ -106,3 +106,12 @@ Handler 不直接操作 GORM、Redis、MinIO；service 不写 GORM 查询和归�
 - 回复按 `reply_to_message_id` 回退。缺失原问题或范围交错必须拒绝。Agent 流内 error、空答案、缺失 DONE 或取消不能落成成功。
 - 执行类请求用 ExecutionCaller，不得切回普通重试客户端。Webhook 幂等范围为 endpoint 与事件 ID。同步拒绝审批，可靠模式的 retry 拒绝嵌套 approval 和 wait。
 - KB 构建先校验非空响应、文档、版本、计数和图引用，失败保留旧 active_version。
+
+## 2026-12-20 评估修复（R01–R12）
+
+- `RagRepository.ClearMessagesOwned` / `DeleteSessionWithMessagesOwned` 与 `ChatRepository.DeleteSessionWithMessagesOwned` 在事务内先锁父行 `FOR UPDATE` 校验归属（404/403）再删子表与父表。
+- `ConversationRepository.CommitContext` 仅对重新生成绑定请求上下文并在锁后、删前、提交前复核取消；普通发送仍保留断流部分内容。
+- `workflowOperationAllowsRunStatus` 统一 `StartClaimedOperation` 与 `ReconcileExhaustedOperations` 状态，`WAKE` 支持 `WAITING|DISPATCHING|RUNNING` 与可选 `checkpoint_hash`；资源解析或准备失败先检查 `EXECUTING` 写步骤并经 `CommitSideEffectUnknown` 收敛，仓储层阻止存在未决写步骤时进入 `SUCCEEDED`/`FAILED`。
+- `AsyncOperationRepository.Defer` 将等待依赖的 `KB_DOCUMENT_DELETE` 退回 `PENDING` 并回退 `attempts`；`FailEmbeddingBuildOperation` 在文档已 `DELETING` 或版本推进时仅终结旧操作与任务，不回滚事务。`RetryLifecycleTasksWithContext` 透传后台上下文。
+- Memory 业务模型与迁移 `000003_memory_revision_and_chunk_offsets` 增加 `revision` 并由仓储事务原子递增，透传 `/memory/build` 与 `/memory/delete`。`kb_chunk_metadata.start_offset`/`end_offset` 可空且成对非负校验。
+- `conversationUsage` 跟踪 `usage_round`，存在未结轮次时总用量、消息 `token_count` 与日志成本保持未知。`EvalCompareResult` 校验 `SUCCESS`/同数据集/同 `total_cases`，输出可空差值与 `comparisonOutcome`；`handler/agent.go` 末帧改用 `writeSSE` 并在写失败时停止发送。

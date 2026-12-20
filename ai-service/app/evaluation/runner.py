@@ -186,6 +186,23 @@ class TargetFailure(RuntimeError):
         self.usage, self.output = usage, output
 
 
+def _extract_answer_text(target_type: str, output_data: Any) -> str:
+    if target_type == "rag" and isinstance(output_data, dict) and "answer" in output_data:
+        return _text(output_data.get("answer"))
+    return _text(output_data)
+
+
+def _select_exact_match_actual(target_type: str, output_data: Any, expected: Any) -> Any:
+    if target_type == "rag" and isinstance(output_data, dict) and "answer" in output_data:
+        if isinstance(expected, dict) and set(expected.keys()) <= {"answer", "sources"}:
+            if "sources" in expected:
+                return output_data
+            if "answer" in expected:
+                return {"answer": output_data.get("answer")}
+        return output_data.get("answer")
+    return output_data
+
+
 async def _invoke_target(target_type: str, target_id: int, case_input: Any, config: Dict[str, Any]):
     if target_type == "prompt":
         return await _invoke_prompt(case_input, config)
@@ -235,7 +252,7 @@ async def run_evaluation_experiment(
                 eval_score, reason, judge_usage = await judge_answer(
                     question=_text(case_input),
                     reference=case.referenceAnswer,
-                    answer=_text(output_data),
+                    answer=_extract_answer_text(target_type, output_data),
                     model=config.get("judge_model"),
                     api_key=judge_cfg.get("api_key"), api_base=judge_cfg.get("api_base"), with_usage=True,
                 )
@@ -243,10 +260,16 @@ async def run_evaluation_experiment(
                 metrics_data["judge_reason"] = reason
                 metrics_data["judge_score"] = eval_score
             elif expected is not None:
-                score = calculate_exact_match(output_data, expected)
+                score = calculate_exact_match(
+                    _select_exact_match_actual(target_type, output_data, expected),
+                    expected,
+                )
                 metrics_data["exact_match"] = score
             else:
-                score = calculate_contains_match(output_data, _question(case_input))
+                score = calculate_contains_match(
+                    _extract_answer_text(target_type, output_data),
+                    _question(case_input),
+                )
                 metrics_data["contains_input"] = score
 
             metrics_data.update(target_metrics)

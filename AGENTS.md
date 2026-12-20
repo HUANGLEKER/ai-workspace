@@ -159,3 +159,12 @@ uv run --no-sync python -c "import main; print('routes:', len(main.app.routes), 
 - KB 编辑仅允许 ACTIVE 状态，不能回写生命周期状态。已完成软删除的任务重试只补记成功。Chat/RAG 重新生成在写日志后、提交替换前再次检查取消。
 - condition 和 switch 必须有出边。条件出口保留 true、false、default，表达式字符串在 AST 解析后插值。同步 parallel 包含非幂等写时禁止整组重试。
 - Workflow SSE 只在事件成功解析、交付后推进游标，终态只通知一次。混币种模型排行按调用数降序，未采集用量使用 usageUnknownCalls。
+
+## 2026-12-20 评估修复（R01–R12）
+
+- RAG 清空与会话删除在单事务内先锁父会话行 `FOR UPDATE` 再操作子表，消除与迟到 `Commit` 的交错。Chat/RAG 重新生成仅对 `turn.snapshot != nil` 绑定请求上下文，锁后、删前与提交前复核取消；客户端在未收到 `message_ids` 中断时重载服务端历史，不自动重发。
+- Workflow `WAKE` 统一允许 `WAITING|DISPATCHING|RUNNING` 并校验可选 `checkpoint_hash`；资源解析或准备失败前先检查 `EXECUTING` 写步骤并收敛为 `UNKNOWN`，保留原检查点与 `action_key`。仓储层拒绝在仍有 `EXECUTING` 写步骤时提交 `SUCCEEDED`/`FAILED`。首次写入检查点返回本批次全部已执行步骤与 `PENDING/INTENT_RECORDED`。
+- KB `FailEmbeddingBuildOperation` 在文档进入 `DELETING` 或版本变化时不回写文档状态且不回滚操作终结；删除等待构建使用 `Defer` 退回 `PENDING` 不消耗失败预算。Web 轮询包含 `DELETING` 并区分“已受理删除”和“已删除”。
+- Memory 引入 `revision`（核心迁移 `000003_memory_revision_and_chunk_offsets`、向量迁移 `000002_memory_revisions.sql`、`vector_store.memory_revisions` 墓碑表），在写删同事务中按 `(user_id, memory_id)` 拒绝陈旧构建覆盖与删除写回，并清理跨 `space_id` 旧向量。
+- KB 切片偏移采用 `add_start_index=True` 与精确回切校验，无法定位时存为 `NULL`（`kb_chunk_metadata.start_offset`/`end_offset` 可空）。Chat/RAG 每轮模型调用前发送 `usage_round`，`usage` 帧携带轮次号；存在未结轮次时总用量与成本保持 `NULL`/未知。
+- 评测 RAG 文本评分与 Judge/contains_input 仅针对 `answer`，保留原始输出中的 `sources`；精确匹配仅在最外层解析 JSON，严格区分布尔、数值与字符串。实验对比要求 `SUCCESS`、同数据集且相同正样本数，`scoreDelta`/`latencyDeltaMs`/`betterExperimentId` 可空并新增 `comparisonOutcome`（`EXPERIMENT|BASELINE|TIE|INCONCLUSIVE`）。

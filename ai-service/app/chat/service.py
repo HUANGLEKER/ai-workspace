@@ -92,6 +92,14 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
     stream_kwargs = {"max_tokens": req.max_tokens} if req.max_tokens else {}
 
     for turn in range(max_turns):
+        round_no = turn + 1
+        round_start_frame = {
+            "type": "usage_round",
+            "session_id": req.session_id,
+            "round": round_no,
+            "status": "started",
+        }
+        yield f"data: {json.dumps(round_start_frame, ensure_ascii=False)}\n\n"
         has_text = False
         full_message = None
         round_usage = None
@@ -113,7 +121,7 @@ async def _stream_tokens(llm_runnable, lc_messages, req: ChatRequest, timer: Llm
             if usage:
                 timer.set_usage(usage)
                 round_usage = usage
-        usage_frame = {"type": "usage", "session_id": req.session_id}
+        usage_frame = {"type": "usage", "session_id": req.session_id, "round": round_no}
         for external, internal in [("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"), ("total_tokens", "total_tokens")]:
             usage_frame[external] = round_usage.get(internal) if round_usage else None
         yield f"data: {json.dumps(usage_frame, ensure_ascii=False)}\n\n"

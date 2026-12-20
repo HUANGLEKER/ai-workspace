@@ -137,3 +137,55 @@ func TestMemoryServiceExtractStoresMemoriesAndBuildsEmbeddings(t *testing.T) {
 		t.Fatalf("calls mismatch: %#v", ai.calls)
 	}
 }
+
+func TestMemoryServiceIncrementsRevisionAcrossLifecycle(t *testing.T) {
+	ai := &fakeAI{}
+	svc := NewMemoryService(newTestDB(t), ai)
+	item := &model.MemoryItem{MemoryType: "preference", ScopeType: "global", Content: "v1"}
+	if err := svc.Create(context.Background(), item, 42); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if item.Revision != 1 {
+		t.Fatalf("create revision = %d, want 1", item.Revision)
+	}
+	body := ai.lastRequest(t).Body.(map[string]any)
+	if body["revision"] != float64(1) {
+		t.Fatalf("build revision = %#v, want 1", body["revision"])
+	}
+
+	item.Content = "v2"
+	if err := svc.Update(context.Background(), item, 42); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if item.Revision != 2 {
+		t.Fatalf("update revision = %d, want 2", item.Revision)
+	}
+	body = ai.lastRequest(t).Body.(map[string]any)
+	if body["revision"] != float64(2) {
+		t.Fatalf("update build revision = %#v, want 2", body["revision"])
+	}
+
+	if err := svc.Disable(context.Background(), item.ID, 42); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	body = ai.lastRequest(t).Body.(map[string]any)
+	if body["revision"] != float64(3) || body["user_id"] != float64(42) {
+		t.Fatalf("disable delete payload mismatch: %#v", body)
+	}
+
+	if err := svc.Enable(context.Background(), item.ID, 42); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	body = ai.lastRequest(t).Body.(map[string]any)
+	if body["revision"] != float64(4) {
+		t.Fatalf("enable build revision = %#v, want 4", body["revision"])
+	}
+
+	if err := svc.Delete(context.Background(), item.ID, 42); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	body = ai.lastRequest(t).Body.(map[string]any)
+	if body["revision"] != float64(5) || body["user_id"] != float64(42) {
+		t.Fatalf("delete payload mismatch: %#v", body)
+	}
+}

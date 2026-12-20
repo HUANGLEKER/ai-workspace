@@ -471,11 +471,57 @@ func TestKBAsyncOperationConsumerWaitsForRunningBuildBeforeDelete(t *testing.T) 
 	if err := db.First(&got, deleteOp.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != model.AsyncOperationStatusFailed || got.Attempts != 1 {
-		t.Fatalf("delete operation must be rescheduled: %+v", got)
+	if got.Status != model.AsyncOperationStatusPending || got.Attempts != 0 {
+		t.Fatalf("waiting delete operation must be deferred without consuming budget: %+v", got)
 	}
 	if ai.callCount() != 0 || len(store.deleted) != 0 {
 		t.Fatalf("delete must not run while build is running: calls=%v deletes=%v", ai.calls, store.deleted)
+	}
+
+	// Simulate repeated waits across more than max_attempts; budget must remain intact.
+	consumer := NewKBAsyncOperationConsumer(db, svc)
+	for range 4 {
+		if err := db.Model(&model.AsyncOperation{}).Where("id = ?", deleteOp.ID).Update("next_run_at", time.Now().Add(-time.Second)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !consumer.ProcessNext(context.Background()) {
+			t.Fatal("consumer must defer delete repeatedly while build is active")
+		}
+		if err := db.First(&got, deleteOp.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != model.AsyncOperationStatusPending || got.Attempts != 0 {
+			t.Fatalf("waiting drained delete budget: %+v", got)
+		}
+	}
+
+	// Failing the stale build must succeed on the operation without reverting DELETING doc status.
+	if err := svc.repo.FailEmbeddingBuildOperation(context.Background(), claimed.ID, claimed.LeaseOwner, claimed.FenceToken, doc.ID, doc.DesiredVersion, 0, "stale build failed"); err != nil {
+		t.Fatalf("stale build failure must commit cleanly: %v", err)
+	}
+	var docAfterFail model.KbDocument
+	if err := db.First(&docAfterFail, doc.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if docAfterFail.Status != model.DocStatusDeleting {
+		t.Fatalf("stale build must not overwrite DELETING status: %+v", docAfterFail)
+	}
+
+	// Once build is finished, delete must proceed and complete cleanup automatically.
+	if err := db.Model(&model.AsyncOperation{}).Where("id = ?", deleteOp.ID).Update("next_run_at", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !consumer.ProcessNext(context.Background()) {
+		t.Fatal("consumer must execute delete after build ends")
+	}
+	if err := db.First(&got, deleteOp.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.AsyncOperationStatusSucceeded {
+		t.Fatalf("delete did not succeed: %+v", got)
+	}
+	if ai.callCount() != 1 || len(store.deleted) != 1 {
+		t.Fatalf("expected index and object cleanup, calls=%v deletes=%v", ai.calls, store.deleted)
 	}
 }
 

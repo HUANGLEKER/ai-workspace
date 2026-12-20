@@ -207,6 +207,7 @@ export function KnowledgeRagPage() {
         {
           isActive,
           onStatus: callbacks.onStatus,
+          onUsageRound: callbacks.onUsageRound,
           onUsage: callbacks.onUsage,
           onTitle: () => {
             if (isActive()) {
@@ -252,10 +253,14 @@ export function KnowledgeRagPage() {
   }
 
   const clearMutation = useMutation({
-    mutationFn: () => clearRagMessages(workspace.activeSessionId!),
+    mutationFn: () => {
+      workspace.handleStop()
+      return clearRagMessages(workspace.activeSessionId!)
+    },
     onSuccess: () => {
+      const sid = workspace.activeSessionId
       setClearDialogOpen(false)
-      workspace.setMessages([])
+      workspace.resetWorkspace({ sessionId: sid })
       resetInspector()
       toast.success('已清空当前问答记录')
     },

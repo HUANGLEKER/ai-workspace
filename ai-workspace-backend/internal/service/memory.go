@@ -99,65 +99,50 @@ func (s *MemoryService) Create(ctx context.Context, item *model.MemoryItem, user
 	if item.Status == 0 {
 		item.Status = model.MemoryStatusEnabled
 	}
-	if err := s.repo.Create(item); err != nil {
+	item.Revision = 1
+	task := &model.MemoryEmbeddingTask{TaskStatus: model.MemoryTaskRunning}
+	if err := s.repo.CreateWithTask(item, task); err != nil {
 		return err
 	}
-	return s.buildEmbedding(ctx, item)
+	return s.buildEmbeddingWithTask(ctx, item, task)
 }
 
 func (s *MemoryService) Update(ctx context.Context, item *model.MemoryItem, userID int64) error {
-	existing, err := s.GetOwned(item.ID, userID)
-	if err != nil {
-		return err
-	}
 	if strings.TrimSpace(item.Content) == "" {
 		return common.NewBizError(common.CodeBadRequest, "记忆内容不能为空")
 	}
-	item.UserID = existing.UserID
-	item.CreatedAt = existing.CreatedAt
-	if item.MemoryType == "" {
-		item.MemoryType = existing.MemoryType
-	}
-	if item.ScopeType == "" {
-		item.ScopeType = existing.ScopeType
-	}
-	if item.Confidence <= 0 {
-		item.Confidence = existing.Confidence
-	}
-	if item.Status == 0 {
-		item.Status = existing.Status
-	}
-	if err = s.repo.Save(item); err != nil {
-		return err
-	}
-	if item.Status == model.MemoryStatusEnabled {
-		return s.buildEmbedding(ctx, item)
-	}
-	return s.deleteEmbedding(ctx, item.ID, item.UserID)
-}
-
-func (s *MemoryService) Delete(ctx context.Context, id, userID int64) error {
-	if _, err := s.GetOwned(id, userID); err != nil {
-		return err
-	}
-	if err := s.deleteEmbedding(ctx, id, userID); err != nil {
-		return err
-	}
-	return s.repo.DeleteByID(id)
-}
-
-func (s *MemoryService) Enable(ctx context.Context, id, userID int64) error {
-	item, err := s.repo.SetStatusOwned(id, userID, model.MemoryStatusEnabled)
+	updated, task, err := s.repo.UpdateOwnedWithTask(item, userID)
 	if err != nil {
 		return err
 	}
-	return s.buildEmbedding(ctx, item)
+	*item = *updated
+	if updated.Status == model.MemoryStatusEnabled {
+		return s.buildEmbeddingWithTask(ctx, updated, task)
+	}
+	return s.deleteEmbeddingWithTask(ctx, updated.ID, updated.UserID, updated.Revision, task)
 }
-func (s *MemoryService) Disable(ctx context.Context, id, userID int64) error {
-	if _, err := s.repo.SetStatusOwned(id, userID, model.MemoryStatusDisabled); err != nil {
+
+func (s *MemoryService) Delete(ctx context.Context, id, userID int64) error {
+	revision, task, err := s.repo.DeleteOwnedWithTask(id, userID)
+	if err != nil {
 		return err
 	}
-	return s.deleteEmbedding(ctx, id, userID)
+	return s.deleteEmbeddingWithTask(ctx, id, userID, revision, task)
+}
+
+func (s *MemoryService) Enable(ctx context.Context, id, userID int64) error {
+	item, task, err := s.repo.SetStatusOwnedWithTask(id, userID, model.MemoryStatusEnabled)
+	if err != nil {
+		return err
+	}
+	return s.buildEmbeddingWithTask(ctx, item, task)
+}
+func (s *MemoryService) Disable(ctx context.Context, id, userID int64) error {
+	item, task, err := s.repo.SetStatusOwnedWithTask(id, userID, model.MemoryStatusDisabled)
+	if err != nil {
+		return err
+	}
+	return s.deleteEmbeddingWithTask(ctx, id, userID, item.Revision, task)
 }
 
 func (s *MemoryService) Extract(ctx context.Context, input ExtractMemoryInput) ([]model.MemoryItem, error) {
@@ -237,14 +222,22 @@ func (s *MemoryService) LatestEmbeddingTask(memoryID int64) (*model.MemoryEmbedd
 }
 
 func (s *MemoryService) buildEmbedding(ctx context.Context, item *model.MemoryItem) error {
-	task := &model.MemoryEmbeddingTask{MemoryID: item.ID, TaskStatus: model.MemoryTaskRunning}
+	task := &model.MemoryEmbeddingTask{MemoryID: item.ID, Revision: item.Revision, TaskStatus: model.MemoryTaskRunning}
 	if err := s.repo.CreateEmbeddingTask(task); err != nil {
 		return err
+	}
+	return s.buildEmbeddingWithTask(ctx, item, task)
+}
+
+func (s *MemoryService) buildEmbeddingWithTask(ctx context.Context, item *model.MemoryItem, task *model.MemoryEmbeddingTask) error {
+	revision := item.Revision
+	if revision <= 0 {
+		revision = 1
 	}
 	body := map[string]any{
 		"memory_id": item.ID, "user_id": item.UserID, "memory_type": item.MemoryType,
 		"scope_type": item.ScopeType, "scope_id": item.ScopeID, "title": item.Title,
-		"content": item.Content, "status": item.Status,
+		"content": item.Content, "status": item.Status, "revision": revision,
 	}
 	err := s.ai.Send(ctx, "/memory/build", body, time.Minute)
 	if err != nil {
@@ -257,14 +250,21 @@ func (s *MemoryService) buildEmbedding(ctx context.Context, item *model.MemoryIt
 	return s.repo.UpdateEmbeddingTask(task)
 }
 
-func (s *MemoryService) deleteEmbedding(ctx context.Context, memoryID, userID int64) error {
-	task := &model.MemoryEmbeddingTask{MemoryID: memoryID, TaskStatus: model.MemoryTaskRunning}
+func (s *MemoryService) deleteEmbedding(ctx context.Context, memoryID, userID, revision int64) error {
+	task := &model.MemoryEmbeddingTask{MemoryID: memoryID, Revision: revision, TaskStatus: model.MemoryTaskRunning}
 	if err := s.repo.CreateEmbeddingTask(task); err != nil {
 		return err
 	}
+	return s.deleteEmbeddingWithTask(ctx, memoryID, userID, revision, task)
+}
+
+func (s *MemoryService) deleteEmbeddingWithTask(ctx context.Context, memoryID, userID, revision int64, task *model.MemoryEmbeddingTask) error {
 	payload := map[string]any{"memory_id": memoryID}
 	if userID > 0 {
 		payload["user_id"] = userID
+	}
+	if revision > 0 {
+		payload["revision"] = revision
 	}
 	err := s.ai.SendMethod(ctx, http.MethodDelete, "/memory/delete", payload, 30*time.Second)
 	task.TaskStatus = model.MemoryTaskSuccess

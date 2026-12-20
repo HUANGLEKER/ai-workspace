@@ -83,6 +83,16 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
 
     # 先发一版 sources 帧（cited 暂为 False），答案结束后若有引用再发修订版
     yield _sources_frame(req.session_id, sources)
+    round_start_frame = json.dumps(
+        {
+            "type": "usage_round",
+            "session_id": req.session_id,
+            "round": 1,
+            "status": "started",
+        },
+        ensure_ascii=False,
+    )
+    yield f"data: {round_start_frame}\n\n"
 
     # 逐 token 下发的同时缓冲完整答案，用于结束后的引用对齐
     answer_parts: list[str] = []
@@ -112,6 +122,7 @@ async def stream_rag_chat(req: RagChatRequest) -> AsyncIterator[str]:
         {
             "type": "usage",
             "session_id": req.session_id,
+            "round": 1,
             "prompt_tokens": last_usage.get("input_tokens"),
             "completion_tokens": last_usage.get("output_tokens"),
             "total_tokens": last_usage.get("total_tokens"),

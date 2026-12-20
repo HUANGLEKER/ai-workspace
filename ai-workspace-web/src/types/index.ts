@@ -159,8 +159,8 @@ export interface KbDocument {
   filePath: string
   fileSize: number
   fileType: string
-  /** 异步嵌入管道状态：PENDING → PROCESSING → DONE / FAILED */
-  status: 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED'
+  /** 异步嵌入管道状态：PENDING → PROCESSING → DONE / FAILED / DELETING */
+  status: 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED' | 'DELETING'
   createTime: string
 }
 
@@ -174,8 +174,8 @@ export interface RagSource {
   page_no?: number
   sheet_name?: string
   section_title?: string
-  start_offset?: number
-  end_offset?: number
+  start_offset?: number | null
+  end_offset?: number | null
   token_count?: number
   quote?: string
   source_kind?: 'text' | 'table' | string

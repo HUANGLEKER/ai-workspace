@@ -14,7 +14,8 @@ import type { ConversationMessage, ConversationSessionItem } from './types'
 
 export interface ConversationStreamCallbacks {
   onChunk: (chunk: string) => void
-  onUsage: (usage: TokenUsage) => void
+  onUsage: (usage: TokenUsage, round?: number) => void
+  onUsageRound: (round: { round?: number; status?: string }) => void
   onStatus: (status: string) => void
   onTitle: () => void
   onSources: (sources: RagSource[]) => void
@@ -293,6 +294,22 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
     )
 
     let accUsage: TokenUsage | null = null
+    const openRounds = new Set<number>()
+    let unnamedOpenRounds = 0
+    let receivedMessageIds = false
+    const isRegen = opts?.regenerateMessageId != null && opts.regenerateMessageId > 0
+    const hasOpenRound = () => openRounds.size > 0 || unnamedOpenRounds > 0
+    const clearIncompleteUsage = () => {
+      if (!hasOpenRound()) return
+      setMessages((prev) => {
+        const next = [...prev]
+        const last = next[next.length - 1]
+        if (last && last.role === 'assistant') {
+          next[next.length - 1] = { ...last, usage: null }
+        }
+        return next
+      })
+    }
 
     await options.streamTurn({
       sessionId,
@@ -313,10 +330,36 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
             return next
           })
         },
-        onUsage: (usage) => {
+        onUsageRound: (roundInfo) => {
           if (!turn.active()) return
+          if (roundInfo.status && roundInfo.status !== 'started') return
+          if (
+            typeof roundInfo.round === 'number' &&
+            Number.isInteger(roundInfo.round) &&
+            roundInfo.round > 0
+          ) {
+            openRounds.add(roundInfo.round)
+          } else {
+            unnamedOpenRounds += 1
+          }
+          setMessages((prev) => {
+            const next = [...prev]
+            const last = next[next.length - 1]
+            if (last && last.role === 'assistant') {
+              next[next.length - 1] = { ...last, usage: null }
+            }
+            return next
+          })
+        },
+        onUsage: (usage, round) => {
+          if (!turn.active()) return
+          if (typeof round === 'number' && Number.isInteger(round) && round > 0) {
+            openRounds.delete(round)
+          } else if (unnamedOpenRounds > 0) {
+            unnamedOpenRounds -= 1
+          }
           accUsage = mergeUsage(accUsage, usage)
-          const snapshot = accUsage
+          const snapshot = hasOpenRound() ? null : accUsage
           setMessages((prev) => {
             const next = [...prev]
             const last = next[next.length - 1]
@@ -348,6 +391,7 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
         },
         onMessageIds: (ids, extraAssistantFields) => {
           if (!turn.active()) return
+          receivedMessageIds = true
           setMessages((prev) => {
             const draft = [...prev]
             const bound = bindTurnIds(draft, userMsg, ids)
@@ -364,14 +408,22 @@ export function useConversationWorkspace<T extends ConversationSessionItem>(
         },
         onDone: () => {
           if (!turn.active()) return
+          clearIncompleteUsage()
           setStreaming(false)
           setStatusText('')
+          if (isRegen && !receivedMessageIds && activeSessionRef.current === sessionId) {
+            void loadSessionMessages(sessionId)
+          }
         },
         onError: (err) => {
           if (!turn.active()) return
+          clearIncompleteUsage()
           setStreaming(false)
           setStatusText('')
           toast.error(err)
+          if (isRegen && !receivedMessageIds && activeSessionRef.current === sessionId) {
+            void loadSessionMessages(sessionId)
+          }
         },
       },
     })

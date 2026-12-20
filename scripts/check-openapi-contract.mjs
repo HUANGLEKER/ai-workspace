@@ -87,6 +87,11 @@ assertContains(spec, 'tokenTotalIncomplete: { type: boolean', 'DashboardStats sc
 assertContains(spec, 'incomplete: { type: boolean, default: false }', 'DashboardKPI schema')
 assertContains(spec, 'required: [resourceId, type, title, occurredAt, path]', 'DashboardActivity schema')
 assertContains(spec, 'resourceId: { type: integer, format: int64 }', 'DashboardActivity schema')
+const evalCompare = spec.split('    EvaluationTokenComparison:')[1]?.split('    WorkflowRunStatus:')[0] || ''
+assertContains(evalCompare, 'comparisonOutcome: { type: string, enum: [EXPERIMENT, BASELINE, TIE, INCONCLUSIVE] }', 'EvaluationTokenComparison outcome')
+assertContains(evalCompare, 'betterExperimentId: { type: integer, format: int64, nullable: true', 'EvaluationTokenComparison betterExperimentId nullable')
+assertContains(evalCompare, 'scoreDelta: { type: number, nullable: true', 'EvaluationTokenComparison scoreDelta nullable')
+assertContains(evalCompare, 'latencyDeltaMs: { type: number, nullable: true', 'EvaluationTokenComparison latencyDeltaMs nullable')
 
 const workflowStart = spec.split('  /api/workflow/{workflowId}/run:')[1]?.split('\n  /api/')[0] || ''
 assertContains(workflowStart, "'202':", 'Workflow start response')

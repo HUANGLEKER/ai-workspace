@@ -22,7 +22,7 @@
 | 数据库 | Schema | 扩展 | 角色（NOLOGIN 所有者 / 迁移 / 运行时） | 表与用途 |
 |---|---|---|---|---|
 | `workspace_core` | `core` | 仅 `plpgsql` | `core_owner` / `core_migrator` / `core_app` | 48 张业务表（基线 `migrations_postgres/000001_init_core.{up,down}.sql` + `database/sql/init_postgres.sql`） |
-| `workspace_vector` | `vector_store` | `plpgsql`、`vector 1.0.0` | `vector_owner` / `vector_migrator` / `vector_app` | `embedding_spaces`、`kb_chunks`、`memory_vectors`（`ai-service/migrations_vector/000001_init_vector.sql`） |
+| `workspace_vector` | `vector_store` | `plpgsql`、`vector 1.0.0` | `vector_owner` / `vector_migrator` / `vector_app` | `embedding_spaces`、`kb_chunks`、`memory_vectors`、`memory_revisions`（`ai-service/migrations_vector/000001_init_vector.sql` + `000002_memory_revisions.sql`） |
 
 `core_app` 仅读写 `workspace_core.core`（无 DDL，无法访问 `workspace_vector`）；`vector_app` 仅读写 `workspace_vector.vector_store`（无 DDL，无法访问 `workspace_core`）。P8 已完全退役 MySQL 8.0 与 ChromaDB（含双驱动/双后端开关与 `VECTOR_STORE_SHADOW_READ`）；生产运行栈为 8 个容器（可选 `--profile graph` 启动 `ai-workspace-neo4j`）。
 

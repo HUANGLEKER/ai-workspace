@@ -132,7 +132,7 @@ func DeleteDocument(c *gin.Context) {
 		handleBizError(c, err)
 		return
 	}
-	common.OKMsg(c, "删除成功")
+	common.OKMsg(c, "已受理文档删除，正在后台清理")
 }
 
 // ─── RAG ─────────────────────────────────────────────────────────────

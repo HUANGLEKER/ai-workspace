@@ -851,9 +851,10 @@ components:
         baselineExperimentId: { type: integer, format: int64 }
         experimentSummary: { $ref: '#/components/schemas/EvaluationUsageSummary' }
         baselineSummary: { $ref: '#/components/schemas/EvaluationUsageSummary' }
-        scoreDelta: { type: number }
-        latencyDeltaMs: { type: number }
-        betterExperimentId: { type: integer, format: int64 }
+        scoreDelta: { type: number, nullable: true, description: Null if either experiment lacks average_score }
+        latencyDeltaMs: { type: number, nullable: true, description: Null if either experiment lacks average_latency_ms }
+        betterExperimentId: { type: integer, format: int64, nullable: true, description: Null on tie or inconclusive comparison }
+        comparisonOutcome: { type: string, enum: [EXPERIMENT, BASELINE, TIE, INCONCLUSIVE] }
         tokenDelta: { type: number, nullable: true, description: Null if either experiment has unknown usage }
     WorkflowRunStatus:
       type: string

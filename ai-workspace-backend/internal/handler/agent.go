@@ -131,8 +131,8 @@ func RunAgent(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
-		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
-		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
+		PromptKnown:      usage.promptKnown(),
+		CompletionKnown:  usage.completionKnown(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           observabilityStatus(err, c.Request.Context()),
 		ErrorMsg:         observabilityError(err, c.Request.Context()),
@@ -267,8 +267,8 @@ func RunAgentStream(c *gin.Context) {
 		PromptTokens:     usage.prompt,
 		CompletionTokens: usage.completion,
 		UsageUnknown:     !usage.known(),
-		PromptKnown:      usage.rounds > 0 && !usage.missingPrompt,
-		CompletionKnown:  usage.rounds > 0 && !usage.missingCompletion,
+		PromptKnown:      usage.promptKnown(),
+		CompletionKnown:  usage.completionKnown(),
 		LatencyMS:        time.Since(start).Milliseconds(),
 		Status:           runStatus,
 		ErrorMsg:         runError,
@@ -278,10 +278,13 @@ func RunAgentStream(c *gin.Context) {
 	}
 	if runError != "" {
 		errFrame, _ := json.Marshal(map[string]string{"type": "error", "error": runError})
-		fmt.Fprintf(w, "data: %s\n\n", errFrame)
+		if err := writeSSE(w, flusher, canFlush, "data: %s\n\n", errFrame); err != nil {
+			return
+		}
 	} else {
-		fmt.Fprintf(w, "%s\n\n", answerFrame)
+		if err := writeSSE(w, flusher, canFlush, "%s\n\n", answerFrame); err != nil {
+			return
+		}
 	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	w.Flush()
+	_ = writeSSE(w, flusher, canFlush, "data: [DONE]\n\n")
 }

@@ -24,6 +24,7 @@ type MemoryItem struct {
 	SourceID   int64   `gorm:"column:source_id" json:"sourceId"`
 	Confidence float64 `gorm:"column:confidence;type:decimal(5,4);default:1.0000" json:"confidence"`
 	Status     int8    `gorm:"column:status;default:1" json:"status"`
+	Revision   int64   `gorm:"column:revision;not null;default:1" json:"revision"`
 }
 
 func (MemoryItem) TableName() string { return "memory_item" }
@@ -32,6 +33,7 @@ func (MemoryItem) TableName() string { return "memory_item" }
 type MemoryEmbeddingTask struct {
 	BaseModel
 	MemoryID   int64  `gorm:"column:memory_id;not null;index" json:"memoryId"`
+	Revision   int64  `gorm:"column:revision;not null;default:0" json:"revision"`
 	TaskStatus string `gorm:"column:task_status;size:32;not null" json:"taskStatus"`
 	ErrorMsg   string `gorm:"column:error_msg;type:text" json:"errorMsg"`
 }

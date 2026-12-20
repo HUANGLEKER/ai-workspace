@@ -445,4 +445,60 @@ func TestPostgresIntegrationSuite(t *testing.T) {
 			t.Fatalf("CountToolsByPlugin on TEXT config failed: count=%d err=%v", count, err)
 		}
 	})
+
+	t.Run("RagClearSerializesWithLateCommitAndRegenCancels", func(t *testing.T) {
+		ragRepo := NewRagRepository(db)
+		conv := NewConversationRepository(db, true)
+		sess := &model.RagSession{UserID: 1, Title: "clear-race"}
+		if err := ragRepo.CreateSession(sess); err != nil {
+			t.Fatal(err)
+		}
+		turn, err := conv.Begin(sess.ID, 1, 0, "first question")
+		if err != nil {
+			t.Fatal(err)
+		}
+		aID, err := conv.Finish(sess.ID, 1, turn.ID, "first answer", "[]", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Clear first then late commit of regenerate must fail and leave 0 rows.
+		regenTurn, err := conv.Begin(sess.ID, 1, aID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ragRepo.ClearMessagesOwned(sess.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conv.CommitContext(context.Background(), sess.ID, 1, regenTurn, "late regen", "[]", 3); err == nil {
+			t.Fatal("late regenerate commit succeeded after clear")
+		}
+		msgs, err := ragRepo.ListMessages(sess.ID)
+		if err != nil || len(msgs) != 0 {
+			t.Fatalf("expected 0 messages after clear, got %+v err=%v", msgs, err)
+		}
+
+		// Cancelled regeneration context must leave original messages intact.
+		t2, err := conv.Begin(sess.ID, 1, 0, "second question")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2, err := conv.Finish(sess.ID, 1, t2.ID, "second answer", "[]", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		regen2, err := conv.Begin(sess.ID, 1, a2, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := conv.CommitContext(cancelCtx, sess.ID, 1, regen2, "cancelled", "[]", 1); err == nil {
+			t.Fatal("cancelled regeneration committed")
+		}
+		msgs, err = ragRepo.ListMessages(sess.ID)
+		if err != nil || len(msgs) != 2 || msgs[1].Content != "second answer" {
+			t.Fatalf("cancelled regeneration mutated history: %+v err=%v", msgs, err)
+		}
+	})
 }

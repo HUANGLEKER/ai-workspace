@@ -83,6 +83,6 @@ RRF 融合相同切片时从另一路补齐缺失字段。Meilisearch 请求使�
 - P0 修复：补齐 `docx2txt`（修复 `Docx2txtLoader` 运行时缺失）；`app/utils/web_search.py` 迁移至 `ddgs` 并在有界线程池（`max_workers=4`）执行同步检索，保留超时、截断与 fail-open 降级；`app/utils/sse.py` 在 `finally` 中取消并等待未完成任务并关闭底层异步生成器，防止断连泄漏上游请求与计费。
 - 依赖矩阵：`uv.lock` 精简至 **120** 个锁定包（167 → 153 → 120：先后移除 `unstructured`、`redis` 与 `chromadb` 及其 32 个传递依赖，含 `onnxruntime`、`grpcio`、`kubernetes`、`huggingface-hub`、`tokenizers` 等）。保留 Python 3.14.11（`>=3.13,<3.15`）、FastAPI `0.141.1`（兼容冻结 OpenTelemetry `1.42.1`/`0.63b1`）、Uvicorn `0.58.0`、LangChain `1.7.0`、LangGraph `1.3.4`、MCP `1.30.0` + adapters `0.3.2`、Pydantic `2.14.4`、pypdf `6.21.4`、tiktoken `0.14.0`、PyYAML `6.0.5`。
 - 唯一向量后端：`app/vectorstore/pgvector_repository.py`（`PgVectorRepository`）基于 `psycopg[binary]==3.3.10` + `psycopg-pool==3.3.4` + `pgvector==0.5.1`（`register_vector_async`），按 `embedding_spaces` 隔离向量空间，支持任意维度精确检索与 `<=2000` 维可选 HNSW cosine 索引。`kb_chunks` 写入以 `fencing_token <= EXCLUDED.fencing_token` 防止旧任务覆盖新数据；`memory_vectors` 删除支持可选 `user_id` 守卫（向后兼容）。P8 已移除 `chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ` 与未使用的 `REDIS_*` 配置。
-- 向量库基线 DDL：`migrations_vector/000001_init_vector.sql`（幂等，`vector_migrator` 执行于 `workspace_vector`）。
+- 向量库基线与增量 DDL：`migrations_vector/000001_init_vector.sql`、`migrations_vector/000002_memory_revisions.sql`（幂等，`vector_migrator` 执行于 `workspace_vector`；`memory_revisions` 记录记忆最高修订号与删除墓碑）。
 
 使用 SiliconFlow 官方域名时，Embedding 客户端直接提交文本并请求浮点向量，无需下载 OpenAI 分词表。文档切片和查询文本需符合所选模型的长度限制。

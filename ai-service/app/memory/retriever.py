@@ -37,13 +37,14 @@ async def build_memory(req: MemoryBuildRequest) -> dict:
         content=req.content,
         embedding=vector,
         preprocessing_version=settings.pgvector_preprocessing_version,
+        revision=req.revision,
     )
     return {"memory_id": req.memory_id}
 
 
 async def delete_memory(req: MemoryDeleteRequest) -> dict:
     repo = get_pgvector_repository(settings)
-    await repo.delete_memory(req.memory_id, user_id=req.user_id)
+    await repo.delete_memory(req.memory_id, user_id=req.user_id, revision=req.revision)
     return {"memory_id": req.memory_id}
 
 

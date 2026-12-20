@@ -82,6 +82,87 @@ class EvaluationRunnerTest(unittest.IsolatedAsyncioTestCase):
                 (0.9, "accurate", {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18}),
             )
 
+    async def test_rag_evaluation_separates_answer_from_sources(self):
+        from app.evaluation.runner import EvalCase, run_evaluation_experiment
+
+        async def fake_rag_no_sources(req):
+            yield 'data: {"type":"sources","sources":[]}\n\n'
+            yield 'data: {"type":"token","token":"blue"}\n\n'
+            yield "data: [DONE]\n\n"
+
+        async def fake_rag_with_red_source(req):
+            yield 'data: {"type":"sources","sources":[{"quote":"red herring","cited":false}]}\n\n'
+            yield 'data: {"type":"token","token":"blue"}\n\n'
+            yield "data: [DONE]\n\n"
+
+        # Plain-text expected output must score only answer regardless of sources.
+        for stream_fn in (fake_rag_no_sources, fake_rag_with_red_source):
+            with patch("app.evaluation.runner.stream_rag_chat", side_effect=stream_fn):
+                summary, results = await run_evaluation_experiment(
+                    experiment_id=10,
+                    target_type="rag",
+                    target_id=1,
+                    config={},
+                    cases=[EvalCase(id=1, datasetId=1, input='{"question":"color?"}', expectedOutput="blue")],
+                )
+            self.assertEqual(results[0]["metrics"]["exact_match"], 1.0)
+            self.assertEqual(summary["average_score"], 1.0)
+
+        # Uncited source containing question must not trigger contains_input=1.
+        with patch("app.evaluation.runner.stream_rag_chat", side_effect=fake_rag_with_red_source):
+            _, results = await run_evaluation_experiment(
+                experiment_id=11,
+                target_type="rag",
+                target_id=1,
+                config={},
+                cases=[EvalCase(id=2, datasetId=1, input='{"question":"red"}')],
+            )
+        self.assertEqual(results[0]["metrics"]["contains_input"], 0.0)
+        self.assertEqual(results[0]["output"]["sources"][0]["quote"], "red herring")
+
+        # Explicit structured expectation with sources continues to compare sources.
+        with patch("app.evaluation.runner.stream_rag_chat", side_effect=fake_rag_with_red_source):
+            _, results = await run_evaluation_experiment(
+                experiment_id=12,
+                target_type="rag",
+                target_id=1,
+                config={},
+                cases=[
+                    EvalCase(
+                        id=3,
+                        datasetId=1,
+                        input='{"question":"color?"}',
+                        expectedOutput='{"answer":"blue","sources":[]}',
+                    )
+                ],
+            )
+        self.assertEqual(results[0]["metrics"]["exact_match"], 0.0)
+
+    async def test_exact_match_distinguishes_booleans_numbers_and_strings(self):
+        from app.evaluation.metrics import calculate_exact_match
+        from app.evaluation.runner import EvalCase, run_evaluation_experiment
+
+        self.assertEqual(calculate_exact_match(True, 1), 0.0)
+        self.assertEqual(calculate_exact_match(False, 0), 0.0)
+        self.assertEqual(calculate_exact_match({"flag": False}, {"flag": 0}), 0.0)
+        self.assertEqual(calculate_exact_match([True, 0], [1, False]), 0.0)
+        self.assertEqual(calculate_exact_match('"1"', 1), 0.0)
+        self.assertEqual(calculate_exact_match({"n": "1"}, {"n": 1}), 0.0)
+        self.assertEqual(calculate_exact_match(1, 1.0), 1.0)
+        self.assertEqual(calculate_exact_match(True, True), 1.0)
+
+        fake_llm = AsyncMock()
+        fake_llm.ainvoke.return_value.content = "1"
+        with patch("app.evaluation.runner.get_chat_llm", return_value=fake_llm):
+            _, results = await run_evaluation_experiment(
+                experiment_id=20,
+                target_type="prompt",
+                target_id=1,
+                config={},
+                cases=[EvalCase(id=1, datasetId=1, input='{"question":"bool?"}', expectedOutput="true")],
+            )
+        self.assertEqual(results[0]["metrics"]["exact_match"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

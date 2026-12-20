@@ -63,7 +63,7 @@ export const sendMessageStream = (
   onDone: () => void,
   onError: (err: string) => void,
   signal?: AbortSignal,
-  onUsage?: (usage: TokenUsage) => void,
+  onUsage?: (usage: TokenUsage, round?: number) => void,
   onTitle?: (title: string) => void,
   opts?: {
     regenerateMessageId?: number
@@ -71,6 +71,7 @@ export const sendMessageStream = (
     onMessageIds?: (ids: { userId: number; assistantId: number }) => void
     webSearch?: boolean
     useMemory?: boolean
+    onUsageRound?: (round: { round?: number; status?: string }) => void
     onStatus?: (status: string) => void
     onMemory?: (memories: MemoryReference[]) => void
   },
@@ -93,7 +94,12 @@ export const sendMessageStream = (
       signal,
       // token 统计帧 / 自动标题帧 / 联网搜索状态帧不进入正文渲染，经 onMeta 旁路解析后分发
       onMeta:
-        onUsage || onTitle || opts?.onStatus || opts?.onMemory || opts?.onMessageIds
+        onUsage ||
+        onTitle ||
+        opts?.onUsageRound ||
+        opts?.onStatus ||
+        opts?.onMemory ||
+        opts?.onMessageIds
           ? (data) => {
               try {
                 const j = JSON.parse(data)
@@ -101,12 +107,17 @@ export const sendMessageStream = (
                   opts?.onMessageIds?.(j)
                   return
                 }
-                if (j.type === 'usage' && onUsage) {
-                  onUsage({
-                    promptTokens: j.prompt_tokens ?? null,
-                    completionTokens: j.completion_tokens ?? null,
-                    totalTokens: j.total_tokens ?? null,
-                  })
+                if (j.type === 'usage_round' && opts?.onUsageRound) {
+                  opts.onUsageRound({ round: j.round, status: j.status })
+                } else if (j.type === 'usage' && onUsage) {
+                  onUsage(
+                    {
+                      promptTokens: j.prompt_tokens ?? null,
+                      completionTokens: j.completion_tokens ?? null,
+                      totalTokens: j.total_tokens ?? null,
+                    },
+                    j.round,
+                  )
                 } else if (j.type === 'title' && onTitle && j.title) {
                   onTitle(j.title)
                 } else if (j.type === 'status' && opts?.onStatus && j.status) {

@@ -90,6 +90,7 @@ export function ChatPage() {
           regenerateMessageId,
           webSearch,
           useMemory,
+          onUsageRound: callbacks.onUsageRound,
           onStatus: callbacks.onStatus,
           onMemory: (mems) => {
             if (isActive()) setLastMemories(mems)

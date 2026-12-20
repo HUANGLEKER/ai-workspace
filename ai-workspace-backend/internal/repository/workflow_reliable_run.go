@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,8 +29,15 @@ type CreateWorkflowRunRequest struct {
 }
 
 type workflowOperationPayload struct {
-	RunID      int64 `json:"run_id"`
-	Generation int64 `json:"generation"`
+	RunID          int64  `json:"run_id"`
+	Generation     int64  `json:"generation"`
+	CheckpointHash string `json:"checkpoint_hash,omitempty"`
+}
+
+func workflowCheckpointHash(checkpoint string) string {
+	normalized := workflowJSONDefault(checkpoint, "{}")
+	sum := sha256.Sum256([]byte(normalized))
+	return hex.EncodeToString(sum[:])
 }
 
 type WorkflowEventPage struct {
@@ -220,6 +229,8 @@ func (r *gormWorkflowReliableRunRepository) StartClaimedOperation(ctx context.Co
 			if _, err := appendWorkflowRunEvent(tx, lockedRun.ID, "RUN_DISPATCHING", map[string]any{"generation": lease.Generation}); err != nil {
 				return err
 			}
+		} else if operation.OperationType == model.WorkflowOperationRunWake && lockedRun.WakeAt != nil && lockedRun.WakeAt.After(time.Now()) {
+			return common.ErrConflict("工作流尚未到唤醒时间")
 		} else if lockedRun.Status != model.WorkflowRunStatusDispatching {
 			return common.ErrConflict("工作流运行状态不可开始")
 		}
@@ -339,7 +350,7 @@ func (r *gormWorkflowReliableRunRepository) CommitSideEffectUnknown(ctx context.
 	return committed, err
 }
 
-func workflowRunCanReconcileExhausted(operationType, status string) bool {
+func workflowOperationAllowsRunStatus(operationType, status string) bool {
 	switch operationType {
 	case model.WorkflowOperationRunDispatch:
 		return status == model.WorkflowRunStatusPending || status == model.WorkflowRunStatusDispatching || status == model.WorkflowRunStatusRunning
@@ -350,6 +361,10 @@ func workflowRunCanReconcileExhausted(operationType, status string) bool {
 	default:
 		return false
 	}
+}
+
+func workflowRunCanReconcileExhausted(operationType, status string) bool {
+	return workflowOperationAllowsRunStatus(operationType, status)
 }
 
 func (r *gormWorkflowReliableRunRepository) ReconcileExhaustedOperations(ctx context.Context, now time.Time, lastError string) (int64, error) {
@@ -466,6 +481,19 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 			"error_msg":       commit.ErrorMsg,
 			"wake_at":         commit.WakeAt,
 		}
+		checkpointStr := workflowJSONDefault(commit.Checkpoint, "{}")
+		if commit.RuntimeStatus == model.WorkflowRunStatusSucceeded || commit.RuntimeStatus == model.WorkflowRunStatusFailed {
+			var pendingWrites int64
+			if err := tx.Model(&model.WorkflowRunStep{}).
+				Where("run_id = ? AND capability IN ? AND side_effect_status = ?",
+					lockedRun.ID, []string{"IDEMPOTENT_WRITE", "NON_IDEMPOTENT_WRITE"}, model.WorkflowStepSideEffectExecuting).
+				Count(&pendingWrites).Error; err != nil {
+				return err
+			}
+			if pendingWrites > 0 {
+				return common.ErrConflict("存在未确认的写副作用步骤")
+			}
+		}
 		eventType := ""
 		switch commit.RuntimeStatus {
 		case "CHECKPOINTED":
@@ -473,7 +501,7 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 			lockedRun.Status = model.WorkflowRunStatusDispatching
 			values["generation"] = lockedRun.Generation
 			values["status"] = lockedRun.Status
-			if err := createWorkflowOperation(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunResume, "workflow-resume", time.Now()); err != nil {
+			if err := createWorkflowOperationWithCheckpoint(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunResume, "workflow-resume", time.Now(), checkpointStr); err != nil {
 				return err
 			}
 			eventType = "RUN_CHECKPOINTED"
@@ -485,7 +513,7 @@ func (r *gormWorkflowReliableRunRepository) CommitRuntimeResult(ctx context.Cont
 			lockedRun.Status = model.WorkflowRunStatusWaiting
 			values["generation"] = lockedRun.Generation
 			values["status"] = lockedRun.Status
-			if err := createWorkflowOperation(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunWake, "workflow-wake", *commit.WakeAt); err != nil {
+			if err := createWorkflowOperationWithCheckpoint(ctx, tx, lockedRun.ID, lockedRun.Generation, model.WorkflowOperationRunWake, "workflow-wake", *commit.WakeAt, checkpointStr); err != nil {
 				return err
 			}
 			eventType = "RUN_WAITING"
@@ -637,7 +665,7 @@ func (r *gormWorkflowReliableRunRepository) DecideApproval(ctx context.Context, 
 			locked.Generation++
 			locked.Status = model.WorkflowRunStatusDispatching
 			locked.Checkpoint = checkpoint
-			if err := createWorkflowOperation(ctx, tx, locked.ID, locked.Generation, model.WorkflowOperationRunResume, "workflow-resume", now); err != nil {
+			if err := createWorkflowOperationWithCheckpoint(ctx, tx, locked.ID, locked.Generation, model.WorkflowOperationRunResume, "workflow-resume", now, checkpoint); err != nil {
 				return err
 			}
 			update := tx.Model(&model.WorkflowRun{}).Where("id = ? AND generation = ? AND status = ?", locked.ID, locked.Generation-1, model.WorkflowRunStatusApprovalRequired).
@@ -793,16 +821,7 @@ func appendWorkflowRunEvent(tx *gorm.DB, runID int64, eventType string, payload 
 }
 
 func validateWorkflowOperationStart(operationType, runStatus string) error {
-	valid := false
-	switch operationType {
-	case model.WorkflowOperationRunDispatch:
-		valid = runStatus == model.WorkflowRunStatusPending || runStatus == model.WorkflowRunStatusDispatching || runStatus == model.WorkflowRunStatusRunning
-	case model.WorkflowOperationRunResume:
-		valid = runStatus == model.WorkflowRunStatusDispatching || runStatus == model.WorkflowRunStatusRunning
-	case model.WorkflowOperationRunWake:
-		valid = runStatus == model.WorkflowRunStatusWaiting
-	}
-	if !valid {
+	if !workflowOperationAllowsRunStatus(operationType, runStatus) {
 		return common.ErrConflict("异步操作类型与工作流运行状态不匹配")
 	}
 	return nil
@@ -841,6 +860,9 @@ func lockWorkflowRunByOperation(tx *gorm.DB, operation *model.AsyncOperation, ge
 	}
 	if run.Generation != generation {
 		return nil, common.ErrConflict("工作流 generation 已变化")
+	}
+	if payload.CheckpointHash != "" && workflowCheckpointHash(run.Checkpoint) != payload.CheckpointHash {
+		return nil, common.ErrConflict("工作流检查点不匹配")
 	}
 	return &run, nil
 }
@@ -894,7 +916,15 @@ func createOrGetWorkflowApproval(tx *gorm.DB, runID int64, commit WorkflowApprov
 }
 
 func createWorkflowOperation(ctx context.Context, tx *gorm.DB, runID, generation int64, operationType, keyPrefix string, nextRunAt time.Time) error {
-	payload, err := json.Marshal(map[string]any{"run_id": runID, "generation": generation})
+	return createWorkflowOperationWithCheckpoint(ctx, tx, runID, generation, operationType, keyPrefix, nextRunAt, "")
+}
+
+func createWorkflowOperationWithCheckpoint(ctx context.Context, tx *gorm.DB, runID, generation int64, operationType, keyPrefix string, nextRunAt time.Time, checkpoint string) error {
+	payloadMap := map[string]any{"run_id": runID, "generation": generation}
+	if checkpoint != "" {
+		payloadMap["checkpoint_hash"] = workflowCheckpointHash(checkpoint)
+	}
+	payload, err := json.Marshal(payloadMap)
 	if err != nil {
 		return err
 	}

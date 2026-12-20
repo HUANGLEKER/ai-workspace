@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Database, FileUp, Loader2, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
-import { type DragEvent, useMemo, useRef, useState } from 'react'
+import { type DragEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { deleteDocument, listDocuments, listKnowledgeBases } from '@/api/kb'
 import request from '@/api/request'
 import {
@@ -70,6 +70,7 @@ export function KnowledgeDocumentPage() {
   const [uploadingFileName, setUploadingFileName] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<KbDocument | null>(null)
+  const pendingDeleteIdsRef = useRef<Set<number>>(new Set())
   const fileRef = useRef<HTMLInputElement>(null)
 
   const kbQuery = useQuery({ queryKey: ['kb', 'list'], queryFn: listKnowledgeBases })
@@ -84,12 +85,29 @@ export function KnowledgeDocumentPage() {
     enabled: !!effectiveKbId,
     refetchInterval: (query) => {
       const records = query.state.data?.records ?? []
-      return records.some((d) => d.status === 'PENDING' || d.status === 'PROCESSING') ? 4000 : false
+      return records.some(
+        (d) => d.status === 'PENDING' || d.status === 'PROCESSING' || d.status === 'DELETING',
+      )
+        ? 4000
+        : false
     },
   })
 
   const records = docsQuery.data?.records ?? []
-  const hasActiveBuild = records.some((d) => d.status === 'PENDING' || d.status === 'PROCESSING')
+  const hasActiveBuild = records.some(
+    (d) => d.status === 'PENDING' || d.status === 'PROCESSING' || d.status === 'DELETING',
+  )
+
+  useEffect(() => {
+    if (!docsQuery.data || pendingDeleteIdsRef.current.size === 0) return
+    const currentIds = new Set(docsQuery.data.records.map((d) => d.id))
+    for (const id of [...pendingDeleteIdsRef.current]) {
+      if (!currentIds.has(id)) {
+        pendingDeleteIdsRef.current.delete(id)
+        toast.success('文档已删除')
+      }
+    }
+  }, [docsQuery.data])
 
   const filteredRecords = useMemo(() => {
     const q = debouncedKeyword.trim().toLowerCase()
@@ -99,9 +117,10 @@ export function KnowledgeDocumentPage() {
 
   const deleteMutation = useMutation({
     mutationFn: deleteDocument,
-    onSuccess: () => {
+    onSuccess: (_data, docId) => {
       setDeleteTarget(null)
-      toast.success('文档已删除')
+      pendingDeleteIdsRef.current.add(docId)
+      toast.success('已受理文档删除，正在后台清理')
       void qc.invalidateQueries({ queryKey: ['kb', 'documents', effectiveKbId] })
     },
   })

@@ -121,3 +121,11 @@ uv run python -c "import main; print('routes:', len(main.app.routes))"
 - Legacy 图含审批时执行前拒绝，可靠模式的 retry 子节点递归拒绝审批和等待。Agent SSE 缺失用量保留 null，异常不回传原始详情。
 - 零切片在清理前失败。Meilisearch 的 id 与 chunk_id 分开。pgvector 按 `active_versions` 过滤文档与版本；阻塞解析放在线程池。
 - P8 已彻底移除 ChromaDB（`chromadb`、`chroma_client.py`、`test_chroma_client.py`、`VECTOR_STORE_BACKEND`、`VECTOR_STORE_SHADOW_READ`）与未使用的 `REDIS_*` 配置，仅使用 `PgVectorRepository`；`/health/ready` 无条件校验 `pgvector_dsn` 并检查向量表及读写权限。`PGVECTOR_PASSWORD` 独立传原始密码。集成测试仅接受隔离实例的 `postgres` 维护库并创建独立临时库。`migrations_vector/000001_init_vector.sql` 为 `workspace_vector` 幂等 DDL。`kb_chunks` 保留 `fencing_token` 单调守卫；`DELETE /memory/delete` 支持可选 `user_id` 守卫。`with_keepalive` 必须在 `finally` 中取消并等待底层任务并关闭源生成器。
+
+## 2026-12-20 评估修复（R06–R11）
+
+- 新增幂等向量迁移 `migrations_vector/000002_memory_revisions.sql`（`memory_vectors.revision` 与 `vector_store.memory_revisions` 墓碑表并授权 `vector_app`）；`PgVectorRepository.ping()` 同时校验 `memory_revisions`。`upsert_memory`/`delete_memory` 支持单调 `revision` 守卫与跨 `space_id` 旧版本清理。
+- `_split_segments` 启用 `add_start_index=True` 并校验原文回切等于 `chunk_content`，无法精确匹配时输出 `(None, None)`，避免重叠切片偏移越界。
+- Workflow 可靠模式首次记录写意图返回 `CHECKPOINTED` 时，`steps` 保留本批次全部已执行步骤与当前 `PENDING/INTENT_RECORDED` 步骤。`resources_context` 默认值为 `None`。
+- Chat/RAG 在每轮模型流开始前发送 `usage_round`，正常结束后 `usage` 帧携带 `round`。
+- 评测 RAG 文本匹配、Judge 与 `contains_input` 仅评分 `answer`，显式含 `sources` 的结构化期望才比对来源；精确匹配只在最外层解析 JSON，递归严格区分布尔、数值与字符串。`expressions.py` 使用 `zip(..., strict=True)`，`_agent_events` 具备 `Literal` 联合返回类型。

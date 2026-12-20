@@ -5,7 +5,8 @@
 ## 目录结构
 
 - `000001_init_core.up.sql` / `000001_init_core.down.sql`：48 张核心业务表基线，包含 11 个复合唯一约束、带表名前缀的索引、可空 LLM usage/cost、`reply_to_message_id`、UTF-8 种子数据及 Identity Sequence 校正。
-- 000002_core_review 新增大小写不敏感唯一索引、每日用量缺失数，并保护迁移元数据。回退保留权限保护。请按[部署指南](../../docs/operations/deployment.md)设置 MIGRATION_DATABASE_DSN 和 PGPASSWORD。独立新库 v2 快照见 [init_postgres.sql](../../database/sql/init_postgres.sql)；请勿对已有库重复执行初始化 SQL。
+- `000002_core_review`：新增大小写不敏感唯一索引、每日用量缺失数，并保护迁移元数据。回退保留权限保护。请按[部署指南](../../docs/operations/deployment.md)设置 MIGRATION_DATABASE_DSN 和 PGPASSWORD。独立新库快照见 [init_postgres.sql](../../database/sql/init_postgres.sql)；请勿对已有库重复执行初始化 SQL。
+- `000003_memory_revision_and_chunk_offsets`：为 `memory_item` 新增 `revision BIGINT NOT NULL DEFAULT 1`、为 `memory_embedding_task` 新增 `revision BIGINT NOT NULL DEFAULT 0`，并将 `kb_chunk_metadata.start_offset`/`end_offset` 调整为可空 `INTEGER`，用于 Memory 版本化索引保护与未知切片偏移标记。
 
 ## 执行方式
 

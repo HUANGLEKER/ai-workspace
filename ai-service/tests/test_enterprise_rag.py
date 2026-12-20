@@ -225,11 +225,20 @@ class EnterpriseRagTests(unittest.TestCase):
 
 class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_build_embedding_offloads_blocking_document_load(self):
+        import threading
         from app.embedding.service import LoadedSegment, build_embedding
         from app.models.embedding import EmbeddingBuildRequest
 
+        loop_thread_id = threading.get_ident()
+        loader_thread_id: list[int] = []
+        entered = threading.Event()
+        release = threading.Event()
+
         def slow_load_document(_file_path, _file_name):
-            time.sleep(0.2)
+            loader_thread_id.append(threading.get_ident())
+            entered.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("loader barrier timed out")
             return [LoadedSegment(content="HELLO OCR 123", metadata={"source_kind": "ocr"})]
 
         fake_embeddings = Mock()
@@ -262,15 +271,67 @@ class EnterpriseRagAsyncTests(unittest.IsolatedAsyncioTestCase):
             patch("app.embedding.service.build_graph_store_from_settings", return_value=fake_graph_store),
         ):
             task = asyncio.create_task(build_embedding(req))
-            started = time.perf_counter()
-            await asyncio.sleep(0.05)
-            elapsed = time.perf_counter() - started
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                self.assertFalse(task.done())
+                await asyncio.sleep(0)
+            finally:
+                release.set()
             result = await task
 
-        self.assertLess(elapsed, 0.15)
+        self.assertEqual(len(loader_thread_id), 1)
+        self.assertNotEqual(loader_thread_id[0], loop_thread_id)
         self.assertEqual(result.chunk_count, 1)
         fake_pg_repo.upsert_chunks.assert_awaited_once()
         fake_pg_repo.delete_document_version.assert_not_awaited()
+
+    def test_split_segments_preserves_exact_overlap_offsets_and_handles_repeats(self):
+        import random
+        from app.embedding.service import LoadedSegment, _resolve_chunk_offsets, _split_segments
+
+        unique_cjk = "".join(chr(0x4E00 + i) for i in range(1100))
+        chunks = _split_segments(
+            "d1", 1, "doc.txt",
+            [LoadedSegment(content=unique_cjk, metadata={"source_kind": "text"})],
+            chunk_size=500, chunk_overlap=50,
+        )
+        self.assertEqual([(c.start_offset, c.end_offset) for c in chunks], [(0, 500), (450, 950), (900, 1100)])
+        for c in chunks:
+            self.assertEqual(unique_cjk[c.start_offset:c.end_offset], c.metadata["chunk_content"])
+
+        repeated = ("重复段落A\n" * 60) + "独特尾部B"
+        rep_chunks = _split_segments(
+            "d2", 1, "rep.txt",
+            [LoadedSegment(content=repeated, metadata={"source_kind": "sheet", "sheet_name": "S1"})],
+            chunk_size=120, chunk_overlap=30,
+        )
+        prev_start = -1
+        for c in rep_chunks:
+            self.assertIsNotNone(c.start_offset)
+            self.assertIsNotNone(c.end_offset)
+            self.assertGreaterEqual(c.start_offset, prev_start)
+            self.assertLessEqual(c.end_offset, len(repeated))
+            self.assertEqual(repeated[c.start_offset:c.end_offset], c.metadata["chunk_content"])
+            prev_start = c.start_offset
+
+        # Unlocatable chunk returns (None, None) instead of out-of-bounds offset.
+        self.assertEqual(_resolve_chunk_offsets("abc", "missing", 2, None, None, 1), (None, None))
+
+        # Property check over seeded texts.
+        rng = random.Random(20261220)
+        alphabet = ["甲", "乙", "丙", "丁", " ", "\n", "A", "B", "1"]
+        for seed_idx in range(10):
+            text = "".join(rng.choice(alphabet) for _ in range(900))
+            cs = _split_segments(
+                f"s{seed_idx}", 1, "fuzz.txt",
+                [LoadedSegment(content=text, metadata={})],
+                chunk_size=180, chunk_overlap=40,
+            )
+            for c in cs:
+                if c.start_offset is not None and c.end_offset is not None:
+                    self.assertGreaterEqual(c.start_offset, 0)
+                    self.assertLessEqual(c.end_offset, len(text))
+                    self.assertEqual(text[c.start_offset:c.end_offset], c.metadata["chunk_content"])
 
 
 if __name__ == "__main__":

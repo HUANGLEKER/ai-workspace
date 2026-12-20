@@ -37,7 +37,7 @@ from app.memory.context_builder import format_memory_context
 from app.models.memory import MemoryReference
 from app.utils.public_http import public_client
 from contextvars import ContextVar
-resources_context = ContextVar("workflow_resources", default={})
+resources_context: ContextVar[dict[str, Any] | None] = ContextVar("workflow_resources", default=None)
 from app.models.workflow import (
     WorkflowApprovalResult,
     WorkflowCheckpoint,
@@ -477,7 +477,7 @@ async def _run_node(
         if memory_prompt:
             prompt = memory_prompt + "\n\n" + prompt
         node_id = str(node.get("id") or "")
-        snapshot = resources_context.get().get(node_id)
+        snapshot = (resources_context.get() or {}).get(node_id)
         if isinstance(snapshot, dict):
             node_model = str(snapshot.get("model") or "").strip() or model
             llm_cfg = snapshot.get("llm_config") or {}
@@ -660,7 +660,7 @@ async def _run_node(
         return memory_prompt
 
     if ntype in {"rag", "agent"}:
-        snapshot = resources_context.get().get(str(node.get("id") or ""))
+        snapshot = (resources_context.get() or {}).get(str(node.get("id") or ""))
         if not snapshot:
             raise ValueError("嵌套节点缺少 Gateway 授权的资源快照")
         if ntype == "agent":
@@ -864,7 +864,7 @@ async def run_reliable_definition(req: WorkflowRunRequest) -> WorkflowRunRespons
                     resume_input=checkpoint.resume_input,
                     prepared_actions=[*checkpoint.prepared_actions, node_action_key],
                 ),
-                steps=[step],
+                steps=[*steps, step],
             )
 
         if node_type == "wait":

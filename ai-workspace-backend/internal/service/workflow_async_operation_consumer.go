@@ -178,7 +178,20 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 	if err != nil {
 		close(stopHeartbeat)
 		<-heartbeatDone
-		c.commitRuntimeFailure(ctx, lease, "RESOURCE_UNAVAILABLE", "工作流资源不可用或未授权")
+		if ownershipLost(lostOwnership) {
+			return
+		}
+		handled, lookupErr := c.handleExecutingWriteUncertainty(
+			ctx, op, run, lease, run.Checkpoint,
+			"RESOURCE_UNAVAILABLE", "工作流资源不可用或未授权，外部写结果未知", false,
+		)
+		if lookupErr != nil {
+			c.deferAfterSideEffectLookupError(ctx, op, lookupErr)
+			return
+		}
+		if !handled {
+			c.commitRuntimeFailure(ctx, lease, "RESOURCE_UNAVAILABLE", "工作流资源不可用或未授权")
+		}
 		return
 	}
 
@@ -187,7 +200,7 @@ func (c *WorkflowAsyncOperationConsumer) process(ctx context.Context, op *model.
 		close(stopHeartbeat)
 		<-heartbeatDone
 		if !ownershipLost(lostOwnership) {
-			c.handleSideEffectPreparationError(ctx, op, lease, err)
+			c.handleSideEffectPreparationError(ctx, op, run, lease, err)
 		}
 		return
 	}
@@ -532,11 +545,22 @@ func (c *WorkflowAsyncOperationConsumer) prepareRuntimeSideEffect(ctx context.Co
 func (c *WorkflowAsyncOperationConsumer) handleSideEffectPreparationError(
 	ctx context.Context,
 	op *model.AsyncOperation,
+	run *model.WorkflowRun,
 	lease repository.WorkflowOperationLease,
 	cause error,
 ) {
 	if isDeterministicWorkflowStartError(cause) {
-		c.commitRuntimeFailure(ctx, lease, "INVALID_SIDE_EFFECT_INTENT", cause.Error())
+		handled, lookupErr := c.handleExecutingWriteUncertainty(
+			ctx, op, run, lease, run.Checkpoint,
+			"INVALID_SIDE_EFFECT_INTENT", cause.Error(), false,
+		)
+		if lookupErr != nil {
+			c.deferAfterSideEffectLookupError(ctx, op, lookupErr)
+			return
+		}
+		if !handled {
+			c.commitRuntimeFailure(ctx, lease, "INVALID_SIDE_EFFECT_INTENT", cause.Error())
+		}
 		return
 	}
 	c.deferAfterSideEffectLookupError(ctx, op, cause)

@@ -38,8 +38,8 @@ class ChunkMetadata(BaseModel):
     page_no: Optional[int] = None
     sheet_name: Optional[str] = None
     section_title: Optional[str] = None
-    start_offset: int = 0
-    end_offset: int = 0
+    start_offset: Optional[int] = None
+    end_offset: Optional[int] = None
     token_count: int = 0
     quote: str = ""
     source_kind: str = "text"

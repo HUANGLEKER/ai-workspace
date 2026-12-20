@@ -67,13 +67,10 @@ func (s *ChatService) CreateSession(sess *model.ChatSession, userID int64) error
 	return s.repo.CreateSession(sess)
 }
 
-// DeleteSession 删除会话前先校验归属，同时级联软删除该会话下所有消息
+// DeleteSession 删除会话前在事务中锁父行并校验归属，同时级联软删除该会话下所有消息
 func (s *ChatService) DeleteSession(id, userID int64) error {
-	if err := s.getOwned(id, userID); err != nil {
-		return err
-	}
-	// 事务保证会话与其消息的删除原子性
-	return s.repo.DeleteSessionWithMessages(id)
+	// 事务保证锁顺序、归属校验及会话与消息删除的原子性
+	return s.repo.DeleteSessionWithMessagesOwned(id, userID)
 }
 
 // defaultSessionTitles 视为「未命名」的标题集合，命中则首条消息可自动生成标题
@@ -383,6 +380,9 @@ func (s *ChatService) TurnContext(turn *repository.ConversationTurn, upto int64)
 }
 func (s *ChatService) CommitTurn(sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Commit(sid, uid, turn, content, sources, tokens)
+}
+func (s *ChatService) CommitTurnContext(ctx context.Context, sid, uid int64, turn *repository.ConversationTurn, content, sources string, tokens int) (int64, error) {
+	return s.conversation.CommitContext(ctx, sid, uid, turn, content, sources, tokens)
 }
 func (s *ChatService) FinishTurn(sid, uid, userID int64, content, sources string, tokens int) (int64, error) {
 	return s.conversation.Finish(sid, uid, userID, content, sources, tokens)

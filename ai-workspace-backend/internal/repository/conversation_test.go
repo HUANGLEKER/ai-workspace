@@ -177,3 +177,33 @@ func TestSummaryCannotRestoreDeletedText(t *testing.T) {
 		t.Fatal("stale summary resurrected")
 	}
 }
+
+func TestRagClearMessagesOwnedEnforcesOwnershipAndFencesLateCommit(t *testing.T) {
+	db := newRepoTestDB(t)
+	s := model.RagSession{UserID: 7}
+	if err := db.Create(&s).Error; err != nil {
+		t.Fatal(err)
+	}
+	ragRepo := NewRagRepository(db)
+	conv := NewConversationRepository(db, true)
+	turn, err := conv.Begin(s.ID, 7, 0, "question")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ragRepo.ClearMessagesOwned(s.ID, 8); err == nil {
+		t.Fatal("foreign clear allowed")
+	}
+	if err := ragRepo.ClearMessagesOwned(999999, 7); err == nil {
+		t.Fatal("missing session clear allowed")
+	}
+	if err := ragRepo.ClearMessagesOwned(s.ID, 7); err != nil {
+		t.Fatalf("owner clear failed: %v", err)
+	}
+	if _, err := conv.Commit(s.ID, 7, turn, "late answer", "[]", 1); err == nil {
+		t.Fatal("late commit succeeded after clear")
+	}
+	msgs, err := ragRepo.ListMessages(s.ID)
+	if err != nil || len(msgs) != 0 {
+		t.Fatalf("expected 0 messages after clear and late commit, got %+v %v", msgs, err)
+	}
+}
